@@ -4,6 +4,7 @@ using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Rendering;
+using Hypera.Runtime.Database;
 using SkiaSharp;
 
 namespace Hypera.Runtime;
@@ -403,12 +404,12 @@ internal static partial class VmBuiltinExecutor
     }
 
     // -------------------------------------------------------------------------
-    // EE SQLite Extension Family (SQL_*)
+    // EE Database Extension Family (SQL_*)
     // -------------------------------------------------------------------------
 
     private static long EvalSqliteInt(EmueraEngine engine, BuiltinMethodKind kind, CallWindow w)
     {
-        SqliteStore store = engine.GetOrCreateSqliteStore();
+        DatabaseSessionBridge store = engine.GetOrCreateDatabaseSession();
 
         return kind switch
         {
@@ -443,7 +444,7 @@ internal static partial class VmBuiltinExecutor
 
     private static string EvalSqliteStr(EmueraEngine engine, BuiltinMethodKind kind, CallWindow w)
     {
-        SqliteStore store = engine.GetOrCreateSqliteStore();
+        DatabaseSessionBridge store = engine.GetOrCreateDatabaseSession();
 
         return kind switch
         {

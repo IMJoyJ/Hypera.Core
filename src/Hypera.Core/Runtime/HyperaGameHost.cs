@@ -6,6 +6,7 @@ using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Persistence;
 using Hypera.Rendering;
+using Hypera.Runtime.Database;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime;
@@ -97,6 +98,12 @@ public sealed class HyperaGameLoadOptions
     /// Optional legacy <c>CALLSHARP</c> plugin host (e.g. <c>PluginManager</c>).
     /// </summary>
     public ISharpPluginHost? SharpPluginHost { get; init; }
+
+    /// <summary>
+    /// Optional database backend factory for <c>SQL_*</c> builtins (for example <c>SqliteDatabaseBackendFactory</c>
+    /// from <c>Hypera.Database.Sqlite</c>, or a custom <see cref="IDatabaseBackendFactory"/> implementation).
+    /// </summary>
+    public IDatabaseBackendFactory? DatabaseBackendFactory { get; init; }
 
     /// <summary>
     /// When true (default), loads precompiled embedded <c>.heb</c> bytecode from <c>.hep</c> archives if present.
@@ -546,7 +553,8 @@ public sealed class HyperaGameHost : IDisposable
             variables,
             characters,
             opts.AudioBackend,
-            opts.DisplaySink);
+            opts.DisplaySink,
+            opts.DatabaseBackendFactory);
         if (opts.MaxSpriteCacheBytes.HasValue)
         {
             engine.Sprites.MaxDecodedCacheBytes = opts.MaxSpriteCacheBytes.Value;

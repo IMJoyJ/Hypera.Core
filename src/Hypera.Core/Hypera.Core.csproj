@@ -13,8 +13,6 @@
     <PackageReference Include="System.Text.Encoding.CodePages" />
     <PackageReference Include="ZstdSharp.Port" />
     <PackageReference Include="BouncyCastle.Cryptography" />
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Hypera.Core.Tests" />

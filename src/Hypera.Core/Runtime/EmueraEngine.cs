@@ -6,6 +6,7 @@ using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Persistence;
 using Hypera.Rendering;
+using Hypera.Runtime.Database;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime;
@@ -46,7 +47,8 @@ public sealed partial class EmueraEngine : IDisposable
     private PendingScriptInputMeta? _pendingScriptInputMeta;
     private IWritableUserStorage? _writableStorage;
     private EraSaveSnapshot? _memoryGlobalSnapshot;
-    private SqliteStore? _sqliteStore;
+    private IDatabaseBackendFactory? _databaseBackendFactory;
+    private DatabaseSessionBridge? _databaseSession;
     private bool _disposed;
 
     public EmueraEngine(
@@ -56,7 +58,8 @@ public sealed partial class EmueraEngine : IDisposable
         IVariableStore? variables = null,
         ICharacterStore? characters = null,
         IAudioBackend? audio = null,
-        IDisplaySnapshotSink? displaySink = null)
+        IDisplaySnapshotSink? displaySink = null,
+        IDatabaseBackendFactory? databaseBackendFactory = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(fileSystem);
@@ -64,6 +67,7 @@ public sealed partial class EmueraEngine : IDisposable
         Module = module;
         FileSystem = fileSystem;
         Options = options ?? RuntimeOptions.Default;
+        _databaseBackendFactory = databaseBackendFactory;
 
         CharacterStore? concreteChars = characters as CharacterStore;
         VariableStore? concreteVars = variables as VariableStore;
@@ -176,10 +180,77 @@ public sealed partial class EmueraEngine : IDisposable
     public ISharpPluginHost? SharpPluginHost { get; set; }
     public IWritableUserStorage? WritableStorage => _writableStorage;
     public WritableSaveDirectory? SaveDirectory => _writableStorage as WritableSaveDirectory;
-    public SqliteStore? Sqlite => _sqliteStore;
+
+    /// <summary>
+    /// Optional host-registered database backend factory used when a script invokes any <c>SQL_*</c> builtin.
+    /// Must be configured before the first <c>SQL_*</c> call initializes the session.
+    /// </summary>
+    public IDatabaseBackendFactory? DatabaseBackendFactory
+    {
+        get => _databaseBackendFactory;
+        set
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_databaseSession is not null)
+            {
+                throw new InvalidOperationException(
+                    "Cannot change DatabaseBackendFactory after a database session has already been initialized.");
+            }
+
+            _databaseBackendFactory = value;
+        }
+    }
+
+    /// <summary>Active database backend for this engine instance, or <see langword="null"/> if no <c>SQL_*</c> builtin has been invoked yet.</summary>
+    public IDatabaseBackend? DatabaseBackend => _databaseSession?.Backend;
+
+    /// <summary>Active database session bridge for this engine instance, or <see langword="null"/> if not yet initialized.</summary>
+    public DatabaseSessionBridge? DatabaseSession => _databaseSession;
+
     internal bool OwnsFileSystem { get; set; }
 
-    internal SqliteStore GetOrCreateSqliteStore() => _sqliteStore ??= new SqliteStore(this);
+    /// <summary>
+    /// Flushes dirty persistent database state back to the host's <see cref="IWritableUserStorage"/>.
+    /// Safe to call mid-session (e.g., after each input turn); no-op when no database session has been initialized.
+    /// </summary>
+    public void FlushDatabaseStorage()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _databaseSession?.FlushToWritableStorage();
+    }
+
+    internal DatabaseSessionBridge GetOrCreateDatabaseSession()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_databaseSession is not null)
+        {
+            return _databaseSession;
+        }
+
+        IDatabaseBackendFactory? factory = _databaseBackendFactory;
+        if (factory is null)
+        {
+            throw new InvalidOperationException(
+                "Script invoked a SQL_* database builtin, but no IDatabaseBackendFactory was registered on this host. " +
+                "Configure HyperaGameLoadOptions.DatabaseBackendFactory or EmueraEngine.DatabaseBackendFactory.");
+        }
+
+        var context = new DatabaseBackendContext(
+            FileSystem,
+            _writableStorage,
+            _writableStorage as WritableSaveDirectory,
+            Module.CompilerOptions.IgnoreCase);
+        IDatabaseBackend backend = factory.Create(context)
+            ?? throw new InvalidOperationException(
+                $"Database backend factory '{factory.GetType().FullName}' returned null from Create().");
+
+        _databaseSession = new DatabaseSessionBridge(
+            backend,
+            FileSystem,
+            _writableStorage,
+            Module.CompilerOptions.IgnoreCase);
+        return _databaseSession;
+    }
 
     public FontRegistry Fonts { get; }
     public GlyphMeasurer Glyphs { get; }
@@ -576,8 +647,8 @@ public sealed partial class EmueraEngine : IDisposable
 
         _disposed = true;
         ClearUndoHistory();
-        _sqliteStore?.Dispose();
-        _sqliteStore = null;
+        _databaseSession?.Dispose();
+        _databaseSession = null;
         Graphics.Dispose();
         Sprites.Dispose();
         Fonts.Dispose();

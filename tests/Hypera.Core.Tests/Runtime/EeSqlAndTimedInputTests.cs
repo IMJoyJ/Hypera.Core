@@ -1,412 +1,320 @@
 using System.Text;
+using System.Xml;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Runtime;
+using Hypera.Runtime.Database;
 using Hypera.Tests.Compiler;
 using Hypera.VirtualFs;
-using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Hypera.Tests.Runtime;
 
 /// <summary>
-/// End-to-end compiler and runtime regression tests for the EE SQLite extension family (<c>SQL_*</c>)
-/// and no-focus timed input instructions (<c>TINPUTNF</c>, <c>TINPUTSNF</c>, <c>TONEINPUTNF</c>, <c>TONEINPUTSNF</c>).
+/// End-to-end compiler and runtime regression tests for the database-agnostic <c>IDatabaseBackend</c>
+/// protocol (custom non-SQL DSLs, legacy vs. modern reader polarity, anti-XXE XML import, lazy initialization,
+/// missing-factory error handling) and no-focus timed input instructions
+/// (<c>TINPUTNF</c>, <c>TINPUTSNF</c>, <c>TONEINPUTNF</c>, <c>TONEINPUTSNF</c>).
+/// SQLite-specific tests live in <c>Hypera.Database.Sqlite.Tests</c>.
 /// </summary>
 public sealed class EeSqlAndTimedInputTests
 {
     [Fact]
-    public void LegacyDialect_ConnectionOpen_ReaderReuse_ZeroPolarity_NullAndOutOfRangeColumns_WorksEndToEnd()
-    {
-        string tempSaveDir = Path.Combine(Path.GetTempPath(), "hypera-test-sql-legacy-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempSaveDir);
-        try
-        {
-            var vfs = new CompilerMemoryVfs();
-            vfs.AddFile("ERB/DB_LEGACY.ERH", """
-                #DIMS SAVEDATA DB_NAME
-                #DIM READERID
-                #DIM CONST FALSE = 0
-                #DIM CONST TRUE = 1
-                """);
-            vfs.AddFile("ERB/MAIN.ERB", """
-                @MAIN
-                #DIM COUNT_ROWS
-                #DIM SUM_VAL
-                DB_NAME '= "session_legacy"
-                SQL_CONNECTION_OPEN DB_NAME
-                SQL_EXECUTE_NONQUERY "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, score INTEGER)"
-                SQL_EXECUTE_NONQUERY "INSERT INTO items (id, name, score) VALUES (1, 'alpha', 100)"
-                SQL_EXECUTE_NONQUERY "INSERT INTO items (id, name, score) VALUES (2, NULL, 250)"
-                SQL_EXECUTE_NONQUERY "INSERT INTO items (id, name, score) VALUES (3, 'gamma', 50)"
-
-                ; First reader query (legacy polarity: RESULT == 0 means has row, RESULT == 1 means EOF)
-                SQL_EXECUTE_READER READERID, "SELECT id, name, score FROM items ORDER BY id"
-                COUNT_ROWS = 0
-                SUM_VAL = 0
-                SQL_READER_READ READERID
-                WHILE RESULT == 0
-                    COUNT_ROWS += 1
-                    SUM_VAL += SQL_READER_GET_LONG(READERID, 2)
-                    IF COUNT_ROWS == 1
-                        STR:0 '= SQL_READER_GET_STRING(READERID, 1)
-                        A:3 = SQL_READER_IS_NULL(READERID, 1)
-                        A:4 = SQL_READER_IS_NULL(READERID, 50)
-                        STR:3 '= SQL_READER_GET_STRING(READERID, 0)
-                    ELSEIF COUNT_ROWS == 2
-                        A:5 = SQL_READER_IS_NULL(READERID, 1)
-                        STR:1 '= SQL_READER_GET_STRING(READERID, 1)
-                    ENDIF
-                    SQL_READER_READ READERID
-                WEND
-                A:0 = COUNT_ROWS
-                A:1 = SUM_VAL
-                A:2 = RESULT
-
-                ; Re-execute on same READERID without calling SQL_READER_CLOSE (must cleanly replace prior reader)
-                SQL_EXECUTE_READER READERID, "SELECT score FROM items WHERE id = 999"
-                SQL_READER_READ READERID
-                A:6 = RESULT
-
-                ; 1-arg default-connection scalar queries
-                A:7 = SQL_EXECUTE_SCALAR_LONG("SELECT COUNT(*) FROM items")
-                STR:2 '= SQL_EXECUTE_SCALAR_STRING("SELECT name FROM items WHERE id = 3")
-
-                ; Close default connection
-                A:8 = SQL_CLOSE()
-                """);
-
-            CompilationResult res = CompileErb(vfs);
-            using var engine = CreateEngine(res, vfs);
-            engine.ConfigureSaveDirectory(new WritableSaveDirectory(tempSaveDir, RuntimeOptions.Default.ValidExtensions));
-            var vars = (VariableStore)engine.Variables!;
-
-            EngineStepStatus status = RunToCompletion(engine, res);
-            Assert.Equal(EngineStepStatus.Completed, status);
-
-            Assert.Equal(3L, GetInt(vars, "A", 0));
-            Assert.Equal(400L, GetInt(vars, "A", 1));
-            Assert.Equal(1L, GetInt(vars, "A", 2));   // Legacy EOF returns 1
-            Assert.Equal(0L, GetInt(vars, "A", 3));   // Non-null column -> IS_NULL == 0
-            Assert.Equal(1L, GetInt(vars, "A", 4));   // Out-of-range column -> IS_NULL == 1
-            Assert.Equal(1L, GetInt(vars, "A", 5));   // SQL NULL column -> IS_NULL == 1
-            Assert.Equal(1L, GetInt(vars, "A", 6));   // Empty query on reused reader -> EOF == 1
-            Assert.Equal(3L, GetInt(vars, "A", 7));   // Scalar long count
-            Assert.Equal(1L, GetInt(vars, "A", 8));   // SQL_CLOSE succeeded
-
-            Assert.Equal("alpha", GetStr(vars, "STR", 0));
-            Assert.Equal(string.Empty, GetStr(vars, "STR", 1));
-            Assert.Equal("gamma", GetStr(vars, "STR", 2));
-            Assert.Equal("1", GetStr(vars, "STR", 3)); // Int column stringified safely
-
-            Assert.True(File.Exists(Path.Combine(tempSaveDir, "session_legacy.db")));
-        }
-        finally
-        {
-            TryDeleteDirectory(tempSaveDir);
-        }
-    }
-
-    [Fact]
-    public void ModernDialect_NamedConnect_Parameterized14Args_Scalars_ReaderAndClose_WorksEndToEnd()
-    {
-        string tempSaveDir = Path.Combine(Path.GetTempPath(), "hypera-test-sql-modern-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempSaveDir);
-        try
-        {
-            var vfs = new CompilerMemoryVfs();
-            vfs.AddFile("ERB/MAIN.ERB", """
-                @MAIN
-                #DIM R1
-                #DIM R2
-                #DIM ROWS
-                SQL_CONNECT "MEM_DB"
-                SQL_CONNECT "FILE_DB", "Data Source=plugins/app_cache.db"
-                SQL_EXECUTE_NONQUERY "FILE_DB", "CREATE TABLE IF NOT EXISTS records (c0 INTEGER PRIMARY KEY, c1 TEXT, c2 INTEGER, c3 INTEGER, c4 INTEGER, c5 INTEGER, c6 TEXT, c7 INTEGER, c8 INTEGER, c9 INTEGER, c10 INTEGER, c11 TEXT, c12 INTEGER, c13 TEXT)"
-                SQL_EXECUTE_NONQUERY "FILE_DB", "BEGIN TRANSACTION"
-
-                ; Parameterized insert with 14 parameters (@0..@13 -> 16 total arguments, testing spilled call window)
-                SQL_P_EXECUTE_NONQUERY "FILE_DB", "INSERT OR REPLACE INTO records VALUES (@0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13)", 101, "entry_one", 10, 20, 30, 40, "tagA", 1, 2, 3, 4, "note_one", 99, "tail_one"
-                SQL_P_EXECUTE_NONQUERY "FILE_DB", "INSERT OR REPLACE INTO records VALUES (@0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13)", "102", "entry_two", "11", "21", "31", "41", "tagB", "5", "6", "7", "8", "", "0", "tail_two"
-                ; 0-parameter SQL_P_EXECUTE_NONQUERY
-                SQL_P_EXECUTE_NONQUERY "FILE_DB", "INSERT OR REPLACE INTO records (c0, c1, c2, c13) VALUES (103, NULL, 77, 'tail_three')"
-                SQL_EXECUTE_NONQUERY "FILE_DB", "COMMIT"
-                SQL_EXECUTE_NONQUERY "FILE_DB", "VACUUM"
-
-                ; Idempotent reconnect must preserve existing connection and tables
-                SQL_CONNECT "FILE_DB", "Data Source=plugins/app_cache.db"
-
-                ; Scalar queries (parameterized and non-parameterized, plus missing row defaults)
-                A:0 = SQL_EXECUTE_SCALAR_LONG("FILE_DB", "SELECT COUNT(*) FROM records")
-                A:1 = SQL_P_EXECUTE_SCALAR_LONG("FILE_DB", "SELECT c12 FROM records WHERE c0 = @0 AND c1 = @1", TOSTR(101), "entry_one")
-                A:2 = SQL_P_EXECUTE_SCALAR_LONG("FILE_DB", "SELECT c12 FROM records WHERE c0 = @0", 9999)
-                STR:0 '= SQL_P_EXECUTE_SCALAR_STRING("FILE_DB", "SELECT c13 FROM records WHERE c0 = @0", "102")
-                STR:1 '= SQL_P_EXECUTE_SCALAR_STRING("FILE_DB", "SELECT c12 FROM records WHERE c0 = @0", 101)
-                STR:2 '= SQL_EXECUTE_SCALAR_STRING("FILE_DB", "SELECT c1 FROM records WHERE c0 = 9999")
-
-                ; Modern reader polarity: 1 = has row, 0 = EOF
-                R1 = SQL_EXECUTE_READER("FILE_DB", "SELECT c0, c1, c2 FROM records ORDER BY c0")
-                ROWS = 0
-                WHILE SQL_READER_READ(R1)
-                    ROWS += 1
-                    IF SQL_READER_GET_LONG(R1, 0) == 103
-                        A:3 = SQL_READER_ISNULL(R1, 1)
-                        A:4 = SQL_READER_ISNULL(R1, 2)
-                        A:5 = SQL_READER_GET_LONG(R1, 2)
-                    ENDIF
-                WEND
-                A:6 = SQL_READER_CLOSE(R1)
-                A:7 = ROWS
-
-                ; Parameterized reader
-                R2 = SQL_P_EXECUTE_READER("FILE_DB", "SELECT c1, c13 FROM records WHERE c2 >= @0 ORDER BY c0", 11)
-                WHILE SQL_READER_READ(R2)
-                    IF A:8 == 0
-                        STR:3 '= SQL_READER_GET_STRING(R2, 0)
-                        STR:4 '= SQL_READER_GET_STRING(R2, 1)
-                    ENDIF
-                    A:8 += 1
-                WEND
-                SQL_READER_CLOSE R2
-
-                A:9 = SQL_DISCONNECT("FILE_DB")
-                A:10 = SQL_DISCONNECT("MEM_DB")
-                """);
-
-            CompilationResult res = CompileErb(vfs);
-            using var engine = CreateEngine(res, vfs);
-            engine.ConfigureSaveDirectory(new WritableSaveDirectory(tempSaveDir, RuntimeOptions.Default.ValidExtensions));
-            var vars = (VariableStore)engine.Variables!;
-
-            EngineStepStatus status = RunToCompletion(engine, res);
-            Assert.Equal(EngineStepStatus.Completed, status);
-
-            Assert.Equal(3L, GetInt(vars, "A", 0));
-            Assert.Equal(99L, GetInt(vars, "A", 1));
-            Assert.Equal(0L, GetInt(vars, "A", 2));
-            Assert.Equal(1L, GetInt(vars, "A", 3));   // Row 103 c1 is NULL
-            Assert.Equal(0L, GetInt(vars, "A", 4));   // Row 103 c2 is non-null
-            Assert.Equal(77L, GetInt(vars, "A", 5));
-            Assert.Equal(1L, GetInt(vars, "A", 6));   // Close returned 1
-            Assert.Equal(3L, GetInt(vars, "A", 7));   // 3 rows iterated
-            Assert.Equal(2L, GetInt(vars, "A", 8));   // 2 rows with c2 >= 11
-            Assert.Equal(1L, GetInt(vars, "A", 9));
-            Assert.Equal(1L, GetInt(vars, "A", 10));
-
-            Assert.Equal("tail_two", GetStr(vars, "STR", 0));
-            Assert.Equal("99", GetStr(vars, "STR", 1));
-            Assert.Equal(string.Empty, GetStr(vars, "STR", 2));
-            Assert.Equal("entry_two", GetStr(vars, "STR", 3));
-            Assert.Equal("tail_two", GetStr(vars, "STR", 4));
-
-            Assert.True(File.Exists(Path.Combine(tempSaveDir, "plugins", "app_cache.db")));
-            Assert.Equal(0, engine.Sqlite!.ConnectionCount);
-            Assert.Equal(0, engine.Sqlite.ActiveReaderCount);
-        }
-        finally
-        {
-            TryDeleteDirectory(tempSaveDir);
-        }
-    }
-
-    [Fact]
-    public void SqlImportMapXml_ReadsStrictlyViaVfs_PreservesWhitespaceAndBulkUpserts()
+    public void CustomNonSqlDslBackend_OpaqueCommandsParametersAndCursor_WorksEndToEnd()
     {
         var vfs = new CompilerMemoryVfs();
-        vfs.AddFile("plugins/sample_map.xml", """
+        vfs.AddFile("plugins/custom_map.xml", """
             <map>
-            <p><k>hello</k><v>world</v></p>
-            <p><k>dup_key</k><v>old_val</v></p>
-            <p><k>dup_key</k><v>new_val</v></p>
+            <p><k>alpha</k><v>one</v></p>
             <p><k> </k><v> </v></p>
-            <p><k></k><v>empty_key_val</v></p>
             <p><k>escaped &amp; &lt;tag&gt;</k><v>ok &gt; 0</v></p>
-            <p><k>self_closed</k><v/></p>
+            <p><k>empty_val</k><v/></p>
             </map>
             """);
         vfs.AddFile("ERB/MAIN.ERB", """
             @MAIN
-            SQL_CONNECT "DICT_DB"
-            A:0 = SQL_IMPORT_MAP_XML("DICT_DB", "CSV_MAP", "plugins/sample_map.xml")
-            A:1 = SQL_EXECUTE_SCALAR_LONG("DICT_DB", "SELECT COUNT(*) FROM CSV_MAP")
-            STR:0 '= SQL_P_EXECUTE_SCALAR_STRING("DICT_DB", "SELECT v FROM CSV_MAP WHERE k = @0", "hello")
-            STR:1 '= SQL_P_EXECUTE_SCALAR_STRING("DICT_DB", "SELECT v FROM CSV_MAP WHERE k = @0", "dup_key")
-            STR:2 '= SQL_P_EXECUTE_SCALAR_STRING("DICT_DB", "SELECT v FROM CSV_MAP WHERE k = @0", " ")
-            STR:3 '= SQL_P_EXECUTE_SCALAR_STRING("DICT_DB", "SELECT v FROM CSV_MAP WHERE k = @0", "")
-            STR:4 '= SQL_P_EXECUTE_SCALAR_STRING("DICT_DB", "SELECT v FROM CSV_MAP WHERE k = @0", "escaped & <tag>")
-            STR:5 '= SQL_P_EXECUTE_SCALAR_STRING("DICT_DB", "SELECT v FROM CSV_MAP WHERE k = @0", "self_closed")
+            #DIM R1
+            #DIM ROWS
+            SQL_CONNECT "CATALOG", "dsl://in-memory-catalog"
+            SQL_P_EXECUTE_NONQUERY "CATALOG", "STORE @0|@1|@2", "item_a", "ABC", 100
+            SQL_P_EXECUTE_NONQUERY "CATALOG", "STORE @0|@1|@2", "item_b", "XYZ", 250
+            SQL_P_EXECUTE_NONQUERY "CATALOG", "STORE @0|@1|@2", "item_c", "ABC", 50
+
+            ; Opaque non-SQL DSL query with positional parameter @0
+            R1 = SQL_P_EXECUTE_READER("CATALOG", "GIVE ME SOME DATA WHERE COLUMN_A=@0", "ABC")
+            ROWS = 0
+            WHILE SQL_READER_READ(R1)
+                IF ROWS == 0
+                    STR:0 '= SQL_READER_GET_STRING(R1, 0)
+                    A:0 = SQL_READER_GET_LONG(R1, 2)
+                ELSEIF ROWS == 1
+                    STR:1 '= SQL_READER_GET_STRING(R1, 0)
+                    A:1 = SQL_READER_GET_LONG(R1, 2)
+                ENDIF
+                ROWS += 1
+            WEND
+            A:2 = ROWS
+            A:3 = SQL_READER_CLOSE(R1)
+
+            ; Opaque scalar DSL commands
+            A:4 = SQL_P_EXECUTE_SCALAR_LONG("CATALOG", "COUNT WHERE COLUMN_A=@0", "ABC")
+            STR:2 '= SQL_P_EXECUTE_SCALAR_STRING("CATALOG", "FIRST NAME WHERE COLUMN_A=@0", "XYZ")
+
+            ; XML map streaming forwarded as clean KeyValuePair<string, string> pairs
+            A:5 = SQL_IMPORT_MAP_XML("CATALOG", "DICT", "plugins/custom_map.xml")
+            STR:3 '= SQL_P_EXECUTE_SCALAR_STRING("CATALOG", "LOOKUP DICT @0", "escaped & <tag>")
+            STR:4 '= SQL_P_EXECUTE_SCALAR_STRING("CATALOG", "LOOKUP DICT @0", " ")
+            STR:5 '= SQL_P_EXECUTE_SCALAR_STRING("CATALOG", "LOOKUP DICT @0", "empty_val")
+
+            A:6 = SQL_DISCONNECT("CATALOG")
             """);
 
+        var factory = new CustomDslDatabaseBackendFactory();
         CompilationResult res = CompileErb(vfs);
-        using var engine = CreateEngine(res, vfs);
+        using var engine = CreateEngine(res, vfs, factory);
         var vars = (VariableStore)engine.Variables!;
 
         Assert.Equal(EngineStepStatus.Completed, RunToCompletion(engine, res));
-        Assert.Equal(7L, GetInt(vars, "A", 0)); // 7 pairs processed
-        Assert.Equal(6L, GetInt(vars, "A", 1)); // 6 unique keys after upsert
-        Assert.Equal("world", GetStr(vars, "STR", 0));
-        Assert.Equal("new_val", GetStr(vars, "STR", 1));
-        Assert.Equal(" ", GetStr(vars, "STR", 2));
-        Assert.Equal("empty_key_val", GetStr(vars, "STR", 3));
-        Assert.Equal("ok > 0", GetStr(vars, "STR", 4));
+
+        Assert.Equal("item_a", GetStr(vars, "STR", 0));
+        Assert.Equal(100L, GetInt(vars, "A", 0));
+        Assert.Equal("item_c", GetStr(vars, "STR", 1));
+        Assert.Equal(50L, GetInt(vars, "A", 1));
+        Assert.Equal(2L, GetInt(vars, "A", 2));
+        Assert.Equal(1L, GetInt(vars, "A", 3));
+        Assert.Equal(2L, GetInt(vars, "A", 4));
+        Assert.Equal("item_b", GetStr(vars, "STR", 2));
+        Assert.Equal(4L, GetInt(vars, "A", 5));
+        Assert.Equal("ok > 0", GetStr(vars, "STR", 3));
+        Assert.Equal(" ", GetStr(vars, "STR", 4));
         Assert.Equal(string.Empty, GetStr(vars, "STR", 5));
+        Assert.Equal(1L, GetInt(vars, "A", 6));
+
+        CustomDslDatabaseBackend backend = Assert.IsType<CustomDslDatabaseBackend>(engine.DatabaseBackend);
+        Assert.Contains("GIVE ME SOME DATA WHERE COLUMN_A=@0", backend.ReceivedCommands);
     }
 
     [Fact]
-    public void PreShippedVfsDatabase_SeedsIntoEphemeralStorage_AndRejectsPathTraversal()
+    public void DatabaseSessionBridge_LegacyVsModernPolarity_NullOobReuseAndClose_HandledInCore()
     {
-        // Build a real SQLite binary blob in a temp file, load bytes into VFS, then remove the temp file.
-        byte[] dbBytes;
-        string seedFile = Path.Combine(Path.GetTempPath(), "hypera-seed-" + Guid.NewGuid().ToString("N") + ".db");
-        try
-        {
-            SQLitePCL.Batteries_V2.Init();
-            using (var conn = new SqliteConnection($"Data Source={seedFile};Pooling=False"))
-            {
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "CREATE TABLE preloaded (id INTEGER PRIMARY KEY, label TEXT); INSERT INTO preloaded VALUES (42, 'from_vfs');";
-                cmd.ExecuteNonQuery();
-            }
-
-            dbBytes = File.ReadAllBytes(seedFile);
-        }
-        finally
-        {
-            if (File.Exists(seedFile))
-            {
-                File.Delete(seedFile);
-            }
-        }
-
-        var baseVfs = new CompilerMemoryVfs();
-        baseVfs.AddFile("ERB/MAIN.ERB", """
-            @MAIN
-            SQL_CONNECT "RO_SEED", "Data Source=plugins/preloaded.db"
-            STR:0 '= SQL_P_EXECUTE_SCALAR_STRING("RO_SEED", "SELECT label FROM preloaded WHERE id = @0", 42)
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERB/DB.ERH", """
+            #DIM LEGACY_RID
             """);
-        var vfs = new BinaryAssetOverlayVfs(baseVfs, "plugins/preloaded.db", dbBytes);
-
-        CompilationResult res = CompileErb(baseVfs);
-        using (var engine = CreateEngine(res, vfs))
-        {
-            var vars = (VariableStore)engine.Variables!;
-            Assert.Equal(EngineStepStatus.Completed, RunToCompletion(engine, res));
-            Assert.Equal("from_vfs", GetStr(vars, "STR", 0));
-        }
-
-        // Verify path traversal & absolute path rejection
-        var traversalVfs = new CompilerMemoryVfs();
-        traversalVfs.AddFile("ERB/MAIN.ERB", """
+        vfs.AddFile("ERB/MAIN.ERB", """
             @MAIN
-            SQL_CONNECT "BAD", "Data Source=../escape.db"
-            """);
-        CompilationResult badRes = CompileErb(traversalVfs);
-        using (var badEngine = CreateEngine(badRes, traversalVfs))
-        {
-            EngineStepStatus st = RunToCompletion(badEngine, badRes);
-            Assert.Equal(EngineStepStatus.Faulted, st);
-            Assert.IsType<UnauthorizedAccessException>(badEngine.FaultException);
-        }
+            #DIM MOD_RID
+            #DIM L_ROWS
+            #DIM M_ROWS
 
-        // Verify absolute path rejection
-        var absVfs = new CompilerMemoryVfs();
-        absVfs.AddFile("ERB/MAIN.ERB", """
-            @MAIN
-            SQL_CONNECT "BAD2", "Data Source=/tmp/escape.db"
+            ; Legacy default connection: SQL_READER_READ returns 0 for has-row and 1 for EOF
+            SQL_CONNECTION_OPEN "legacy_store"
+            SQL_EXECUTE_NONQUERY "STORE row1|L|10"
+            SQL_EXECUTE_NONQUERY "STORE <NULL>|L|20"
+            SQL_EXECUTE_READER LEGACY_RID, "GIVE ME SOME DATA WHERE COLUMN_A=L"
+            L_ROWS = 0
+            SQL_READER_READ LEGACY_RID
+            WHILE RESULT == 0
+                L_ROWS += 1
+                IF L_ROWS == 1
+                    STR:0 '= SQL_READER_GET_STRING(LEGACY_RID, 0)
+                    A:0 = SQL_READER_IS_NULL(LEGACY_RID, 0)
+                    A:1 = SQL_READER_IS_NULL(LEGACY_RID, 99)
+                    A:2 = SQL_READER_GET_LONG(LEGACY_RID, 99)
+                ELSEIF L_ROWS == 2
+                    A:3 = SQL_READER_IS_NULL(LEGACY_RID, 0)
+                    STR:1 '= SQL_READER_GET_STRING(LEGACY_RID, 0)
+                    A:4 = SQL_READER_GET_LONG(LEGACY_RID, 2)
+                ENDIF
+                SQL_READER_READ LEGACY_RID
+            WEND
+            A:5 = L_ROWS
+            A:6 = RESULT
+
+            ; Re-executing on same legacy reader ID cleanly replaces and disposes the prior cursor
+            SQL_EXECUTE_READER LEGACY_RID, "GIVE ME SOME DATA WHERE COLUMN_A=NONE"
+            SQL_READER_READ LEGACY_RID
+            A:7 = RESULT
+            A:8 = SQL_EXECUTE_SCALAR_LONG("COUNT WHERE COLUMN_A=L")
+            STR:2 '= SQL_EXECUTE_SCALAR_STRING("FIRST NAME WHERE COLUMN_A=L")
+
+            ; Modern named connection: SQL_READER_READ returns 1 for has-row and 0 for EOF
+            SQL_CONNECT "MOD", "dsl://modern"
+            SQL_EXECUTE_NONQUERY "MOD", "STORE m1|M|77"
+            MOD_RID = SQL_EXECUTE_READER("MOD", "GIVE ME SOME DATA WHERE COLUMN_A=M")
+            M_ROWS = 0
+            WHILE SQL_READER_READ(MOD_RID)
+                M_ROWS += 1
+                STR:3 '= SQL_READER_GET_STRING(MOD_RID, 0)
+                A:9 = SQL_READER_GET_LONG(MOD_RID, 2)
+            WEND
+            A:10 = M_ROWS
+            ; Leave MOD_RID open until SQL_DISCONNECT to confirm bridge closes readers on disconnect
+            A:11 = SQL_DISCONNECT("MOD")
+            A:12 = SQL_CLOSE()
             """);
-        CompilationResult absRes = CompileErb(absVfs);
-        using (var absEngine = CreateEngine(absRes, absVfs))
-        {
-            EngineStepStatus st = RunToCompletion(absEngine, absRes);
-            Assert.Equal(EngineStepStatus.Faulted, st);
-            Assert.IsType<UnauthorizedAccessException>(absEngine.FaultException);
-        }
+
+        var factory = new CustomDslDatabaseBackendFactory();
+        CompilationResult res = CompileErb(vfs);
+        using var engine = CreateEngine(res, vfs, factory);
+        var vars = (VariableStore)engine.Variables!;
+
+        Assert.Equal(EngineStepStatus.Completed, RunToCompletion(engine, res));
+
+        Assert.Equal("row1", GetStr(vars, "STR", 0));
+        Assert.Equal(0L, GetInt(vars, "A", 0));   // non-null
+        Assert.Equal(1L, GetInt(vars, "A", 1));   // out-of-range -> IS_NULL == 1
+        Assert.Equal(0L, GetInt(vars, "A", 2));   // out-of-range -> GET_LONG == 0
+        Assert.Equal(1L, GetInt(vars, "A", 3));   // null col -> IS_NULL == 1
+        Assert.Equal(string.Empty, GetStr(vars, "STR", 1));
+        Assert.Equal(20L, GetInt(vars, "A", 4));
+        Assert.Equal(2L, GetInt(vars, "A", 5));   // 2 rows iterated in legacy loop
+        Assert.Equal(1L, GetInt(vars, "A", 6));   // legacy EOF == 1
+        Assert.Equal(1L, GetInt(vars, "A", 7));   // empty reused legacy reader EOF == 1
+        Assert.Equal(2L, GetInt(vars, "A", 8));   // 1-arg default scalar long
+        Assert.Equal("row1", GetStr(vars, "STR", 2));
+        Assert.Equal("m1", GetStr(vars, "STR", 3));
+        Assert.Equal(77L, GetInt(vars, "A", 9));
+        Assert.Equal(1L, GetInt(vars, "A", 10));
+        Assert.Equal(1L, GetInt(vars, "A", 11));
+        Assert.Equal(1L, GetInt(vars, "A", 12));
+
+        Assert.Equal(0, engine.DatabaseSession!.ActiveReaderCount);
+        CustomDslDatabaseBackend backend = Assert.IsType<CustomDslDatabaseBackend>(engine.DatabaseBackend);
+        Assert.Equal(backend.CreatedReaders, backend.DisposedReaders);
     }
 
     [Fact]
-    public async Task MultiInstanceIsolation_ConcurrentEnginesWithSameAliasAndDbName_DoNotCollide()
+    public void XmlImport_AntiXxe_RejectsDtdAndUnsafePaths_AndSupportsWritableStorageFallback()
     {
-        var vfsIso = new CompilerMemoryVfs();
-        vfsIso.AddFile("ERB/MAIN.ERB", """
-            @MAIN_A
-            CALL WORKER(111, "instance_alpha")
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("plugins/xxe.xml", """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!DOCTYPE map [
+              <!ENTITY xxe SYSTEM "file:///etc/passwd">
+            ]>
+            <map><p><k>secret</k><v>&xxe;</v></p></map>
+            """);
+        vfs.AddFile("ERB/MAIN.ERB", """
+            @XXE_ATTACK
+            SQL_CONNECT "DB"
+            A:0 = SQL_IMPORT_MAP_XML("DB", "T", "plugins/xxe.xml")
 
-            @MAIN_B
-            CALL WORKER(222, "instance_beta")
+            @TRAVERSAL_ATTACK
+            SQL_CONNECT "DB"
+            A:0 = SQL_IMPORT_MAP_XML("DB", "T", "../outside.xml")
 
-            @WORKER(VAL_ID, TAG_STR)
-            #DIM VAL_ID
-            #DIMS TAG_STR
-            SQL_CONNECT "SHARED_MEM"
-            SQL_EXECUTE_NONQUERY "SHARED_MEM", "CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT, n INTEGER)"
-            SQL_P_EXECUTE_NONQUERY "SHARED_MEM", "INSERT INTO kv VALUES ('only', @0, @1)", TAG_STR, VAL_ID
-
-            SQL_CONNECT "SHARED_FILE", "Data Source=plugins/isolated.db"
-            SQL_EXECUTE_NONQUERY "SHARED_FILE", "CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT, n INTEGER)"
-            SQL_P_EXECUTE_NONQUERY "SHARED_FILE", "INSERT INTO kv VALUES ('only', @0, @1)", TAG_STR, VAL_ID
-
-            STR:0 '= SQL_EXECUTE_SCALAR_STRING("SHARED_MEM", "SELECT v FROM kv WHERE k = 'only'")
-            A:0 = SQL_EXECUTE_SCALAR_LONG("SHARED_MEM", "SELECT n FROM kv WHERE k = 'only'")
-            STR:1 '= SQL_EXECUTE_SCALAR_STRING("SHARED_FILE", "SELECT v FROM kv WHERE k = 'only'")
-            A:1 = SQL_EXECUTE_SCALAR_LONG("SHARED_FILE", "SELECT n FROM kv WHERE k = 'only'")
+            @FROM_WRITABLE
+            SQL_CONNECT "DB"
+            A:0 = SQL_IMPORT_MAP_XML("DB", "T", "user/runtime_map.xml")
+            STR:0 '= SQL_P_EXECUTE_SCALAR_STRING("DB", "LOOKUP T @0", "user_key")
             """);
 
-        CompilationResult isoRes = CompileErb(vfsIso);
+        CompilationResult res = CompileErb(vfs);
 
-        Task<(string MemStr, long MemInt, string FileStr, long FileInt)> RunEntry(string entryName) => Task.Run(() =>
+        // 1. XXE DTD must be rejected with XmlException before any pair is imported
+        var factory1 = new CustomDslDatabaseBackendFactory();
+        using (var engine = CreateEngine(res, vfs, factory1))
         {
-            using var engine = CreateEngine(isoRes, vfsIso);
+            Assert.Equal(EngineStepStatus.Faulted, RunToCompletion(engine, res, "XXE_ATTACK"));
+            Assert.IsType<XmlException>(engine.FaultException);
+            CustomDslDatabaseBackend backend = Assert.IsType<CustomDslDatabaseBackend>(engine.DatabaseBackend);
+            Assert.Equal(0, backend.ImportedPairCount);
+        }
+
+        // 2. Traversal path must be rejected with UnauthorizedAccessException
+        var factory2 = new CustomDslDatabaseBackendFactory();
+        using (var engine = CreateEngine(res, vfs, factory2))
+        {
+            Assert.Equal(EngineStepStatus.Faulted, RunToCompletion(engine, res, "TRAVERSAL_ATTACK"));
+            Assert.IsType<UnauthorizedAccessException>(engine.FaultException);
+        }
+
+        // 3. Direct DatabasePathValidator checks for colon, drive letter, null byte, and control chars
+        Assert.Throws<UnauthorizedAccessException>(() => DatabasePathValidator.ValidateConfinedRelativePath("/abs/a.xml"));
+        Assert.Throws<UnauthorizedAccessException>(() => DatabasePathValidator.ValidateConfinedRelativePath(@"C:\a.xml"));
+        Assert.Throws<UnauthorizedAccessException>(() => DatabasePathValidator.ValidateConfinedRelativePath("file:a.xml"));
+        Assert.Throws<UnauthorizedAccessException>(() => DatabasePathValidator.ValidateConfinedRelativePath("sub/a.xml\0.txt"));
+        Assert.Throws<UnauthorizedAccessException>(() => DatabasePathValidator.ValidateConfinedRelativePath("sub/a\n.xml"));
+
+        // 4. WritableStorage fallback works cleanly for runtime-generated XML maps
+        var storage = new InMemoryWritableStorage();
+        storage.SeedFile("user/runtime_map.xml", Encoding.UTF8.GetBytes("<map><p><k>user_key</k><v>user_val</v></p></map>"));
+        var factory3 = new CustomDslDatabaseBackendFactory();
+        using (var engine = CreateEngine(res, vfs, factory3))
+        {
+            engine.ConfigureWritableStorage(storage);
             var vars = (VariableStore)engine.Variables!;
-            engine.PushEntryFrame(isoRes.Module.Functions.First(f => f.Name.Equals(entryName, StringComparison.OrdinalIgnoreCase)));
-            EngineStepStatus status = engine.Step(100_000);
-            Assert.Equal(EngineStepStatus.Completed, status);
-            return (GetStr(vars, "STR", 0), GetInt(vars, "A", 0), GetStr(vars, "STR", 1), GetInt(vars, "A", 1));
-        });
-
-        var tA = RunEntry("MAIN_A");
-        var tB = RunEntry("MAIN_B");
-        var resA = await tA;
-        var resB = await tB;
-
-        Assert.Equal(("instance_alpha", 111L, "instance_alpha", 111L), resA);
-        Assert.Equal(("instance_beta", 222L, "instance_beta", 222L), resB);
+            Assert.Equal(EngineStepStatus.Completed, RunToCompletion(engine, res, "FROM_WRITABLE"));
+            Assert.Equal(1L, GetInt(vars, "A", 0));
+            Assert.Equal("user_val", GetStr(vars, "STR", 0));
+        }
     }
 
     [Fact]
-    public void LazyInitialization_EngineWithoutSqlCalls_KeepsSqliteStoreNull()
+    public void MissingDatabaseBackendFactory_ThrowsClearInvalidOperationException_AndLazyInitPreserved()
     {
         var vfs = new CompilerMemoryVfs();
         vfs.AddFile("ERB/MAIN.ERB", """
             @NO_SQL
-            A:0 = 12 + 30
-            DT_CREATE "PLAIN_DT"
-            A:1 = DT_EXIST("PLAIN_DT")
+            A:0 = 20 + 22
 
-            @WITH_SQL
-            SQL_CONNECT "LAZY_DB"
-            A:2 = SQL_EXECUTE_SCALAR_LONG("LAZY_DB", "SELECT 7 * 6")
+            @USE_SQL
+            SQL_CONNECT "MEM"
+            A:1 = SQL_EXECUTE_SCALAR_LONG("MEM", "COUNT WHERE COLUMN_A=X")
             """);
 
         CompilationResult res = CompileErb(vfs);
-        using var engine = CreateEngine(res, vfs);
-        var vars = (VariableStore)engine.Variables!;
 
-        Assert.Null(engine.Sqlite);
+        // 1. Without a factory, non-SQL scripts run cleanly and FlushDatabaseStorage is a safe no-op
+        using (var engine = CreateEngine(res, vfs, factory: null))
+        {
+            var vars = (VariableStore)engine.Variables!;
+            Assert.Equal(EngineStepStatus.Completed, RunToCompletion(engine, res, "NO_SQL"));
+            Assert.Equal(42L, GetInt(vars, "A", 0));
+            Assert.Null(engine.DatabaseBackend);
+            engine.FlushDatabaseStorage(); // must not throw or create session
 
-        engine.PushEntryFrame(res.Module.Functions.First(f => f.Name.Equals("NO_SQL", StringComparison.OrdinalIgnoreCase)));
-        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
-        Assert.Equal(42L, GetInt(vars, "A", 0));
-        Assert.Equal(1L, GetInt(vars, "A", 1));
-        Assert.Null(engine.Sqlite); // Zero allocation / zero init when unused!
+            // Invoking SQL_* without a registered factory must throw a clear InvalidOperationException
+            Assert.Equal(EngineStepStatus.Faulted, RunToCompletion(engine, res, "USE_SQL"));
+            InvalidOperationException ex = Assert.IsType<InvalidOperationException>(engine.FaultException);
+            Assert.Contains("IDatabaseBackendFactory", ex.Message, StringComparison.Ordinal);
+        }
 
-        engine.PushEntryFrame(res.Module.Functions.First(f => f.Name.Equals("WITH_SQL", StringComparison.OrdinalIgnoreCase)));
-        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
-        Assert.Equal(42L, GetInt(vars, "A", 2));
-        Assert.NotNull(engine.Sqlite);
-        Assert.Equal(1, engine.Sqlite!.ConnectionCount);
+        // 2. With a factory configured via HyperaGameLoadOptions, backend stays lazy until SQL_* runs and Flush delegates
+        var factory = new CustomDslDatabaseBackendFactory();
+        using (HyperaGameHost host = HyperaGameHost.LoadFromVfs(
+                   vfs,
+                   ownsVfs: false,
+                   options: new HyperaGameLoadOptions
+                   {
+                       DatabaseBackendFactory = factory,
+                       CompilerOptionsOverride = CompilerOptions.Default with { IgnoreUncalledFunction = false },
+                   }))
+        {
+            Assert.Equal(0, factory.CreateCount);
+            Assert.Null(host.Engine.DatabaseBackend);
+
+            host.Engine.FlushDatabaseStorage();
+            Assert.Equal(0, factory.CreateCount);
+
+            host.Engine.PushEntryFrame(host.Module.Functions.First(f => f.Name.Equals("NO_SQL", StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal(EngineStepStatus.Completed, host.Engine.Step(100_000));
+            Assert.Equal(0, factory.CreateCount);
+
+            host.Engine.PushEntryFrame(host.Module.Functions.First(f => f.Name.Equals("USE_SQL", StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal(EngineStepStatus.Completed, host.Engine.Step(100_000));
+            Assert.Equal(1, factory.CreateCount);
+
+            CustomDslDatabaseBackend backend = Assert.IsType<CustomDslDatabaseBackend>(host.Engine.DatabaseBackend);
+            Assert.Equal(0, backend.FlushCount);
+            host.Engine.FlushDatabaseStorage();
+            Assert.Equal(1, backend.FlushCount);
+        }
+
+        Assert.True(factory.LastBackend!.IsDisposed);
     }
 
     [Fact]
@@ -499,9 +407,12 @@ public sealed class EeSqlAndTimedInputTests
             throwOnError: true);
     }
 
-    private static EmueraEngine CreateEngine(CompilationResult res, IVirtualFileSystem vfs)
+    private static EmueraEngine CreateEngine(
+        CompilationResult res,
+        IVirtualFileSystem vfs,
+        IDatabaseBackendFactory? factory = null)
     {
-        var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default);
+        var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default, databaseBackendFactory: factory);
         var vars = (VariableStore)engine.Variables!;
         res.ApplyStaticInitializers(vars);
         new RuntimeDynamicCompiler(res.Module, res.Symbols).AttachTo(engine);
@@ -524,56 +435,244 @@ public sealed class EeSqlAndTimedInputTests
             ? vars.GetStr(slot, [index])
             : throw new KeyNotFoundException($"Slot '{name}' not found.");
 
-    private static void TryDeleteDirectory(string path)
+    private sealed class CustomDslDatabaseBackendFactory : IDatabaseBackendFactory
     {
-        try
+        public int CreateCount { get; private set; }
+        public CustomDslDatabaseBackend? LastBackend { get; private set; }
+
+        public IDatabaseBackend Create(DatabaseBackendContext context)
         {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-        catch
-        {
+            CreateCount++;
+            LastBackend = new CustomDslDatabaseBackend(context);
+            return LastBackend;
         }
     }
 
-    private sealed class BinaryAssetOverlayVfs : IVirtualFileSystem
+    /// <summary>
+    /// Pure in-memory non-SQL query DSL backend proving <c>Hypera.Core</c> makes zero SQLite or SQL syntax assumptions.
+    /// </summary>
+    private sealed class CustomDslDatabaseBackend : IDatabaseBackend
     {
-        private readonly IVirtualFileSystem _inner;
-        private readonly string _assetPath;
-        private readonly byte[] _assetBytes;
+        private readonly Dictionary<string, DslStore> _stores;
 
-        public BinaryAssetOverlayVfs(IVirtualFileSystem inner, string assetPath, byte[] assetBytes)
+        public CustomDslDatabaseBackend(DatabaseBackendContext context)
         {
-            _inner = inner;
-            _assetPath = VfsPathNormalizer.Normalize(assetPath);
-            _assetBytes = assetBytes;
+            StringComparer cmp = context.IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            _stores = new Dictionary<string, DslStore>(cmp);
         }
 
-        public string RootDescription => _inner.RootDescription;
+        public List<string> ReceivedCommands { get; } = [];
+        public int CreatedReaders { get; private set; }
+        public int DisposedReaders { get; private set; }
+        public int ImportedPairCount { get; private set; }
+        public int FlushCount { get; private set; }
+        public bool IsDisposed { get; private set; }
 
-        public bool FileExists(string virtualPath) =>
-            VfsPathNormalizer.EqualsIgnoreCase(virtualPath, _assetPath) || _inner.FileExists(virtualPath);
+        public long OpenDefaultConnection(string dbName)
+        {
+            _stores[DatabaseSessionBridge.DefaultConnectionAlias] = new DslStore();
+            return 1L;
+        }
 
-        public bool DirectoryExists(string virtualPath) => _inner.DirectoryExists(virtualPath);
+        public long Connect(string dbName, string? connectionString)
+        {
+            string alias = dbName ?? string.Empty;
+            if (!_stores.ContainsKey(alias))
+            {
+                _stores[alias] = new DslStore();
+            }
 
-        public Stream OpenRead(string virtualPath) =>
-            VfsPathNormalizer.EqualsIgnoreCase(virtualPath, _assetPath)
-                ? new MemoryStream(_assetBytes, writable: false)
-                : _inner.OpenRead(virtualPath);
+            return 1L;
+        }
 
-        public byte[] ReadAllBytes(string virtualPath) =>
-            VfsPathNormalizer.EqualsIgnoreCase(virtualPath, _assetPath)
-                ? _assetBytes.ToArray()
-                : _inner.ReadAllBytes(virtualPath);
+        public long CloseConnection(string? dbName) =>
+            _stores.Remove(dbName ?? DatabaseSessionBridge.DefaultConnectionAlias) ? 1L : 0L;
 
-        public string ReadAllText(string virtualPath, Encoding? overrideEncoding = null) =>
-            _inner.ReadAllText(virtualPath, overrideEncoding);
+        public long ExecuteNonQuery(string dbName, string commandText, ReadOnlySpan<object?> parameters)
+        {
+            ReceivedCommands.Add(commandText);
+            DslStore store = RequireStore(dbName);
+            string resolved = ExpandParams(commandText, parameters);
+            if (!resolved.StartsWith("STORE ", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Unsupported DSL command: '{resolved}'.");
+            }
 
-        public IEnumerable<string> EnumerateFiles(string directoryVirtualPath = "", string searchPattern = "*", bool recursive = true) =>
-            _inner.EnumerateFiles(directoryVirtualPath, searchPattern, recursive);
+            string[] parts = resolved["STORE ".Length..].Split('|');
+            string? name = parts[0] == "<NULL>" ? null : parts[0];
+            string colA = parts[1];
+            long score = long.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+            store.Rows.Add((name, colA, score));
+            return 1L;
+        }
 
-        public void Dispose() => _inner.Dispose();
+        public long ExecuteScalarLong(string dbName, string commandText, ReadOnlySpan<object?> parameters)
+        {
+            ReceivedCommands.Add(commandText);
+            DslStore store = RequireStore(dbName);
+            string resolved = ExpandParams(commandText, parameters);
+            const string prefix = "COUNT WHERE COLUMN_A=";
+            if (resolved.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                string filter = resolved[prefix.Length..];
+                return store.Rows.Count(r => string.Equals(r.ColumnA, filter, StringComparison.Ordinal));
+            }
+
+            return 0L;
+        }
+
+        public string ExecuteScalarString(string dbName, string commandText, ReadOnlySpan<object?> parameters)
+        {
+            ReceivedCommands.Add(commandText);
+            DslStore store = RequireStore(dbName);
+            string resolved = ExpandParams(commandText, parameters);
+
+            const string firstPrefix = "FIRST NAME WHERE COLUMN_A=";
+            if (resolved.StartsWith(firstPrefix, StringComparison.Ordinal))
+            {
+                string filter = resolved[firstPrefix.Length..];
+                var match = store.Rows.FirstOrDefault(r => string.Equals(r.ColumnA, filter, StringComparison.Ordinal));
+                return match.Name ?? string.Empty;
+            }
+
+            if (commandText.StartsWith("LOOKUP ", StringComparison.Ordinal))
+            {
+                string[] header = commandText.Split(' ', 3);
+                string mapName = header[1];
+                string key = parameters.Length > 0 ? Convert.ToString(parameters[0]) ?? string.Empty : string.Empty;
+                return store.Maps.TryGetValue(mapName, out Dictionary<string, string>? dict) &&
+                       dict.TryGetValue(key, out string? val)
+                    ? val
+                    : string.Empty;
+            }
+
+            return string.Empty;
+        }
+
+        public IDatabaseReader ExecuteReader(string dbName, string commandText, ReadOnlySpan<object?> parameters)
+        {
+            ReceivedCommands.Add(commandText);
+            DslStore store = RequireStore(dbName);
+            string resolved = ExpandParams(commandText, parameters);
+            const string prefix = "GIVE ME SOME DATA WHERE COLUMN_A=";
+            if (!resolved.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Unsupported DSL query: '{resolved}'.");
+            }
+
+            string filter = resolved[prefix.Length..];
+            List<(string? Name, string ColumnA, long Score)> rows = store.Rows
+                .Where(r => string.Equals(r.ColumnA, filter, StringComparison.Ordinal))
+                .ToList();
+
+            CreatedReaders++;
+            return new DslReader(rows, () => DisposedReaders++);
+        }
+
+        public long ImportKeyValuePairs(string dbName, string targetName, IEnumerable<KeyValuePair<string, string>> pairs)
+        {
+            DslStore store = RequireStore(dbName);
+            if (!store.Maps.TryGetValue(targetName, out Dictionary<string, string>? dict))
+            {
+                dict = new Dictionary<string, string>(StringComparer.Ordinal);
+                store.Maps[targetName] = dict;
+            }
+
+            long count = 0;
+            foreach (KeyValuePair<string, string> kv in pairs)
+            {
+                dict[kv.Key] = kv.Value;
+                count++;
+                ImportedPairCount++;
+            }
+
+            return count;
+        }
+
+        public void FlushToWritableStorage() => FlushCount++;
+
+        public void Dispose()
+        {
+            IsDisposed = true;
+            _stores.Clear();
+        }
+
+        private DslStore RequireStore(string dbName) =>
+            _stores.TryGetValue(dbName ?? string.Empty, out DslStore? store)
+                ? store
+                : throw new InvalidOperationException($"Connection '{dbName}' is not open.");
+
+        private static string ExpandParams(string commandText, ReadOnlySpan<object?> parameters)
+        {
+            string result = commandText;
+            for (int i = parameters.Length - 1; i >= 0; i--)
+            {
+                result = result.Replace($"@{i}", Convert.ToString(parameters[i], System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty, StringComparison.Ordinal);
+            }
+
+            return result;
+        }
+
+        private sealed class DslStore
+        {
+            public List<(string? Name, string ColumnA, long Score)> Rows { get; } = [];
+            public Dictionary<string, Dictionary<string, string>> Maps { get; } = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private sealed class DslReader : IDatabaseReader
+        {
+            private readonly List<(string? Name, string ColumnA, long Score)> _rows;
+            private readonly Action _onDispose;
+            private int _index = -1;
+            private bool _disposed;
+
+            public DslReader(List<(string? Name, string ColumnA, long Score)> rows, Action onDispose)
+            {
+                _rows = rows;
+                _onDispose = onDispose;
+            }
+
+            public int FieldCount => 3;
+
+            public bool Read()
+            {
+                if (_disposed || _index + 1 >= _rows.Count)
+                {
+                    return false;
+                }
+
+                _index++;
+                return true;
+            }
+
+            public bool IsNull(int ordinal) => ordinal switch
+            {
+                0 => _rows[_index].Name is null,
+                1 => false,
+                2 => false,
+                _ => true,
+            };
+
+            public long GetInt64(int ordinal) => ordinal == 2 ? _rows[_index].Score : 0L;
+
+            public string GetString(int ordinal) => ordinal switch
+            {
+                0 => _rows[_index].Name ?? string.Empty,
+                1 => _rows[_index].ColumnA,
+                2 => _rows[_index].Score.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                _ => string.Empty,
+            };
+
+            public void Dispose()
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _onDispose();
+            }
+        }
     }
 }
