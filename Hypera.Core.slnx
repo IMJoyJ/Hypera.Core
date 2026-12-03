@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Hypera.Audio/Hypera.Audio.csproj" />
+    <Project Path="src/Hypera.Core/Hypera.Core.csproj" />
+    <Project Path="src/Hypera.Database.Sqlite/Hypera.Database.Sqlite.csproj" />
+    <Project Path="src/Hypera.LegacyPluginShim/Hypera.LegacyPluginShim.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hypera.Core.Tests/Hypera.Core.Tests.csproj" />
+    <Project Path="tests/Hypera.Database.Sqlite.Tests/Hypera.Database.Sqlite.Tests.csproj" />
+  </Folder>
+</Solution>
