@@ -72,34 +72,39 @@ public sealed class EncodingAndVfsTests
             includesPrebuiltBytecode: true);
 
         Assert.True(header.IsValid);
+        Assert.Equal(HepHeaderV2.CurrentVersion, header.Version);
         Assert.Equal(3u, header.EntryCount);
-        Assert.True(header.Flags.HasFlag(ArchivePackageFlags.DeflateCompressed));
         Assert.True(header.Flags.HasFlag(ArchivePackageFlags.IncludesPrebuiltBytecode));
 
+        ArchiveEntryDescriptor titleDesc;
         ms.Position = 0;
         using (var vfs = new HepArchiveVfs(ms, "test.hep", leaveOpen: true))
         {
+            Assert.Equal(HepHeaderV2.CurrentVersion, vfs.FormatVersion);
             Assert.True(vfs.HasPrebuiltBytecode);
+            Assert.True(vfs.VerifyIntegrityDigest());
             Assert.True(vfs.FileExists("erb/system/title.erb"));
             Assert.True(vfs.DirectoryExists("ERB"));
             Assert.True(vfs.DirectoryExists("erb/system"));
             Assert.Equal(repeatedScript, vfs.ReadAllText("ERB/System/Title.ERB"));
             Assert.Equal(fakeHeb, vfs.ReadAllBytes("game.heb"));
 
-            Assert.True(vfs.TryGetDescriptor("erb/system/title.erb", out var desc));
-            Assert.True(desc.IsCompressed);
-            Assert.True(desc.StoredByteLength < desc.UncompressedByteLength);
+            Assert.True(vfs.TryGetDescriptor("erb/system/title.erb", out titleDesc));
+            Assert.True(titleDesc.IsCompressed);
+            Assert.Equal(HepCompressionMethod.Zstd, titleDesc.CompressionMethod);
+            Assert.True(titleDesc.StoredByteLength < titleDesc.UncompressedByteLength);
 
             string[] erbFiles = vfs.EnumerateFiles("erb", "*.erb", recursive: true).ToArray();
             Assert.Single(erbFiles);
             Assert.Equal("ERB/System/Title.ERB", erbFiles[0]);
         }
 
-        // Corrupt a payload byte and confirm CRC32 mismatch throws InvalidDataException
+        // Corrupt a payload byte and confirm integrity digest fails and ReadAllBytes throws InvalidDataException
         byte[] corrupted = ms.ToArray();
-        corrupted[ArchivePackageHeader.SizeInBytes + 2] ^= 0xFF;
+        corrupted[checked((int)titleDesc.PayloadOffset) + 2] ^= 0xFF;
         using var corruptedMs = new MemoryStream(corrupted, writable: false);
         using var corruptedVfs = new HepArchiveVfs(corruptedMs, "corrupted.hep");
+        Assert.False(corruptedVfs.VerifyIntegrityDigest());
         Assert.Throws<InvalidDataException>(() => corruptedVfs.ReadAllBytes("erb/system/title.erb"));
     }
 

@@ -40,7 +40,7 @@ public sealed class BoundedSubStream : Stream
             throw new ArgumentException("Inner stream must support reading and seeking.", nameof(inner));
         }
 
-        if (offset < 0 || length < 0 || offset + length > inner.Length)
+        if (offset < 0 || length < 0 || offset > inner.Length || length > inner.Length - offset)
         {
             throw new ArgumentOutOfRangeException(nameof(length), "Sub-stream bounds exceed inner stream length.");
         }
@@ -252,7 +252,8 @@ public static class SingleFileBundleCodec
 
         long payloadOffset = BinaryPrimitives.ReadInt64LittleEndian(buf[0..8]);
         long payloadLength = BinaryPrimitives.ReadInt64LittleEndian(buf[8..16]);
-        if (payloadOffset < 0 || payloadLength <= 0 || payloadOffset + payloadLength != stream.Length - TrailerSizeInBytes)
+        long trailerStart = stream.Length - TrailerSizeInBytes;
+        if (payloadOffset < 0 || payloadLength <= 0 || payloadOffset > trailerStart || payloadLength != trailerStart - payloadOffset)
         {
             return false;
         }

@@ -1,27 +1,37 @@
-using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.IO.Enumeration;
+using System.Security.Cryptography;
 using System.Text;
+using ZstdSharp;
 
 namespace Hypera.VirtualFs;
 
 /// <summary>
-/// Read-only <see cref="IVirtualFileSystem"/> backed by a single-file Hypera Engine Package (.hep, magic "HEPK")
-/// with fast indexed random-access entry reads, Deflate decompression, and CRC32 verification.
+/// Read-only <see cref="IVirtualFileSystem"/> backed by a single-file Hypera Engine Package (<c>.hep</c>, magic <c>"HEPK"</c>),
+/// supporting BOTH legacy v1 (Deflate) and v2 (Stored / Zstd / ZstdWithDict + Manifest JSON + CNSA 2.0 SHA-512 &amp; ML-DSA-87)
+/// with overflow-safe bounds checks, non-overlap validation, strict path validation, and streaming bounded decompression.
 /// </summary>
-public sealed class HepArchiveVfs : IVirtualFileSystem
+public sealed partial class HepArchiveVfs : IVirtualFileSystem
 {
     private readonly Stream _stream;
     private readonly bool _leaveOpen;
     private readonly IEncodingDetector _encodingDetector;
+    private readonly HepReadOptions _options;
     private readonly Dictionary<string, ArchiveEntryDescriptor> _entryIndex;
     private readonly HashSet<string> _directoryIndex;
+    private readonly ConcurrentBag<Decompressor> _dictDecompressorPool = [];
+    private byte[]? _zstdDictionary;
+    private byte[]? _rawHeaderV2Bytes;
     private string[] _sortedPaths = [];
     private Dictionary<string, string[]> _directFilesByDir = new(VfsPathNormalizer.Comparer);
     private readonly object _syncLock = new();
     private bool _disposed;
 
-    public HepArchiveVfs(string archivePath, IEncodingDetector? encodingDetector = null)
+    public HepArchiveVfs(
+        string archivePath,
+        IEncodingDetector? encodingDetector = null,
+        HepReadOptions? options = null)
         : this(
             new FileStream(
                 Path.GetFullPath(archivePath),
@@ -30,7 +40,8 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
                 FileShare.Read),
             Path.GetFullPath(archivePath),
             leaveOpen: false,
-            encodingDetector: encodingDetector)
+            encodingDetector: encodingDetector,
+            options: options)
     {
     }
 
@@ -38,7 +49,8 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
         Stream stream,
         string rootDescription = "memory.hep",
         bool leaveOpen = false,
-        IEncodingDetector? encodingDetector = null)
+        IEncodingDetector? encodingDetector = null,
+        HepReadOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanSeek || !stream.CanRead)
@@ -50,17 +62,50 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
         _leaveOpen = leaveOpen;
         RootDescription = rootDescription;
         _encodingDetector = encodingDetector ?? EncodingDetector.Default;
+        _options = options ?? HepReadOptions.Default;
+        ValidateReadOptions(_options);
+
         _entryIndex = new Dictionary<string, ArchiveEntryDescriptor>(VfsPathNormalizer.Comparer);
         _directoryIndex = new HashSet<string>(VfsPathNormalizer.Comparer) { string.Empty };
 
-        Header = ReadHeaderAndIndex();
+        try
+        {
+            Header = ReadAndValidateArchive();
+        }
+        catch
+        {
+            if (!_leaveOpen)
+            {
+                _stream.Dispose();
+            }
+
+            throw;
+        }
     }
 
     public string RootDescription { get; }
 
+    public ushort FormatVersion { get; private set; }
+
     public ArchivePackageHeader Header { get; }
 
-    public bool HasPrebuiltBytecode => Header.Flags.HasFlag(ArchivePackageFlags.IncludesPrebuiltBytecode);
+    public HepHeaderV2? HeaderV2 { get; private set; }
+
+    public HepPackageManifest? Manifest { get; private set; }
+
+    public HepTrailerV2? Trailer { get; private set; }
+
+    public HepReadOptions ReadOptions => _options;
+
+    public bool HasPrebuiltBytecode => FormatVersion == HepHeaderV2.CurrentVersion
+        ? HeaderV2!.Value.Flags.HasFlag(HepV2Flags.IncludesPrebuiltBytecode)
+        : Header.Flags.HasFlag(ArchivePackageFlags.IncludesPrebuiltBytecode);
+
+    public bool HasZstdDictionary => _zstdDictionary is { Length: > 0 };
+
+    public ulong DictionaryByteLength => HeaderV2?.DictByteLength ?? 0UL;
+
+    public bool HasSignature => HeaderV2?.Flags.HasFlag(HepV2Flags.HasSignature) ?? false;
 
     public IReadOnlyCollection<ArchiveEntryDescriptor> Entries => _entryIndex.Values;
 
@@ -87,6 +132,57 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
         return _directoryIndex.Contains(normalized);
     }
 
+    /// <summary>
+    /// Streams <c>[0 .. TrailerOffset)</c> in O(1) memory and verifies the CNSA 2.0 digest recorded in
+    /// <see cref="Trailer"/>. Returns <see langword="false"/> for v1 archives (which have no whole-archive trailer)
+    /// or when the digest does not match.
+    /// </summary>
+    public bool VerifyIntegrityDigest()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (FormatVersion != HepHeaderV2.CurrentVersion || HeaderV2 is not { } h2 || Trailer is not { } trailer)
+        {
+            return false;
+        }
+
+        byte[] actualDigest;
+        lock (_syncLock)
+        {
+            actualDigest = HepPackageWriter.ComputeStreamingHash(_stream, 0L, checked((long)h2.TrailerOffset), trailer.HashAlgorithm);
+        }
+
+        return CryptographicOperations.FixedTimeEquals(actualDigest, trailer.Digest);
+    }
+
+    /// <summary>
+    /// Verifies BOTH the streaming CNSA 2.0 trailer digest AND the FIPS 204 ML-DSA-87 signature against
+    /// <paramref name="trustedPublicKeyOrSpki"/>.
+    /// </summary>
+    public bool VerifySignature(ReadOnlySpan<byte> trustedPublicKeyOrSpki, HepPqcBackend? backend = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (FormatVersion != HepHeaderV2.CurrentVersion
+            || HeaderV2 is not { } h2
+            || Trailer is not { } trailer
+            || _rawHeaderV2Bytes is null)
+        {
+            return false;
+        }
+
+        if (trailer.SignatureAlgorithm != HepSignatureAlgorithm.MlDsa87 || trailer.Signature is null)
+        {
+            return false;
+        }
+
+        if (!VerifyIntegrityDigest())
+        {
+            return false;
+        }
+
+        byte[] transcript = HepPqcSigner.BuildSigningTranscript(_rawHeaderV2Bytes, trailer.HashAlgorithm, trailer.Digest);
+        return HepPqcSigner.Verify(transcript, trailer.Signature, trustedPublicKeyOrSpki, backend ?? _options.PqcBackend);
+    }
+
     public Stream OpenRead(string virtualPath)
     {
         byte[] data = ReadAllBytes(virtualPath);
@@ -110,90 +206,99 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
             throw new FileNotFoundException($"Virtual file not found in .hep archive: '{normalized}'.", normalized);
         }
 
-        int uncompressedLen = checked((int)desc.UncompressedByteLength);
+        if (desc.UncompressedByteLength > (ulong)_options.MaxSingleEntryUncompressedBytes || desc.UncompressedByteLength > int.MaxValue)
+        {
+            throw new InvalidDataException(
+                $"Entry '{normalized}' uncompressed size ({desc.UncompressedByteLength}) exceeds maximum allowed ({_options.MaxSingleEntryUncompressedBytes}).");
+        }
+
+        int uncompressedLen = (int)desc.UncompressedByteLength;
         long totalBytes = uncompressedLen;
         byteProgress?.Invoke(0L, totalBytes);
 
         byte[] result;
         uint actualCrc;
-        if (desc.IsCompressed)
+
+        switch (desc.CompressionMethod)
         {
-            byte[] storedBytes;
-            lock (_syncLock)
-            {
-                _stream.Position = checked((long)desc.PayloadOffset);
-                storedBytes = new byte[checked((int)desc.StoredByteLength)];
-                _stream.ReadExactly(storedBytes);
-            }
+            case HepCompressionMethod.Stored:
+                result = ReadStoredBounded(desc, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
+                break;
 
-            cancellationToken.ThrowIfCancellationRequested();
-            result = new byte[uncompressedLen];
-            uint runningCrc = Crc32Helper.Initial;
-            int offset = 0;
-            const int ChunkBytes = 512 * 1024;
-            long reportStep = byteProgress is not null ? Math.Max(256 * 1024L, totalBytes / 64) : long.MaxValue;
-            long nextReportAt = reportStep;
-
-            using var compressedStream = new MemoryStream(storedBytes, writable: false);
-            using var deflate = new DeflateStream(compressedStream, CompressionMode.Decompress);
-            while (offset < uncompressedLen)
+            case HepCompressionMethod.Deflate:
             {
+                byte[] storedBytes = ReadRawPayloadBytes(desc, normalized);
                 cancellationToken.ThrowIfCancellationRequested();
-                int toRead = Math.Min(ChunkBytes, uncompressedLen - offset);
-                int read = deflate.Read(result, offset, toRead);
-                if (read == 0)
-                {
-                    throw new EndOfStreamException(
-                        $"Unexpected end of compressed stream reading '{normalized}' from .hep archive ({offset}/{uncompressedLen} bytes).");
-                }
-
-                runningCrc = Crc32Helper.Update(runningCrc, result.AsSpan(offset, read));
-                offset += read;
-
-                if (byteProgress is not null && offset >= nextReportAt)
-                {
-                    byteProgress(offset, totalBytes);
-                    nextReportAt = offset + reportStep;
-                }
+                using var compressedStream = new MemoryStream(storedBytes, writable: false);
+                using var deflate = new DeflateStream(compressedStream, CompressionMode.Decompress);
+                result = DecompressBoundedStream(deflate, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
+                break;
             }
 
-            actualCrc = Crc32Helper.Finalize(runningCrc);
-        }
-        else
-        {
-            result = new byte[uncompressedLen];
-            uint runningCrc = Crc32Helper.Initial;
-            int offset = 0;
-            const int ChunkBytes = 512 * 1024;
-            long reportStep = byteProgress is not null ? Math.Max(256 * 1024L, totalBytes / 64) : long.MaxValue;
-            long nextReportAt = reportStep;
-
-            lock (_syncLock)
+            case HepCompressionMethod.Zstd:
             {
-                _stream.Position = checked((long)desc.PayloadOffset);
-                while (offset < uncompressedLen)
+                byte[] storedBytes = ReadRawPayloadBytes(desc, normalized);
+                cancellationToken.ThrowIfCancellationRequested();
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int toRead = Math.Min(ChunkBytes, uncompressedLen - offset);
-                    int read = _stream.Read(result, offset, toRead);
-                    if (read == 0)
-                    {
-                        throw new EndOfStreamException(
-                            $"Unexpected end of stream reading '{normalized}' from .hep archive ({offset}/{uncompressedLen} bytes).");
-                    }
-
-                    runningCrc = Crc32Helper.Update(runningCrc, result.AsSpan(offset, read));
-                    offset += read;
-
-                    if (byteProgress is not null && offset >= nextReportAt)
-                    {
-                        byteProgress(offset, totalBytes);
-                        nextReportAt = offset + reportStep;
-                    }
+                    using var compressedStream = new MemoryStream(storedBytes, writable: false);
+                    using var zstd = new DecompressionStream(compressedStream, bufferSize: 0, checkEndOfStream: true, leaveOpen: true);
+                    result = DecompressBoundedStream(zstd, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
                 }
+                catch (ZstdException ex)
+                {
+                    throw new InvalidDataException($"Corrupt Zstd payload reading '{normalized}' from .hep archive.", ex);
+                }
+
+                break;
             }
 
-            actualCrc = Crc32Helper.Finalize(runningCrc);
+            case HepCompressionMethod.ZstdWithDict:
+            {
+                if (_zstdDictionary is null || _zstdDictionary.Length == 0)
+                {
+                    throw new InvalidDataException($"Entry '{normalized}' requires a Zstd dictionary, but none is present in archive.");
+                }
+
+                byte[] storedBytes = ReadRawPayloadBytes(desc, normalized);
+                cancellationToken.ThrowIfCancellationRequested();
+                Decompressor decompressor = RentDictDecompressor();
+                bool cleanReturn = false;
+                try
+                {
+                    using var compressedStream = new MemoryStream(storedBytes, writable: false);
+                    using var zstd = new DecompressionStream(
+                        compressedStream,
+                        decompressor,
+                        bufferSize: 0,
+                        checkEndOfStream: true,
+                        preserveDecompressor: true,
+                        leaveOpen: true);
+                    result = DecompressBoundedStream(zstd, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
+                    decompressor.ResetStream();
+                    cleanReturn = true;
+                }
+                catch (ZstdException ex)
+                {
+                    throw new InvalidDataException($"Corrupt Zstd-dictionary payload reading '{normalized}' from .hep archive.", ex);
+                }
+                finally
+                {
+                    if (cleanReturn && !_disposed)
+                    {
+                        _dictDecompressorPool.Add(decompressor);
+                    }
+                    else
+                    {
+                        decompressor.Dispose();
+                    }
+                }
+
+                break;
+            }
+
+            default:
+                throw new InvalidDataException($"Unsupported compression method {(byte)desc.CompressionMethod} for '{normalized}'.");
         }
 
         if (actualCrc != desc.Crc32)
@@ -274,84 +379,6 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
         }
     }
 
-    private ArchivePackageHeader ReadHeaderAndIndex()
-    {
-        _stream.Position = 0;
-        Span<byte> headerBytes = stackalloc byte[ArchivePackageHeader.SizeInBytes];
-        if (_stream.Length < ArchivePackageHeader.SizeInBytes)
-        {
-            throw new InvalidDataException("Stream is too short to contain a valid .hep header.");
-        }
-
-        _stream.ReadExactly(headerBytes);
-        if (!ArchivePackageHeader.TryRead(headerBytes, out ArchivePackageHeader header))
-        {
-            throw new InvalidDataException("Invalid .hep archive header or unsupported version.");
-        }
-
-        if ((long)(header.IndexOffset + header.IndexByteLength) > _stream.Length)
-        {
-            throw new InvalidDataException(".hep archive index table extends past end of stream.");
-        }
-
-        _stream.Position = checked((long)header.IndexOffset);
-        byte[] indexBytes = new byte[checked((int)header.IndexByteLength)];
-        _stream.ReadExactly(indexBytes);
-
-        ReadOnlySpan<byte> span = indexBytes;
-        int offset = 0;
-        for (uint i = 0; i < header.EntryCount; i++)
-        {
-            if (offset + 4 > span.Length)
-            {
-                throw new InvalidDataException("Truncated .hep index table (missing path length).");
-            }
-
-            int pathLen = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset, 4));
-            offset += 4;
-            if (pathLen < 0 || offset + pathLen + 29 > span.Length)
-            {
-                throw new InvalidDataException("Truncated .hep index table entry.");
-            }
-
-            string rawPath = Encoding.UTF8.GetString(span.Slice(offset, pathLen));
-            offset += pathLen;
-
-            ulong payloadOffset = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(offset, 8));
-            ulong storedLength = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(offset + 8, 8));
-            ulong uncompressedLength = BinaryPrimitives.ReadUInt64LittleEndian(span.Slice(offset + 16, 8));
-            uint crc32 = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(offset + 24, 4));
-            bool isCompressed = span[offset + 28] != 0;
-            offset += 29;
-
-            if (rawPath.EndsWith('/'))
-            {
-                string emptyDir = VfsPathNormalizer.Normalize(rawPath);
-                if (emptyDir.Length > 0)
-                {
-                    AddDirectoryHierarchy(emptyDir);
-                }
-
-                continue;
-            }
-
-            string normalized = VfsPathNormalizer.Normalize(rawPath);
-            var desc = new ArchiveEntryDescriptor(
-                normalized,
-                payloadOffset,
-                storedLength,
-                uncompressedLength,
-                crc32,
-                isCompressed);
-
-            _entryIndex[normalized] = desc;
-            AddDirectoryHierarchy(VfsPathNormalizer.GetDirectoryName(normalized));
-        }
-
-        BuildEnumerationCaches();
-        return header;
-    }
-
     private void BuildEnumerationCaches()
     {
         string[] sorted = new string[_entryIndex.Count];
@@ -399,6 +426,11 @@ public sealed class HepArchiveVfs : IVirtualFileSystem
         }
 
         _disposed = true;
+        while (_dictDecompressorPool.TryTake(out Decompressor? decompressor))
+        {
+            decompressor.Dispose();
+        }
+
         if (!_leaveOpen)
         {
             _stream.Dispose();
