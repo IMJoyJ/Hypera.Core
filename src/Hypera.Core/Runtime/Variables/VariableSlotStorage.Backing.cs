@@ -6,6 +6,7 @@ public sealed partial class VariableSlotStorage
 {
     internal long[] EnsureContiguousIntArray()
     {
+        NotifyBeforeMutation();
         if (_backingInitialized && _denseInt is not null && _denseInt.Length == TotalLength)
         {
             return _denseInt;
@@ -48,6 +49,7 @@ public sealed partial class VariableSlotStorage
 
     internal string[] EnsureContiguousStrArray()
     {
+        NotifyBeforeMutation();
         if (_backingInitialized && _denseStr is not null && _denseStr.Length == TotalLength)
         {
             for (int i = 0; i < _denseStr.Length; i++)

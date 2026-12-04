@@ -6,6 +6,12 @@ public sealed partial class VariableSlotStorage
 {
     internal void ClearToZeroOrEmpty()
     {
+        if (_backingInitialized && !HasAllocatedStorage)
+        {
+            return;
+        }
+
+        NotifyBeforeMutation();
         _denseInt = null;
         _intPages = null;
         _denseStr = null;
@@ -15,6 +21,12 @@ public sealed partial class VariableSlotStorage
 
     internal void ResetToInitialValues()
     {
+        if (!_backingInitialized && !HasAllocatedStorage)
+        {
+            return;
+        }
+
+        NotifyBeforeMutation();
         _denseInt = null;
         _intPages = null;
         _denseStr = null;
@@ -65,6 +77,7 @@ public sealed partial class VariableSlotStorage
                 int clearEnd = Math.Min(hi, _denseInt.Length);
                 if (lo < clearEnd)
                 {
+                    NotifyBeforeMutation();
                     _denseInt.AsSpan(lo, clearEnd - lo).Clear();
                 }
 
@@ -79,6 +92,7 @@ public sealed partial class VariableSlotStorage
                 {
                     long[]? page = _intPages[p];
                     if (page is null) continue;
+                    NotifyBeforeMutation();
                     int pageBase = p << PageShift;
                     int segLo = Math.Max(lo, pageBase) - pageBase;
                     int segHi = Math.Min(hi, pageBase + page.Length) - pageBase;
@@ -97,6 +111,7 @@ public sealed partial class VariableSlotStorage
         }
 
         // Non-zero fill
+        NotifyBeforeMutation();
         if (TotalLength <= PagedThreshold)
         {
             EnsureDenseIntCapacity(hi - 1);
@@ -182,6 +197,7 @@ public sealed partial class VariableSlotStorage
                 int clearEnd = Math.Min(hi, _denseStr.Length);
                 if (lo < clearEnd)
                 {
+                    NotifyBeforeMutation();
                     _denseStr.AsSpan(lo, clearEnd - lo).Clear();
                 }
 
@@ -196,6 +212,7 @@ public sealed partial class VariableSlotStorage
                 {
                     string?[]? page = _strPages[p];
                     if (page is null) continue;
+                    NotifyBeforeMutation();
                     int pageBase = p << PageShift;
                     int segLo = Math.Max(lo, pageBase) - pageBase;
                     int segHi = Math.Min(hi, pageBase + page.Length) - pageBase;
@@ -214,6 +231,7 @@ public sealed partial class VariableSlotStorage
         }
 
         // Non-empty fill
+        NotifyBeforeMutation();
         if (TotalLength <= PagedThreshold)
         {
             EnsureDenseStrCapacity(hi - 1);

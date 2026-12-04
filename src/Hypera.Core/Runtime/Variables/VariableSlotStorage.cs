@@ -61,6 +61,7 @@ public sealed partial class VariableSlotStorage
             : null;
         set
         {
+            NotifyBeforeMutation();
             _denseInt = value;
             _intPages = null;
             _backingInitialized = value is not null;
@@ -78,6 +79,7 @@ public sealed partial class VariableSlotStorage
             : null;
         set
         {
+            NotifyBeforeMutation();
             _denseStr = value;
             _strPages = null;
             _backingInitialized = value is not null;
@@ -86,6 +88,7 @@ public sealed partial class VariableSlotStorage
 
     internal void ApplyInitialIntValues(long[]? initial)
     {
+        NotifyBeforeMutation();
         InitialIntValues = initial;
         _denseInt = null;
         _intPages = null;
@@ -94,113 +97,8 @@ public sealed partial class VariableSlotStorage
 
     internal void ApplyInitialStrValues(string[]? initial)
     {
+        NotifyBeforeMutation();
         InitialStrValues = initial;
-        _denseStr = null;
-        _strPages = null;
-        _backingInitialized = false;
-    }
-
-    internal sealed record SlotUndoSnapshot(
-        int SlotId,
-        int Rank,
-        int Dim0,
-        int Dim1,
-        int Dim2,
-        int TotalLength,
-        bool BackingInitialized,
-        long[]? DenseInt,
-        long[]?[]? IntPages,
-        string?[]? DenseStr,
-        string?[]?[]? StrPages);
-
-    internal SlotUndoSnapshot CaptureUndoSnapshot(Dictionary<object, object>? liveToClonedArrayMap)
-    {
-        long[]? denseIntCopy = null;
-        if (_denseInt is not null)
-        {
-            denseIntCopy = new long[_denseInt.Length];
-            _denseInt.AsSpan().CopyTo(denseIntCopy);
-            if (liveToClonedArrayMap is not null)
-            {
-                liveToClonedArrayMap[_denseInt] = denseIntCopy;
-            }
-        }
-
-        long[]?[]? intPagesCopy = null;
-        if (_intPages is not null)
-        {
-            intPagesCopy = new long[]?[_intPages.Length];
-            for (int i = 0; i < _intPages.Length; i++)
-            {
-                long[]? page = _intPages[i];
-                if (page is not null)
-                {
-                    var pCopy = new long[page.Length];
-                    page.AsSpan().CopyTo(pCopy);
-                    intPagesCopy[i] = pCopy;
-                }
-            }
-        }
-
-        string?[]? denseStrCopy = null;
-        if (_denseStr is not null)
-        {
-            denseStrCopy = new string?[_denseStr.Length];
-            _denseStr.AsSpan().CopyTo(denseStrCopy);
-            if (liveToClonedArrayMap is not null)
-            {
-                liveToClonedArrayMap[_denseStr] = denseStrCopy;
-            }
-        }
-
-        string?[]?[]? strPagesCopy = null;
-        if (_strPages is not null)
-        {
-            strPagesCopy = new string?[]?[_strPages.Length];
-            for (int i = 0; i < _strPages.Length; i++)
-            {
-                string?[]? page = _strPages[i];
-                if (page is not null)
-                {
-                    var pCopy = new string?[page.Length];
-                    page.AsSpan().CopyTo(pCopy);
-                    strPagesCopy[i] = pCopy;
-                }
-            }
-        }
-
-        return new SlotUndoSnapshot(
-            SlotId,
-            Rank,
-            Dim0,
-            Dim1,
-            Dim2,
-            TotalLength,
-            _backingInitialized,
-            denseIntCopy,
-            intPagesCopy,
-            denseStrCopy,
-            strPagesCopy);
-    }
-
-    internal void RestoreUndoSnapshot(SlotUndoSnapshot snap)
-    {
-        Rank = snap.Rank;
-        Dim0 = snap.Dim0;
-        Dim1 = snap.Dim1;
-        Dim2 = snap.Dim2;
-        TotalLength = snap.TotalLength;
-        _backingInitialized = snap.BackingInitialized;
-        _denseInt = snap.DenseInt;
-        _intPages = snap.IntPages;
-        _denseStr = snap.DenseStr;
-        _strPages = snap.StrPages;
-    }
-
-    internal void ResetToUnallocated()
-    {
-        _denseInt = null;
-        _intPages = null;
         _denseStr = null;
         _strPages = null;
         _backingInitialized = false;
@@ -208,6 +106,7 @@ public sealed partial class VariableSlotStorage
 
     internal void ResizeAndClear(ReadOnlySpan<int> dims)
     {
+        NotifyBeforeMutation();
         int rank = dims.Length;
         int d0 = rank >= 1 ? Math.Max(1, dims[0]) : 1;
         int d1 = rank >= 2 ? Math.Max(1, dims[1]) : 1;
@@ -261,6 +160,12 @@ public sealed partial class VariableSlotStorage
             {
                 if ((uint)flat < (uint)dense.Length)
                 {
+                    if (dense[flat] == value)
+                    {
+                        return;
+                    }
+
+                    NotifyBeforeMutation();
                     dense[flat] = value;
                     return;
                 }
@@ -270,6 +175,7 @@ public sealed partial class VariableSlotStorage
                     return;
                 }
 
+                NotifyBeforeMutation();
                 GrowDenseInt(flat);
                 _denseInt![flat] = value;
                 return;
@@ -287,11 +193,20 @@ public sealed partial class VariableSlotStorage
                         return;
                     }
 
+                    NotifyBeforeMutation();
                     int pageLen = Math.Min(PageSize, TotalLength - (pIdx << PageShift));
                     page = new long[pageLen];
                     pages[pIdx] = page;
+                    page[flat & PageMask] = value;
+                    return;
                 }
 
+                if (page[flat & PageMask] == value)
+                {
+                    return;
+                }
+
+                NotifyBeforeMutation();
                 page[flat & PageMask] = value;
                 return;
             }
@@ -316,6 +231,7 @@ public sealed partial class VariableSlotStorage
                 return;
             }
 
+            NotifyBeforeMutation();
             _backingInitialized = true;
             if (init is not null && init.Length > 0)
             {
@@ -337,7 +253,12 @@ public sealed partial class VariableSlotStorage
                 return;
             }
 
+            NotifyBeforeMutation();
             AllocateIntBackingForIndex(flat);
+        }
+        else
+        {
+            NotifyBeforeMutation();
         }
 
         if (_denseInt is not null)
@@ -400,7 +321,14 @@ public sealed partial class VariableSlotStorage
             {
                 if ((uint)flat < (uint)dense.Length)
                 {
-                    dense[flat] = norm.Length == 0 ? null : norm;
+                    string? stored = norm.Length == 0 ? null : norm;
+                    if (string.Equals(dense[flat], stored, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    NotifyBeforeMutation();
+                    dense[flat] = stored;
                     return;
                 }
 
@@ -409,6 +337,7 @@ public sealed partial class VariableSlotStorage
                     return;
                 }
 
+                NotifyBeforeMutation();
                 GrowDenseStr(flat);
                 _denseStr![flat] = norm;
                 return;
@@ -426,12 +355,22 @@ public sealed partial class VariableSlotStorage
                         return;
                     }
 
+                    NotifyBeforeMutation();
                     int pageLen = Math.Min(PageSize, TotalLength - (pIdx << PageShift));
                     page = new string?[pageLen];
                     pages[pIdx] = page;
+                    page[flat & PageMask] = norm;
+                    return;
                 }
 
-                page[flat & PageMask] = norm.Length == 0 ? null : norm;
+                string? stored = norm.Length == 0 ? null : norm;
+                if (string.Equals(page[flat & PageMask], stored, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                NotifyBeforeMutation();
+                page[flat & PageMask] = stored;
                 return;
             }
 
@@ -455,6 +394,7 @@ public sealed partial class VariableSlotStorage
                 return;
             }
 
+            NotifyBeforeMutation();
             _backingInitialized = true;
             if (init is not null && init.Length > 0)
             {
@@ -476,7 +416,12 @@ public sealed partial class VariableSlotStorage
                 return;
             }
 
+            NotifyBeforeMutation();
             AllocateStrBackingForIndex(flat);
+        }
+        else
+        {
+            NotifyBeforeMutation();
         }
 
         if (_denseStr is not null)

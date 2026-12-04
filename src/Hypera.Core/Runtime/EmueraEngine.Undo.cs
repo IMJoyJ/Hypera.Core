@@ -1,3 +1,4 @@
+using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Rendering;
 
@@ -43,6 +44,7 @@ public sealed partial class EmueraEngine
         public required bool FlowInputStringEnabled { get; init; }
         public required string FlowInputDefaultStr { get; init; }
         public required string LastOutputLog { get; init; }
+        public required AudioChannelSnapshot BgmChannel { get; init; }
 
         public void Dispose()
         {
@@ -86,11 +88,14 @@ public sealed partial class EmueraEngine
     /// <summary>True when at least one prior <c>INPUT*</c> checkpoint is available for rollback.</summary>
     public bool CanUndo => _undoHistory.Count > 0;
 
+    internal EngineUndoCheckpoint? TopUndoCheckpoint => _undoHistory.Last?.Value;
+
     /// <summary>
     /// Clears and disposes all retained undo checkpoints (e.g., across save/load persistence boundaries).
     /// </summary>
     public void ClearUndoHistory()
     {
+        FastVariables?.DetachUndoDelta();
         Graphics.DetachUndoDelta();
         Sprites.DetachUndoDelta();
 
@@ -103,8 +108,25 @@ public sealed partial class EmueraEngine
     }
 
     /// <summary>
+    /// Captures and commits an undo checkpoint before an external state transition (such as F4 Load State /
+    /// <c>RestoreSaveState</c>) when <see cref="MaxUndoSteps"/> &gt; 0, enabling players to undo an accidental load.
+    /// </summary>
+    internal void CaptureUndoCheckpointForExternalStateTransition()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_maxUndoSteps <= 0)
+        {
+            return;
+        }
+
+        EngineUndoCheckpoint checkpoint = CaptureAndPushUndoCheckpoint();
+        CommitUndoCheckpoint(checkpoint);
+    }
+
+    /// <summary>
     /// Rolls back engine state (variables, CoW character roster, call stack, system flow, console buffer,
-    /// graphics/sprites, and SFMT-19937 RNG state) to immediately before the most recent accepted <c>INPUT*</c>.
+    /// graphics/sprites, and SFMT-19937 RNG state) to immediately before the most recent accepted <c>INPUT*</c>
+    /// or external state transition checkpoint.
     /// Live <c>System.Random</c> (<c>UseNewRandom</c> / <c>RandNew</c>) and external database handles
     /// (<see cref="Database.IDatabaseBackend"/>, owned by the engine and cleaned up in <see cref="Dispose"/>) are intentionally NOT rolled back.
     /// </summary>
@@ -123,10 +145,13 @@ public sealed partial class EmueraEngine
         Graphics.RestoreUndoDelta(checkpoint.GraphicsDelta);
         Sprites.RestoreUndoDelta(checkpoint.SpriteDelta);
 
-        // 2. Restore variables, CoW character roster, and SFMT RNG (leaving System.Random live stream intact).
+        // 2. Restore dirty variables, CoW character roster, and SFMT RNG (leaving System.Random live stream intact),
+        //    re-attaching the previous checkpoint's delta if more undo steps remain.
         if (FastVariables is not null && checkpoint.Variables is not null)
         {
-            FastVariables.RestoreUndoSnapshot(checkpoint.Variables);
+            FastVariables.RestoreUndoSnapshot(
+                checkpoint.Variables,
+                nextActiveDelta: _undoHistory.Last?.Value.Variables?.Delta);
         }
 
         // 3. Restore call stack, event cursors, and system flow state machine.
@@ -170,6 +195,7 @@ public sealed partial class EmueraEngine
         FlowInputStringEnabled = checkpoint.FlowInputStringEnabled;
         FlowInputDefaultStr = checkpoint.FlowInputDefaultStr;
         LastOutputLog = checkpoint.LastOutputLog;
+        RestoreBgmChannel(checkpoint.BgmChannel);
 
         checkpoint.Dispose();
 
@@ -186,14 +212,16 @@ public sealed partial class EmueraEngine
             or InputRequestKind.OneInt
             or InputRequestKind.OneString;
 
-    private EngineUndoCheckpoint PushUndoCheckpointBeforeInput()
+    private EngineUndoCheckpoint PushUndoCheckpointBeforeInput() => CaptureAndPushUndoCheckpoint();
+
+    private EngineUndoCheckpoint CaptureAndPushUndoCheckpoint()
     {
         bool hasActiveBoundRef = HasAnyActiveBoundRef();
         Dictionary<object, object>? liveToSnap = hasActiveBoundRef
             ? new Dictionary<object, object>(ReferenceEqualityComparer.Instance)
             : null;
 
-        VariableStore.VariableStoreUndoSnapshot? varSnap = FastVariables?.CaptureUndoSnapshot(liveToSnap);
+        VariableStore.VariableStoreUndoSnapshot? varSnap = FastVariables?.CaptureUndoSnapshot();
 
         var savedFrames = new List<CallFrame>(_callStack.Count);
         for (int i = 0; i < _callStack.Count; i++)
@@ -203,7 +231,7 @@ public sealed partial class EmueraEngine
 
         if (hasActiveBoundRef && liveToSnap is not null)
         {
-            RemapCapturedBoundRefsAndProtectLiveCharaRefs(savedFrames, liveToSnap);
+            RemapCapturedBoundRefsAndProtectLiveRefs(savedFrames, liveToSnap, varSnap?.Delta);
         }
 
         var savedEvents = new List<EventDispatchCursor>(_eventStack.Count);
@@ -248,6 +276,7 @@ public sealed partial class EmueraEngine
             FlowInputStringEnabled = FlowInputStringEnabled,
             FlowInputDefaultStr = FlowInputDefaultStr,
             LastOutputLog = LastOutputLog,
+            BgmChannel = Audio.GetBgmChannel(),
         };
 
         _undoHistory.AddLast(checkpoint);
@@ -276,6 +305,9 @@ public sealed partial class EmueraEngine
             _undoHistory.RemoveLast();
         }
 
+        FastVariables?.DiscardUndoDelta(
+            checkpoint.Variables?.Delta,
+            nextActiveDelta: _undoHistory.Last?.Value.Variables?.Delta);
         Graphics.DetachUndoDelta();
         Sprites.DetachUndoDelta();
         checkpoint.Dispose();
@@ -308,12 +340,16 @@ public sealed partial class EmueraEngine
         return false;
     }
 
-    private void RemapCapturedBoundRefsAndProtectLiveCharaRefs(
+    private void RemapCapturedBoundRefsAndProtectLiveRefs(
         List<CallFrame> savedFrames,
-        Dictionary<object, object> liveToSnap)
+        Dictionary<object, object> liveToSnap,
+        VariableUndoDelta? activeVarDelta)
     {
+        VariableStore? vars = FastVariables;
         CharacterStore? chars = FastCharacters;
+        Dictionary<object, object>? slotRefSplitMap = null;
         Dictionary<object, object>? charaRefSplitMap = null;
+        Dictionary<object, object>? detachedRefSplitMap = null;
 
         for (int f = 0; f < savedFrames.Count; f++)
         {
@@ -334,22 +370,17 @@ public sealed partial class EmueraEngine
                     {
                         snapLocal.IntArray = mappedInt;
                     }
-                    else if (chars is not null)
+                    else if (TryResolveOrSplitSlotIntRef(vars, activeVarDelta, intArr, ref slotRefSplitMap, out long[]? liveSplitSlotInt))
                     {
-                        // REF points directly into a CoW-shared CharacterRecord array: split the live character
-                        // so live writes through REF never mutate the frozen snapshot's CharacterRecord.
-                        charaRefSplitMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
-                        if (!charaRefSplitMap.TryGetValue(intArr, out object? splitObj) &&
-                            chars.TrySplitLiveCharacterForRef(intArr, out splitObj) &&
-                            splitObj is not null)
-                        {
-                            charaRefSplitMap[intArr] = splitObj;
-                        }
-
-                        if (splitObj is long[] liveSplitInt)
-                        {
-                            liveLocals[i].IntArray = liveSplitInt;
-                        }
+                        liveLocals[i].IntArray = liveSplitSlotInt;
+                    }
+                    else if (TryResolveOrSplitCharaRef(chars, intArr, ref charaRefSplitMap, out object? splitCharaObj) && splitCharaObj is long[] liveSplitCharaInt)
+                    {
+                        liveLocals[i].IntArray = liveSplitCharaInt;
+                    }
+                    else
+                    {
+                        liveLocals[i].IntArray = CloneDetachedIntRef(intArr, ref detachedRefSplitMap);
                     }
                 }
 
@@ -359,22 +390,150 @@ public sealed partial class EmueraEngine
                     {
                         snapLocal.StrArray = mappedStr;
                     }
-                    else if (chars is not null)
+                    else if (TryResolveOrSplitSlotStrRef(vars, activeVarDelta, strArr, ref slotRefSplitMap, out string[]? liveSplitSlotStr))
                     {
-                        charaRefSplitMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
-                        if (!charaRefSplitMap.TryGetValue(strArr, out object? splitObj) &&
-                            chars.TrySplitLiveCharacterForRef(strArr, out splitObj) &&
-                            splitObj is not null)
-                        {
-                            charaRefSplitMap[strArr] = splitObj;
-                        }
-
-                        if (splitObj is string[] liveSplitStr)
-                        {
-                            liveLocals[i].StrArray = liveSplitStr;
-                        }
+                        liveLocals[i].StrArray = liveSplitSlotStr;
+                    }
+                    else if (TryResolveOrSplitCharaRef(chars, strArr, ref charaRefSplitMap, out object? splitCharaObj) && splitCharaObj is string[] liveSplitCharaStr)
+                    {
+                        liveLocals[i].StrArray = liveSplitCharaStr;
+                    }
+                    else
+                    {
+                        liveLocals[i].StrArray = CloneDetachedStrRef(strArr, ref detachedRefSplitMap);
                     }
                 }
+            }
+        }
+    }
+
+    private static bool TryResolveOrSplitSlotIntRef(
+        VariableStore? vars,
+        VariableUndoDelta? delta,
+        long[] intArr,
+        ref Dictionary<object, object>? splitMap,
+        out long[]? liveSplit)
+    {
+        if (splitMap is not null && splitMap.TryGetValue(intArr, out object? cached) && cached is long[] cachedArr)
+        {
+            liveSplit = cachedArr;
+            return true;
+        }
+
+        if (vars is not null && delta is not null && vars.TrySplitLiveSlotForIntRef(delta, intArr, out long[]? split) && split is not null)
+        {
+            splitMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+            splitMap[intArr] = split;
+            liveSplit = split;
+            return true;
+        }
+
+        liveSplit = null;
+        return false;
+    }
+
+    private static bool TryResolveOrSplitSlotStrRef(
+        VariableStore? vars,
+        VariableUndoDelta? delta,
+        string[] strArr,
+        ref Dictionary<object, object>? splitMap,
+        out string[]? liveSplit)
+    {
+        if (splitMap is not null && splitMap.TryGetValue(strArr, out object? cached) && cached is string[] cachedArr)
+        {
+            liveSplit = cachedArr;
+            return true;
+        }
+
+        if (vars is not null && delta is not null && vars.TrySplitLiveSlotForStrRef(delta, strArr, out string[]? split) && split is not null)
+        {
+            splitMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+            splitMap[strArr] = split;
+            liveSplit = split;
+            return true;
+        }
+
+        liveSplit = null;
+        return false;
+    }
+
+    private static bool TryResolveOrSplitCharaRef(
+        CharacterStore? chars,
+        object arrayRef,
+        ref Dictionary<object, object>? splitMap,
+        out object? liveSplit)
+    {
+        if (splitMap is not null && splitMap.TryGetValue(arrayRef, out liveSplit) && liveSplit is not null)
+        {
+            return true;
+        }
+
+        if (chars is not null && chars.TrySplitLiveCharacterForRef(arrayRef, out liveSplit) && liveSplit is not null)
+        {
+            splitMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+            splitMap[arrayRef] = liveSplit;
+            return true;
+        }
+
+        liveSplit = null;
+        return false;
+    }
+
+    private static long[] CloneDetachedIntRef(long[] source, ref Dictionary<object, object>? detachedMap)
+    {
+        detachedMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        if (detachedMap.TryGetValue(source, out object? existing) && existing is long[] existingCopy)
+        {
+            return existingCopy;
+        }
+
+        var copy = new long[source.Length];
+        source.AsSpan().CopyTo(copy);
+        detachedMap[source] = copy;
+        return copy;
+    }
+
+    private static string[] CloneDetachedStrRef(string[] source, ref Dictionary<object, object>? detachedMap)
+    {
+        detachedMap ??= new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        if (detachedMap.TryGetValue(source, out object? existing) && existing is string[] existingCopy)
+        {
+            return existingCopy;
+        }
+
+        var copy = new string[source.Length];
+        source.AsSpan().CopyTo(copy);
+        detachedMap[source] = copy;
+        return copy;
+    }
+
+    private void RestoreBgmChannel(AudioChannelSnapshot savedBgm)
+    {
+        AudioChannelSnapshot current = Audio.GetBgmChannel();
+        if (savedBgm.IsPlaying && !string.IsNullOrWhiteSpace(savedBgm.VirtualPath))
+        {
+            bool sameTrack = current.IsPlaying &&
+                             string.Equals(current.VirtualPath, savedBgm.VirtualPath, StringComparison.OrdinalIgnoreCase) &&
+                             current.IsLooping == savedBgm.IsLooping;
+            if (!sameTrack)
+            {
+                Audio.PlayBgm(savedBgm.VirtualPath, savedBgm.Volume, savedBgm.IsLooping);
+            }
+            else if (current.Volume != savedBgm.Volume)
+            {
+                Audio.SetBgmVolume(savedBgm.Volume);
+            }
+        }
+        else
+        {
+            if (current.IsPlaying)
+            {
+                Audio.StopBgm();
+            }
+
+            if (current.Volume != savedBgm.Volume)
+            {
+                Audio.SetBgmVolume(savedBgm.Volume);
             }
         }
     }

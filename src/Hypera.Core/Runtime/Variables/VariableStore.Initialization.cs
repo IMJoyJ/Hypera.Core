@@ -230,6 +230,7 @@ public sealed partial class VariableStore
 
     private void StoreSlotAt(int slotId, VariableSlotStorage storage, bool registerLocalName)
     {
+        storage.AttachUndoContext(_undoContext);
         if ((uint)slotId < HotSlotCapacity)
         {
             _hotSlots[slotId] = storage;
