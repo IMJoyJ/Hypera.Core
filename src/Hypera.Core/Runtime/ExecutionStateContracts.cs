@@ -7,7 +7,7 @@ namespace Hypera.Runtime;
 /// <summary>
 /// Explicit heap-allocated activation frame for stackless VM suspension/resumption across WaitInput/Await.
 /// </summary>
-public sealed class CallFrame
+public sealed partial class CallFrame
 {
     private StringBuilder? _activeStrForm;
     private StringBuilder? _reusableStrForm;

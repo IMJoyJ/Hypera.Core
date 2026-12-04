@@ -68,7 +68,7 @@ public enum SystemFlowState : byte
 /// Stackless priority-grouped event invocation cursor supporting <c>#ONLY</c>, <c>#PRI</c>, normal, <c>#LATER</c>,
 /// and <c>#SINGLE</c> group-local interruption (<c>RESULT == 1</c> skips only the remaining handlers in the current priority group).
 /// </summary>
-public sealed class EventDispatchCursor
+public sealed partial class EventDispatchCursor
 {
     private readonly List<EventHandlerEntry>[] _priorityTiers; // [0]=Only, [1]=Pri, [2]=Normal, [3]=Later
     private readonly bool _hasOnly;

@@ -78,7 +78,7 @@ public sealed class SpriteDefinition
 /// (including multi-frame animated WebP/GIF auto-expansion) and script-created sprites (<c>SPRITECREATE</c> / <c>SPRITEANIMECREATE</c>).
 /// File-backed sprites are decoded lazily on first <see cref="TryResolveFrame"/> and bounded by an LRU byte-budget cache.
 /// </summary>
-public sealed class SpriteRegistry : IDisposable
+public sealed partial class SpriteRegistry : IDisposable
 {
     public const long DefaultMaxDecodedCacheBytes = 128L * 1024 * 1024;
 

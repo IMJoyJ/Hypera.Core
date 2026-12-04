@@ -7,7 +7,7 @@ namespace Hypera.Rendering;
 /// Instance-scoped offscreen graphics handle table implementing Emuera's GCREATE / GDISPOSE / GDRAW* / GSAVE / GLOAD family.
 /// Holds zero global static state.
 /// </summary>
-public sealed class GraphicsManager : IDisposable
+public sealed partial class GraphicsManager : IDisposable
 {
     internal sealed class GraphicsUndoDelta : IDisposable
     {
