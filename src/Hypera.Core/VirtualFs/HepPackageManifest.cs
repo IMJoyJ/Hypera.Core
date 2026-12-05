@@ -28,7 +28,7 @@ public sealed record HepCompilerOptionsSummary
     public bool IncludeDotDirectories { get; init; }
 
     [JsonExtensionData]
-    public Dictionary<string, JsonElement>? AdditionalFlags { get; init; }
+    public Dictionary<string, JsonElement>? AdditionalFlags { get; set; }
 
     public static HepCompilerOptionsSummary FromCompilerOptions(CompilerOptions options)
     {
@@ -53,14 +53,14 @@ public sealed record HepPackageManifest
 {
     public const int CurrentSchemaVersion = 1;
 
-    private static readonly JsonSerializerOptions SerializerOptions = new()
+    private static readonly HepPackageManifestJsonContext JsonContext = new(new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = false,
         MaxDepth = 32,
-    };
+    });
 
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string CoreVersion { get; init; } = ResolveDefaultCoreVersion();
@@ -80,13 +80,13 @@ public sealed record HepPackageManifest
         return version is null ? "3.0.0" : version.ToString(3);
     }
 
-    public byte[] ToUtf8JsonBytes() => JsonSerializer.SerializeToUtf8Bytes(this, SerializerOptions);
+    public byte[] ToUtf8JsonBytes() => JsonSerializer.SerializeToUtf8Bytes(this, JsonContext.HepPackageManifest);
 
     public static HepPackageManifest FromUtf8JsonBytes(ReadOnlySpan<byte> utf8Json)
     {
         try
         {
-            HepPackageManifest? manifest = JsonSerializer.Deserialize<HepPackageManifest>(utf8Json, SerializerOptions);
+            HepPackageManifest? manifest = JsonSerializer.Deserialize(utf8Json, JsonContext.HepPackageManifest);
             if (manifest is null)
             {
                 throw new InvalidDataException("Deserialized .hep v2 manifest JSON was null.");
@@ -105,3 +105,11 @@ public sealed record HepPackageManifest
         }
     }
 }
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    WriteIndented = false)]
+[JsonSerializable(typeof(HepPackageManifest))]
+internal sealed partial class HepPackageManifestJsonContext : JsonSerializerContext;

@@ -53,7 +53,7 @@ public sealed record HyperaHostConfig(
     public static HyperaHostConfig Default { get; } = new(WindowStatePreference.Default, UndoPreference.Default);
 
     [JsonExtensionData]
-    public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 /// <summary>
@@ -131,10 +131,10 @@ public static class WindowStatePreferenceStore
 
             // Preserve any sibling top-level sections already present in config.json.
             JsonObject root = TryReadExistingRootObject(fullPath) ?? new JsonObject();
-            root["window"] = JsonSerializer.SerializeToNode(preference, s_jsonOptions);
+            root["window"] = JsonSerializer.SerializeToNode(preference, WindowStatePreferenceJsonContext.Default.WindowStatePreference);
             if (!ContainsKeyIgnoreCase(root, "undo"))
             {
-                root["undo"] = JsonSerializer.SerializeToNode(UndoPreference.Default, s_jsonOptions);
+                root["undo"] = JsonSerializer.SerializeToNode(UndoPreference.Default, WindowStatePreferenceJsonContext.Default.UndoPreference);
             }
 
             string json = root.ToJsonString(s_jsonOptions);
@@ -170,7 +170,7 @@ public static class WindowStatePreferenceStore
                 Window = config.Window ?? WindowStatePreference.Default,
                 Undo = config.Undo ?? UndoPreference.Default,
             };
-            string json = JsonSerializer.Serialize(normalized, s_jsonOptions);
+            string json = JsonSerializer.Serialize(normalized, WindowStatePreferenceJsonContext.Default.HyperaHostConfig);
             WriteAtomicUtf8(fullPath, json);
             return true;
         }
@@ -193,9 +193,9 @@ public static class WindowStatePreferenceStore
 
             if (TryGetPropertyIgnoreCase(doc.RootElement, "window", out JsonElement windowElem))
             {
-                HyperaHostConfig? parsed = JsonSerializer.Deserialize<HyperaHostConfig>(json, s_jsonOptions);
+                HyperaHostConfig? parsed = JsonSerializer.Deserialize(json, WindowStatePreferenceJsonContext.Default.HyperaHostConfig);
                 WindowStatePreference? win = windowElem.ValueKind == JsonValueKind.Object
-                    ? windowElem.Deserialize<WindowStatePreference>(s_jsonOptions)
+                    ? windowElem.Deserialize(WindowStatePreferenceJsonContext.Default.WindowStatePreference)
                     : WindowStatePreference.Default;
                 UndoPreference undo = parsed?.Undo ?? UndoPreference.Default;
                 return parsed is not null
@@ -206,11 +206,11 @@ public static class WindowStatePreferenceStore
             // Defensively support flat legacy schema if a user renamed hypera.window.json -> config.json.
             if (LooksLikeFlatWindowSchema(doc.RootElement))
             {
-                WindowStatePreference? flat = doc.RootElement.Deserialize<WindowStatePreference>(s_jsonOptions);
+                WindowStatePreference? flat = doc.RootElement.Deserialize(WindowStatePreferenceJsonContext.Default.WindowStatePreference);
                 return new HyperaHostConfig(flat ?? WindowStatePreference.Default, UndoPreference.Default);
             }
 
-            HyperaHostConfig? rootOnly = JsonSerializer.Deserialize<HyperaHostConfig>(json, s_jsonOptions);
+            HyperaHostConfig? rootOnly = JsonSerializer.Deserialize(json, WindowStatePreferenceJsonContext.Default.HyperaHostConfig);
             return rootOnly is not null
                 ? rootOnly with
                 {
@@ -239,10 +239,10 @@ public static class WindowStatePreferenceStore
             if (TryGetPropertyIgnoreCase(doc.RootElement, "window", out JsonElement windowElem) &&
                 windowElem.ValueKind == JsonValueKind.Object)
             {
-                return windowElem.Deserialize<WindowStatePreference>(s_jsonOptions);
+                return windowElem.Deserialize(WindowStatePreferenceJsonContext.Default.WindowStatePreference);
             }
 
-            return doc.RootElement.Deserialize<WindowStatePreference>(s_jsonOptions);
+            return doc.RootElement.Deserialize(WindowStatePreferenceJsonContext.Default.WindowStatePreference);
         }
         catch
         {
@@ -368,3 +368,12 @@ public static class WindowStatePreferenceStore
         }
     }
 }
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    WriteIndented = true)]
+[JsonSerializable(typeof(WindowStatePreference))]
+[JsonSerializable(typeof(UndoPreference))]
+[JsonSerializable(typeof(HyperaHostConfig))]
+internal sealed partial class WindowStatePreferenceJsonContext : JsonSerializerContext;

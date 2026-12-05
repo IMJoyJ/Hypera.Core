@@ -11,13 +11,7 @@ namespace Hypera.Configuration;
 /// </summary>
 public sealed record CompilerOptionsOverride
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        WriteIndented = false,
-        Converters = { new JsonStringEnumConverter() },
-    };
+    private static readonly CompilerOptionsOverrideJsonContext JsonContext = CompilerOptionsOverrideJsonContext.Default;
 
     // Random & setting.json gated features
     public bool? UseNewRandom { get; init; }
@@ -229,7 +223,7 @@ public sealed record CompilerOptionsOverride
         return list;
     }
 
-    public string? ToJson() => HasAnyOverride ? JsonSerializer.Serialize(this, JsonOptions) : null;
+    public string? ToJson() => HasAnyOverride ? JsonSerializer.Serialize(this, JsonContext.CompilerOptionsOverride) : null;
 
     public static CompilerOptionsOverride? FromJson(string? json)
     {
@@ -240,7 +234,7 @@ public sealed record CompilerOptionsOverride
 
         try
         {
-            CompilerOptionsOverride? parsed = JsonSerializer.Deserialize<CompilerOptionsOverride>(json, JsonOptions);
+            CompilerOptionsOverride? parsed = JsonSerializer.Deserialize(json, JsonContext.CompilerOptionsOverride);
             return parsed is { HasAnyOverride: true } ? parsed : null;
         }
         catch (JsonException)
@@ -249,3 +243,11 @@ public sealed record CompilerOptionsOverride
         }
     }
 }
+
+[JsonSourceGenerationOptions(
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    WriteIndented = false,
+    UseStringEnumConverter = true)]
+[JsonSerializable(typeof(CompilerOptionsOverride))]
+internal sealed partial class CompilerOptionsOverrideJsonContext : JsonSerializerContext;
