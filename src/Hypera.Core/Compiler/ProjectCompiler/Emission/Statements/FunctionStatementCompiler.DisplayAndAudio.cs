@@ -76,7 +76,27 @@ public sealed partial class ErbProjectCompiler
             ushort htmlReg = _emitter.EmitExprToStrReg(args[0]!);
             PrintModifierFlags baseFlags = isIsland ? PrintModifierFlags.HtmlIsland : PrintModifierFlags.None;
 
-            if (!isIsland && args.Count >= 2 && args[1] is not null)
+            if (isIsland)
+            {
+                if (args.Count >= 2 && args[1] is not null)
+                {
+                    if (args[1] is IntLiteralExpr depthLit)
+                    {
+                        int depthVal = unchecked((int)Math.Clamp(depthLit.Value, int.MinValue, int.MaxValue));
+                        _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, immediate: depthVal, aux: (ushort)baseFlags));
+                    }
+                    else
+                    {
+                        ushort depthReg = _emitter.EmitExprToIntReg(args[1]!);
+                        _module.Emit(Instruction.Reg2(OpCode.HtmlPrint, htmlReg, depthReg, aux: (ushort)(baseFlags | PrintModifierFlags.HtmlIslandDepthReg)));
+                    }
+                }
+                else
+                {
+                    _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, aux: (ushort)baseFlags));
+                }
+            }
+            else if (args.Count >= 2 && args[1] is not null)
             {
                 if (args[1] is IntLiteralExpr lit)
                 {

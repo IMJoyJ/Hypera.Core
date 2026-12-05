@@ -303,14 +303,14 @@ public sealed partial class EmueraEngine
         PrintNewLine(noWrap: true, isTemporary: true);
     }
 
-    internal void PrintHtml(string html, bool isIsland, bool noNewLine)
+    internal void PrintHtml(string html, bool isIsland, bool noNewLine, int islandDepth = 0)
     {
         ConsoleBuffer.CurrentFontFamily = CurrentFontName;
         ConsoleBuffer.FontStyle = (FontStyleFlags)(CurrentFontStyle & 0xF);
         string plainText;
         if (isIsland)
         {
-            ConsoleBuffer.HtmlPrintIsland(html);
+            ConsoleBuffer.HtmlPrintIsland(html, islandDepth);
             plainText = HtmlPrintEngine.ToPlainText(html);
         }
         else if (noNewLine)
@@ -387,42 +387,9 @@ public sealed partial class EmueraEngine
 
     private void ExtractHtmlButtons(string html)
     {
-        ReadOnlySpan<char> span = html.AsSpan();
-        int idx = span.IndexOf("<button", StringComparison.OrdinalIgnoreCase);
-        while (idx >= 0)
+        foreach ((bool isInt, long intBtn, string valStr) in HtmlPrintEngine.EnumerateActiveButtons(html))
         {
-            int tagEnd = span[idx..].IndexOf('>');
-            if (tagEnd < 0) break;
-            ReadOnlySpan<char> tag = span.Slice(idx, tagEnd + 1);
-            int valPos = tag.IndexOf("value", StringComparison.OrdinalIgnoreCase);
-            if (valPos >= 0)
-            {
-                int eq = tag[valPos..].IndexOf('=');
-                if (eq >= 0)
-                {
-                    ReadOnlySpan<char> afterEq = tag[(valPos + eq + 1)..].TrimStart();
-                    if (!afterEq.IsEmpty && (afterEq[0] is '\'' or '"'))
-                    {
-                        char q = afterEq[0];
-                        int closeQ = afterEq[1..].IndexOf(q);
-                        if (closeQ >= 0)
-                        {
-                            string valStr = afterEq.Slice(1, closeQ).ToString();
-                            if (long.TryParse(valStr, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long intBtn))
-                            {
-                                RegisterButtonDescriptor(valStr, isInt: true, intBtn, valStr);
-                            }
-                            else
-                            {
-                                RegisterButtonDescriptor(valStr, isInt: false, 0L, valStr);
-                            }
-                        }
-                    }
-                }
-            }
-
-            span = span[(idx + tagEnd + 1)..];
-            idx = span.IndexOf("<button", StringComparison.OrdinalIgnoreCase);
+            RegisterButtonDescriptor(valStr, isInt: isInt, intBtn, valStr);
         }
     }
 

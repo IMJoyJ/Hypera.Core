@@ -513,10 +513,18 @@ public sealed class SkiaFrameCompositor : IDisposable
         }
 
         var skRect = new SKRect(outer.X, outer.Y, outer.Right, outer.Bottom);
+        bool hasRadius = !div.Radius.IsZero;
         using var rrect = BuildDivRoundRect(skRect, div.Radius);
 
         canvas.Save();
-        canvas.ClipRect(skRect);
+        if (hasRadius)
+        {
+            canvas.ClipRoundRect(rrect, SKClipOperation.Intersect, antialias: true);
+        }
+        else
+        {
+            canvas.ClipRect(skRect);
+        }
 
         // Background fill
         if (div.BackgroundColorRgba.HasValue && (div.BackgroundColorRgba.Value & 0xFFu) > 0)
@@ -525,23 +533,53 @@ public sealed class SkiaFrameCompositor : IDisposable
             {
                 Color = RenderingColor.FromRgba(div.BackgroundColorRgba.Value),
                 Style = SKPaintStyle.Fill,
-                IsAntialias = !div.Radius.IsZero,
+                IsAntialias = hasRadius,
             };
-            canvas.DrawRoundRect(rrect, bgPaint);
+            if (hasRadius)
+            {
+                canvas.DrawRoundRect(rrect, bgPaint);
+            }
+            else
+            {
+                canvas.DrawRect(skRect, bgPaint);
+            }
         }
 
-        // 4-side borders
-        if (!div.Border.IsZero && div.BorderColors.HasValue)
+        // 4-side borders (when bcolor/bdcolor is omitted, fall back to scene.DefaultForeColorRgba matching Emuera BoxBorder)
+        if (!div.Border.IsZero)
         {
-            DrawDivBorders(canvas, skRect, div.Border, div.BorderColors.Value);
+            BoxBorderColors effectiveColors = div.ResolveBorderColors(scene.DefaultForeColorRgba);
+            DrawDivBorders(canvas, rrect, div.Border, effectiveColors, antialias: hasRadius);
         }
 
-        // Children clipped to inner content box
+        // Children clipped to inner content box (preserving inner corner radii when present)
         LogicalRect content = ConsoleHitTester.ComputeDivContentRect(outer, div);
         if (content.Width > 0f && content.Height > 0f && div.Children.Count > 0)
         {
             canvas.Save();
-            canvas.ClipRect(new SKRect(content.X, content.Y, content.Right, content.Bottom));
+            var contentSkRect = new SKRect(content.X, content.Y, content.Right, content.Bottom);
+            if (hasRadius)
+            {
+                var totalInset = new BoxEdges(
+                    Top: MathF.Max(0f, div.Border.Top) + MathF.Max(0f, div.Padding.Top),
+                    Right: MathF.Max(0f, div.Border.Right) + MathF.Max(0f, div.Padding.Right),
+                    Bottom: MathF.Max(0f, div.Border.Bottom) + MathF.Max(0f, div.Padding.Bottom),
+                    Left: MathF.Max(0f, div.Border.Left) + MathF.Max(0f, div.Padding.Left));
+                using SKRoundRect contentRRect = BuildInsetRoundRect(rrect, contentSkRect, totalInset);
+                if (HasNonZeroRadii(contentRRect))
+                {
+                    canvas.ClipRoundRect(contentRRect, SKClipOperation.Intersect, antialias: true);
+                }
+                else
+                {
+                    canvas.ClipRect(contentSkRect);
+                }
+            }
+            else
+            {
+                canvas.ClipRect(contentSkRect);
+            }
+
             float childY = content.Y;
             foreach (ConsoleLine childLine in div.Children)
             {
@@ -562,44 +600,238 @@ public sealed class SkiaFrameCompositor : IDisposable
     private static SKRoundRect BuildDivRoundRect(SKRect rect, BoxEdges radius)
     {
         var rrect = new SKRoundRect();
+        float tl = MathF.Max(0f, radius.Top);
+        float tr = MathF.Max(0f, radius.Right);
+        float br = MathF.Max(0f, radius.Bottom);
+        float bl = MathF.Max(0f, radius.Left);
         SKPoint[] radii =
         [
-            new(radius.Top, radius.Top),
-            new(radius.Right, radius.Right),
-            new(radius.Bottom, radius.Bottom),
-            new(radius.Left, radius.Left),
+            new(tl, tl),
+            new(tr, tr),
+            new(br, br),
+            new(bl, bl),
         ];
         rrect.SetRectRadii(rect, radii);
         return rrect;
     }
 
-    private static void DrawDivBorders(SKCanvas canvas, SKRect rect, BoxEdges border, BoxBorderColors colors)
+    private static SKRoundRect BuildInsetRoundRect(SKRoundRect outer, SKRect innerRect, BoxEdges inset)
     {
-        using var paint = new SKPaint { Style = SKPaintStyle.Fill, IsAntialias = false };
+        SKPoint oTL = outer.GetRadii(SKRoundRectCorner.UpperLeft);
+        SKPoint oTR = outer.GetRadii(SKRoundRectCorner.UpperRight);
+        SKPoint oBR = outer.GetRadii(SKRoundRectCorner.LowerRight);
+        SKPoint oBL = outer.GetRadii(SKRoundRectCorner.LowerLeft);
 
-        if (border.Top > 0f && (colors.TopRgba & 0xFFu) > 0)
+        var inner = new SKRoundRect();
+        SKPoint[] radii =
+        [
+            new(MathF.Max(0f, oTL.X - inset.Left), MathF.Max(0f, oTL.Y - inset.Top)),
+            new(MathF.Max(0f, oTR.X - inset.Right), MathF.Max(0f, oTR.Y - inset.Top)),
+            new(MathF.Max(0f, oBR.X - inset.Right), MathF.Max(0f, oBR.Y - inset.Bottom)),
+            new(MathF.Max(0f, oBL.X - inset.Left), MathF.Max(0f, oBL.Y - inset.Bottom)),
+        ];
+        inner.SetRectRadii(innerRect, radii);
+        return inner;
+    }
+
+    private static bool HasNonZeroRadii(SKRoundRect rrect)
+    {
+        SKPoint tl = rrect.GetRadii(SKRoundRectCorner.UpperLeft);
+        SKPoint tr = rrect.GetRadii(SKRoundRectCorner.UpperRight);
+        SKPoint br = rrect.GetRadii(SKRoundRectCorner.LowerRight);
+        SKPoint bl = rrect.GetRadii(SKRoundRectCorner.LowerLeft);
+        return tl.X > 0f || tl.Y > 0f ||
+               tr.X > 0f || tr.Y > 0f ||
+               br.X > 0f || br.Y > 0f ||
+               bl.X > 0f || bl.Y > 0f;
+    }
+
+    private static void DrawDivBorders(
+        SKCanvas canvas,
+        SKRoundRect outerRRect,
+        BoxEdges border,
+        BoxBorderColors colors,
+        bool antialias)
+    {
+        SKRect rect = outerRRect.Rect;
+        if (rect.Width <= 0f || rect.Height <= 0f)
         {
+            return;
+        }
+
+        float bt = MathF.Max(0f, border.Top);
+        float br = MathF.Max(0f, border.Right);
+        float bb = MathF.Max(0f, border.Bottom);
+        float bl = MathF.Max(0f, border.Left);
+
+        // Proportionally clamp over-thick opposing borders so the inner ring never inverts.
+        float horiz = bl + br;
+        if (horiz > rect.Width && horiz > 0f)
+        {
+            float scale = rect.Width / horiz;
+            bl *= scale;
+            br *= scale;
+        }
+
+        float vert = bt + bb;
+        if (vert > rect.Height && vert > 0f)
+        {
+            float scale = rect.Height / vert;
+            bt *= scale;
+            bb *= scale;
+        }
+
+        var clampedBorder = new BoxEdges(bt, br, bb, bl);
+        var innerRect = new SKRect(rect.Left + bl, rect.Top + bt, rect.Right - br, rect.Bottom - bb);
+        bool hasInnerHole = innerRect.Width > 0.001f && innerRect.Height > 0.001f;
+        using SKRoundRect? innerRRect = hasInnerHole ? BuildInsetRoundRect(outerRRect, innerRect, clampedBorder) : null;
+
+        using var paint = new SKPaint { Style = SKPaintStyle.Fill, IsAntialias = antialias };
+
+        // Fast path: uniform border color — single DrawDRRect gives exact rounded/sharp corners with zero overlap seams.
+        if (colors.TopRgba == colors.RightRgba &&
+            colors.TopRgba == colors.BottomRgba &&
+            colors.TopRgba == colors.LeftRgba)
+        {
+            if ((colors.TopRgba & 0xFFu) == 0)
+            {
+                return;
+            }
+
             paint.Color = RenderingColor.FromRgba(colors.TopRgba);
-            canvas.DrawRect(rect.Left, rect.Top, rect.Width, border.Top, paint);
+            DrawBorderRing(canvas, outerRRect, innerRRect, paint, antialias);
+
+            return;
         }
 
-        if (border.Bottom > 0f && (colors.BottomRgba & 0xFFu) > 0)
+        // Per-side mitered trapezoid clipping across the rounded/sharp border ring (matches Emuera BoxBorder geometry).
+        SKPoint oTL = outerRRect.GetRadii(SKRoundRectCorner.UpperLeft);
+        SKPoint oTR = outerRRect.GetRadii(SKRoundRectCorner.UpperRight);
+        SKPoint oBR = outerRRect.GetRadii(SKRoundRectCorner.LowerRight);
+        SKPoint oBL = outerRRect.GetRadii(SKRoundRectCorner.LowerLeft);
+
+        float tlX = rect.Left + (bl > 0f ? MathF.Max(bl, oTL.X) : 0f);
+        float tlY = rect.Top + (bt > 0f ? MathF.Max(bt, oTL.Y) : 0f);
+        float trX = rect.Right - (br > 0f ? MathF.Max(br, oTR.X) : 0f);
+        float trY = rect.Top + (bt > 0f ? MathF.Max(bt, oTR.Y) : 0f);
+        float brX = rect.Right - (br > 0f ? MathF.Max(br, oBR.X) : 0f);
+        float brY = rect.Bottom - (bb > 0f ? MathF.Max(bb, oBR.Y) : 0f);
+        float blX = rect.Left + (bl > 0f ? MathF.Max(bl, oBL.X) : 0f);
+        float blY = rect.Bottom - (bb > 0f ? MathF.Max(bb, oBL.Y) : 0f);
+
+        if (tlX > trX)
         {
-            paint.Color = RenderingColor.FromRgba(colors.BottomRgba);
-            canvas.DrawRect(rect.Left, rect.Bottom - border.Bottom, rect.Width, border.Bottom, paint);
+            float mid = (tlX + trX) * 0.5f;
+            tlX = trX = mid;
         }
 
-        if (border.Left > 0f && (colors.LeftRgba & 0xFFu) > 0)
+        if (blX > brX)
         {
-            paint.Color = RenderingColor.FromRgba(colors.LeftRgba);
-            canvas.DrawRect(rect.Left, rect.Top, border.Left, rect.Height, paint);
+            float mid = (blX + brX) * 0.5f;
+            blX = brX = mid;
         }
 
-        if (border.Right > 0f && (colors.RightRgba & 0xFFu) > 0)
+        if (tlY > blY)
         {
-            paint.Color = RenderingColor.FromRgba(colors.RightRgba);
-            canvas.DrawRect(rect.Right - border.Right, rect.Top, border.Right, rect.Height, paint);
+            float mid = (tlY + blY) * 0.5f;
+            tlY = blY = mid;
         }
+
+        if (trY > brY)
+        {
+            float mid = (trY + brY) * 0.5f;
+            trY = brY = mid;
+        }
+
+        if (bt > 0f && (colors.TopRgba & 0xFFu) > 0)
+        {
+            DrawClippedBorderSide(
+                canvas, outerRRect, innerRRect, paint, colors.TopRgba,
+                new SKPoint(rect.Left, rect.Top),
+                new SKPoint(rect.Right, rect.Top),
+                new SKPoint(trX, trY),
+                new SKPoint(tlX, tlY),
+                antialias);
+        }
+
+        if (br > 0f && (colors.RightRgba & 0xFFu) > 0)
+        {
+            DrawClippedBorderSide(
+                canvas, outerRRect, innerRRect, paint, colors.RightRgba,
+                new SKPoint(rect.Right, rect.Top),
+                new SKPoint(rect.Right, rect.Bottom),
+                new SKPoint(brX, brY),
+                new SKPoint(trX, trY),
+                antialias);
+        }
+
+        if (bb > 0f && (colors.BottomRgba & 0xFFu) > 0)
+        {
+            DrawClippedBorderSide(
+                canvas, outerRRect, innerRRect, paint, colors.BottomRgba,
+                new SKPoint(rect.Right, rect.Bottom),
+                new SKPoint(rect.Left, rect.Bottom),
+                new SKPoint(blX, blY),
+                new SKPoint(brX, brY),
+                antialias);
+        }
+
+        if (bl > 0f && (colors.LeftRgba & 0xFFu) > 0)
+        {
+            DrawClippedBorderSide(
+                canvas, outerRRect, innerRRect, paint, colors.LeftRgba,
+                new SKPoint(rect.Left, rect.Bottom),
+                new SKPoint(rect.Left, rect.Top),
+                new SKPoint(tlX, tlY),
+                new SKPoint(blX, blY),
+                antialias);
+        }
+    }
+
+    private static void DrawClippedBorderSide(
+        SKCanvas canvas,
+        SKRoundRect outerRRect,
+        SKRoundRect? innerRRect,
+        SKPaint paint,
+        uint rgba,
+        SKPoint p0,
+        SKPoint p1,
+        SKPoint p2,
+        SKPoint p3,
+        bool antialias)
+    {
+        using var pathBuilder = new SKPathBuilder();
+        pathBuilder.MoveTo(p0);
+        pathBuilder.LineTo(p1);
+        pathBuilder.LineTo(p2);
+        pathBuilder.LineTo(p3);
+        pathBuilder.Close();
+        using SKPath clipPath = pathBuilder.Detach();
+
+        canvas.Save();
+        canvas.ClipPath(clipPath, SKClipOperation.Intersect, antialias: antialias);
+        paint.Color = RenderingColor.FromRgba(rgba);
+        DrawBorderRing(canvas, outerRRect, innerRRect, paint, antialias);
+        canvas.Restore();
+    }
+
+    private static void DrawBorderRing(
+        SKCanvas canvas,
+        SKRoundRect outerRRect,
+        SKRoundRect? innerRRect,
+        SKPaint paint,
+        bool antialias)
+    {
+        if (innerRRect is null)
+        {
+            canvas.DrawRoundRect(outerRRect, paint);
+            return;
+        }
+
+        canvas.Save();
+        canvas.ClipRoundRect(innerRRect, SKClipOperation.Difference, antialias: antialias);
+        canvas.DrawRoundRect(outerRRect, paint);
+        canvas.Restore();
     }
 
     private void DrawTooltip(SKCanvas canvas, TooltipState tooltip, LogicalViewport viewport, string? defaultFontFamily)

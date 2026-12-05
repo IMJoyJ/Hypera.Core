@@ -65,7 +65,8 @@ public sealed record ConsoleScene(
     HtmlButtonContext? HoveredButton = null,
     long ElapsedAnimationMs = 0,
     string? DefaultFontFamily = null,
-    IReadOnlyDictionary<string, long>? DynamicAssetVersions = null)
+    IReadOnlyDictionary<string, long>? DynamicAssetVersions = null,
+    uint DefaultForeColorRgba = 0xC0C0C0FFu)
 {
     /// <summary>
     /// Computes (or refreshes) the deduplicated <see cref="DynamicAssetVersions"/> side table

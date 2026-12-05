@@ -33,6 +33,7 @@ public enum PrintModifierFlags : ushort
     DebugOnly = 1 << 8,        // DEBUGPRINT*
     HtmlIsland = 1 << 9,       // HTML_PRINT_ISLAND
     HtmlNoNewLine = 1 << 10,   // HTML_PRINT str, 1
+    HtmlIslandDepthReg = 1 << 11, // HTML_PRINT_ISLAND str, depthExpr (stored in insn.B)
 }
 
 /// <summary>

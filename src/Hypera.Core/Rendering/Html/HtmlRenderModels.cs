@@ -110,7 +110,21 @@ public sealed record DivBoxStyle(
     BoxEdges Padding,
     BoxEdges Radius,
     BoxBorderColors? BorderColors,
-    IReadOnlyList<ConsoleLine> Children);
+    IReadOnlyList<ConsoleLine> Children)
+{
+    /// <summary>
+    /// Resolves effective 4-side border colors. When <c>bcolor</c> / <c>bdcolor</c> is omitted
+    /// (<see cref="BorderColors"/> is <see langword="null"/>), matches Emuera.EM+EE <c>BoxBorder</c>
+    /// by falling back to the engine's configured default foreground color (<c>Config.ForeColor</c>).
+    /// An explicit <c>bcolor='transparent'</c> retains zero-alpha entries and remains invisible.
+    /// </summary>
+    public BoxBorderColors ResolveBorderColors(uint defaultForeColorRgba) =>
+        BorderColors ?? new BoxBorderColors(
+            defaultForeColorRgba,
+            defaultForeColorRgba,
+            defaultForeColorRgba,
+            defaultForeColorRgba);
+}
 
 public sealed record ConsoleRenderPart(
     ConsolePartKind Kind,
@@ -165,4 +179,6 @@ public sealed record HtmlParseStyle(
     PixelSamplingMode SamplingMode = PixelSamplingMode.Auto,
     bool ReplaceBackslashWithYen = false,
     bool ButtonWrap = false,
-    bool ExpandTabs = false);
+    bool ExpandTabs = false,
+    bool ClearButtonActive = false,
+    bool ClearButtonNoTooltip = false);

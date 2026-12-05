@@ -31,8 +31,16 @@ public static partial class HtmlPrintEngine
         int strikeDepth = (baseStyle.FontStyle & FontStyleFlags.Strikeout) != 0 ? 1 : 0;
 
         HtmlButtonContext? currentButton = null;
+        var clearButtonStack = new Stack<bool>();
+        if (baseStyle.ClearButtonActive)
+        {
+            clearButtonStack.Push(baseStyle.ClearButtonNoTooltip);
+        }
+
+        int baseClearButtonDepth = clearButtonStack.Count;
         TextAlignment alignment = baseStyle.Alignment;
         bool noWrap = noWrapOverride;
+        bool lineHadNoWrap = noWrapOverride;
 
         int effectiveLineHeight = measurer.GetEffectiveLineHeight(
             baseStyle.FontFamily,
@@ -61,7 +69,7 @@ public static partial class HtmlPrintEngine
                 LogicalLineId: logicalLineId,
                 IsLogicalLine: firstPhysicalLine,
                 Alignment: alignment,
-                NoWrap: noWrap,
+                NoWrap: noWrap || lineHadNoWrap,
                 RawHtml: firstPhysicalLine ? html : string.Empty,
                 PlainText: currentPlain.ToString(),
                 ContentWidth: contentW,
@@ -73,6 +81,7 @@ public static partial class HtmlPrintEngine
             currentPlain.Clear();
             cursorX = 0f;
             lineMaxRight = 0f;
+            lineHadNoWrap = noWrap;
         }
 
         FontStyleFlags CurrentFontStyle()
@@ -120,9 +129,14 @@ public static partial class HtmlPrintEngine
                         break;
 
                     case "nobr":
-                        if (!isClosing)
+                        if (isClosing)
+                        {
+                            noWrap = noWrapOverride;
+                        }
+                        else if (!isSelfClosing)
                         {
                             noWrap = true;
+                            lineHadNoWrap = true;
                         }
 
                         break;
@@ -158,8 +172,8 @@ public static partial class HtmlPrintEngine
                         else if (!isSelfClosing)
                         {
                             var top = fontStack.Peek();
-                            string face = attrs.TryGetValue("face", out string? f) && !string.IsNullOrWhiteSpace(f)
-                                ? f.Trim()
+                            string face = attrs.TryGetValue("face", out string? f)
+                                ? (string.IsNullOrWhiteSpace(f) ? baseStyle.FontFamily : Unescape(f).Trim())
                                 : top.Family;
                             uint color = attrs.TryGetValue("color", out string? c) && RenderingColor.TryParseHtmlColor(c, out uint parsedC)
                                 ? parsedC
@@ -172,14 +186,32 @@ public static partial class HtmlPrintEngine
 
                         break;
 
+                    case "clearbutton":
+                        if (isClosing)
+                        {
+                            if (clearButtonStack.Count > baseClearButtonDepth)
+                            {
+                                clearButtonStack.Pop();
+                            }
+                        }
+                        else if (!isSelfClosing)
+                        {
+                            bool inheritedNoTooltip = clearButtonStack.Count > 0 && clearButtonStack.Peek();
+                            bool noTooltip = inheritedNoTooltip ||
+                                (attrs.TryGetValue("notooltip", out string? nt) &&
+                                 nt.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
+                            clearButtonStack.Push(noTooltip);
+                        }
+
+                        break;
+
                     case "button":
                     case "nonbutton":
-                    case "clearbutton":
                         if (isClosing)
                         {
                             currentButton = null;
                         }
-                        else
+                        else if (!isSelfClosing)
                         {
                             // Emuera pos='...' sets cursorX directly WITHOUT clamping upward via max(cursorX, pos)!
                             if (attrs.TryGetValue("pos", out string? posStr) && MixedNum.TryParse(posStr, out MixedNum posMn))
@@ -187,19 +219,27 @@ public static partial class HtmlPrintEngine
                                 cursorX = posMn.Resolve(baseStyle.FontSize);
                             }
 
-                            string? title = attrs.TryGetValue("title", out string? ttl) ? Unescape(ttl) : null;
-                            bool isBtn = lower is "button" or "clearbutton";
-                            bool isClearBtn = lower == "clearbutton";
-                            string rawVal = attrs.TryGetValue("value", out string? v) ? Unescape(v) : string.Empty;
-                            bool isInt = long.TryParse(rawVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out long intVal);
+                            bool clearActive = clearButtonStack.Count > 0;
+                            bool clearTooltip = clearActive && clearButtonStack.Peek();
+                            string? title = clearTooltip
+                                ? null
+                                : (attrs.TryGetValue("title", out string? ttl) ? Unescape(ttl) : null);
+
+                            // Emuera: <button> without a value attribute acts as <nonbutton>; inside <clearbutton>, IsButton is forced false.
+                            string? v = null;
+                            bool hasValue = lower == "button" && attrs.TryGetValue("value", out v);
+                            string rawVal = hasValue ? Unescape(v!) : string.Empty;
+                            bool isBtn = !clearActive && hasValue;
+                            long intVal = 0L;
+                            bool isInt = isBtn && long.TryParse(rawVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out intVal);
 
                             currentButton = new HtmlButtonContext(
                                 GenerationId: buttonGeneration,
                                 IsButton: isBtn,
-                                IsClearButton: isClearBtn,
+                                IsClearButton: clearActive,
                                 IsInteger: isInt,
                                 IntValue: isInt ? intVal : 0L,
-                                StringValue: rawVal,
+                                StringValue: isBtn ? rawVal : string.Empty,
                                 Title: title,
                                 FocusColorRgba: fontStack.Peek().FocusColor);
                         }
@@ -229,10 +269,11 @@ public static partial class HtmlPrintEngine
                             ConsoleRenderPart? shapePart = BuildShapePart(attrs, cursorX, baseStyle, fontStack.Peek(), currentButton);
                             if (shapePart is not null)
                             {
-                                if (!noWrap && maxWidth > 0 && cursorX > 0f && cursorX + shapePart.Width > maxWidth + 0.01f)
+                                if (shapePart.Width > 0f && !noWrap && maxWidth > 0 && cursorX > 0f && shapePart.X + shapePart.Width > maxWidth + 0.01f)
                                 {
+                                    float relOffset = shapePart.X - cursorX;
                                     FlushCurrentLine();
-                                    shapePart = shapePart with { X = 0f };
+                                    shapePart = shapePart with { X = relOffset };
                                 }
 
                                 currentParts.Add(shapePart);
@@ -259,7 +300,9 @@ public static partial class HtmlPrintEngine
                                     fontStack.Peek(),
                                     measurer,
                                     sprites,
-                                    structuralDepth + 1);
+                                    structuralDepth + 1,
+                                    clearButtonActive: clearButtonStack.Count > 0,
+                                    clearButtonNoTooltip: clearButtonStack.Count > 0 && clearButtonStack.Peek());
                                 currentParts.Add(divPart);
                             }
                         }

@@ -133,7 +133,15 @@ internal static partial class VmBuiltinExecutor
                 string html = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
                 bool isIsland = (flags & PrintModifierFlags.HtmlIsland) != 0;
                 bool noNewLine = (flags & PrintModifierFlags.HtmlNoNewLine) != 0;
-                engine.PrintHtml(html, isIsland, noNewLine);
+                int islandDepth = 0;
+                if (isIsland)
+                {
+                    islandDepth = (flags & PrintModifierFlags.HtmlIslandDepthReg) != 0 && insn.B < intRegs.Length
+                        ? (int)Math.Clamp(intRegs[insn.B], int.MinValue, int.MaxValue)
+                        : insn.Immediate;
+                }
+
+                engine.PrintHtml(html, isIsland, noNewLine, islandDepth);
                 return false;
             }
 

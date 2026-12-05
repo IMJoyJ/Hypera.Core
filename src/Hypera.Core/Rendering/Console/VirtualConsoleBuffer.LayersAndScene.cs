@@ -250,6 +250,7 @@ public sealed partial class VirtualConsoleBuffer
             HoveredButton: hoveredButton,
             ElapsedAnimationMs: elapsedAnimationMs,
             DefaultFontFamily: DefaultFontFamily,
-            DynamicAssetVersions: dynamicAssetVersions);
+            DynamicAssetVersions: dynamicAssetVersions,
+            DefaultForeColorRgba: DefaultForeColorRgba);
     }
 }

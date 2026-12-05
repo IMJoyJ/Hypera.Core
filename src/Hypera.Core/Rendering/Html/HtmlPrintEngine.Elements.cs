@@ -39,7 +39,7 @@ public static partial class HtmlPrintEngine
             spriteH = spriteDef.Height;
         }
 
-        if (hasH)
+        if (hasH && hMn.Value != 0f)
         {
             if (hMn.Value < 0f)
             {
@@ -54,7 +54,7 @@ public static partial class HtmlPrintEngine
             heightPx = fontSize;
         }
 
-        if (hasW)
+        if (hasW && wMn.Value != 0f)
         {
             if (wMn.Value < 0f)
             {
@@ -115,8 +115,9 @@ public static partial class HtmlPrintEngine
 
         if (typeStr.Equals("space", StringComparison.OrdinalIgnoreCase))
         {
+            // Emuera permits negative space widths (e.g. param='-100') to shift the inline cursor backward.
             float w = parts.Length >= 1 && MixedNum.TryParse(parts[0], out MixedNum wMn)
-                ? MathF.Max(0f, wMn.Resolve(fontSize))
+                ? wMn.Resolve(fontSize)
                 : 0f;
             return new ConsoleRenderPart(
                 Kind: ConsolePartKind.SpaceShape,
@@ -146,6 +147,15 @@ public static partial class HtmlPrintEngine
                 if (MixedNum.TryParse(parts[0], out MixedNum m0)) rw = m0.Resolve(fontSize, clampPositiveSubPixelToOne: true);
                 if (MixedNum.TryParse(parts[1], out MixedNum m1)) rh = m1.Resolve(fontSize, clampPositiveSubPixelToOne: true);
             }
+            else if (parts.Length == 1)
+            {
+                // Emuera standard 1-argument rect shorthand: equivalent to param='0,0,width,100'.
+                if (MixedNum.TryParse(parts[0], out MixedNum m0) && m0.Value > 0f)
+                {
+                    rw = m0.Resolve(fontSize, clampPositiveSubPixelToOne: true);
+                    rh = fontSize;
+                }
+            }
 
             return new ConsoleRenderPart(
                 Kind: ConsolePartKind.RectShape,
@@ -173,7 +183,9 @@ public static partial class HtmlPrintEngine
         (string Family, uint Color, uint FocusColor) activeFont,
         GlyphMeasurer measurer,
         SpriteRegistry? sprites,
-        int nextStructuralDepth)
+        int nextStructuralDepth,
+        bool clearButtonActive = false,
+        bool clearButtonNoTooltip = false)
     {
         int fontSize = baseStyle.FontSize;
 
@@ -251,7 +263,9 @@ public static partial class HtmlPrintEngine
             bgColor = parsedBg;
         }
 
-        BoxBorderColors? borderColors = ParseBorderColors(attrs.GetValueOrDefault("bcolor"));
+        // Support both EM+EE 'bcolor' and newer fork alias 'bdcolor'.
+        string? rawBorderColor = attrs.GetValueOrDefault("bcolor") ?? attrs.GetValueOrDefault("bdcolor");
+        BoxBorderColors? borderColors = ParseBorderColors(rawBorderColor);
 
         float innerMaxW = width > 0f
             ? MathF.Max(1f, width - margin.Left - margin.Right - border.Left - border.Right - padding.Left - padding.Right)
@@ -263,6 +277,8 @@ public static partial class HtmlPrintEngine
             ForeColorRgba = activeFont.Color,
             FocusColorRgba = activeFont.FocusColor,
             Alignment = TextAlignment.Left,
+            ClearButtonActive = clearButtonActive,
+            ClearButtonNoTooltip = clearButtonNoTooltip,
         };
 
         IReadOnlyList<ConsoleLine> children = string.IsNullOrEmpty(innerHtml)
@@ -514,8 +530,110 @@ public static partial class HtmlPrintEngine
     private static bool IsVoidTag(string tagName) =>
         tagName.Equals("br", StringComparison.OrdinalIgnoreCase) ||
         tagName.Equals("img", StringComparison.OrdinalIgnoreCase) ||
-        tagName.Equals("shape", StringComparison.OrdinalIgnoreCase) ||
-        tagName.Equals("nobr", StringComparison.OrdinalIgnoreCase);
+        tagName.Equals("shape", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Enumerates clickable <c>&lt;button value='...'&gt;</c> descriptors in <paramref name="html"/>,
+    /// skipping HTML comments, buttons missing a <c>value</c> attribute, and buttons suppressed by
+    /// an enclosing <c>&lt;clearbutton&gt;</c> scope.
+    /// </summary>
+    internal static IEnumerable<(bool IsInteger, long IntValue, string StringValue)> EnumerateActiveButtons(string? html)
+    {
+        if (string.IsNullOrEmpty(html) || !html.Contains('<'))
+        {
+            yield break;
+        }
+
+        string[] tokens = TagSplit(html);
+        int clearDepth = 0;
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            string tok = tokens[i];
+            if (tok.Length < 3 || tok[0] != '<' || tok[^1] != '>' || tok.StartsWith("<!--", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            ParseTagHeader(tok, out string tagName, out bool isClosing, out bool isSelfClosing, out Dictionary<string, string> attrs);
+            if (tagName.Equals("clearbutton", StringComparison.OrdinalIgnoreCase))
+            {
+                if (isClosing)
+                {
+                    if (clearDepth > 0)
+                    {
+                        clearDepth--;
+                    }
+                }
+                else if (!isSelfClosing)
+                {
+                    clearDepth++;
+                }
+
+                continue;
+            }
+
+            if (!isClosing &&
+                clearDepth == 0 &&
+                tagName.Equals("button", StringComparison.OrdinalIgnoreCase) &&
+                attrs.TryGetValue("value", out string? rawValue))
+            {
+                string valStr = Unescape(rawValue);
+                if (long.TryParse(valStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out long intBtn))
+                {
+                    yield return (true, intBtn, valStr);
+                }
+                else
+                {
+                    yield return (false, 0L, valStr);
+                }
+            }
+        }
+    }
+
+    private static int PixelsToHalfWidthUnits(float widthPx, int fontSize)
+    {
+        int safeFont = Math.Max(1, fontSize);
+        int px = widthPx >= 0f ? (int)MathF.Ceiling(widthPx - 0.0001f) : (int)MathF.Floor(widthPx + 0.0001f);
+        if (px == 0)
+        {
+            return 0;
+        }
+
+        int doubled = px * 2;
+        int q = doubled / safeFont;
+        int r = doubled % safeFont;
+        return r == 0 ? q : (px > 0 ? q + 1 : q - 1);
+    }
+
+    private static float MeasureInlineTagPixelWidth(
+        string tagName,
+        Dictionary<string, string> attrs,
+        int fontSize,
+        SpriteRegistry? sprites)
+    {
+        int safeFont = Math.Max(1, fontSize);
+        var dummyStyle = new HtmlParseStyle("MS Gothic", safeFont, safeFont, 0xC0C0C0FFu, 0xFFFF00FFu);
+
+        if (tagName.Equals("img", StringComparison.OrdinalIgnoreCase))
+        {
+            return BuildImagePart(attrs, 0f, dummyStyle, sprites, button: null).Width;
+        }
+
+        if (tagName.Equals("shape", StringComparison.OrdinalIgnoreCase))
+        {
+            ConsoleRenderPart? part = BuildShapePart(attrs, 0f, dummyStyle, ("MS Gothic", 0xC0C0C0FFu, 0xFFFF00FFu), button: null);
+            if (part is null)
+            {
+                return 0f;
+            }
+
+            return part.Kind == ConsolePartKind.RectShape
+                ? part.X + part.Width
+                : part.Width;
+        }
+
+        return 0f;
+    }
 
     private static bool TryDecodeEntity(ReadOnlySpan<char> entity, out string decoded)
     {

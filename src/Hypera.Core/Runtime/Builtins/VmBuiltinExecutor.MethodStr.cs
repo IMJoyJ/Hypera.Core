@@ -203,7 +203,25 @@ internal static partial class VmBuiltinExecutor
                 return engine.ConsoleBuffer.HtmlPopPrintingStr();
 
             case BuiltinMethodKind.HTML_SUBSTRING:
-                return HtmlPrintEngine.Substring(w.GetStr(0), (int)w.GetInt(1));
+            {
+                (string head, string tail) = HtmlPrintEngine.SubstringSplit(
+                    w.GetStr(0),
+                    (int)w.GetInt(1),
+                    fontSize: engine.Options.FontSize,
+                    sprites: engine.Sprites);
+                Span<string> results = vars.ResultsSpan;
+                if (results.Length > 0)
+                {
+                    results[0] = head;
+                }
+
+                if (results.Length > 1)
+                {
+                    results[1] = tail;
+                }
+
+                return head;
+            }
 
             case BuiltinMethodKind.GETDISPLAYLINE:
                 return engine.ConsoleBuffer.GetDisplayLineTopIndexed((int)w.GetInt(0));

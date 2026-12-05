@@ -587,9 +587,14 @@ internal static partial class VmBuiltinExecutor
                 return engine.FunctionExists(w.GetStr(0)) ? 1L : 0L;
 
             case BuiltinMethodKind.HTML_STRINGLEN:
-                return w.GetInt(1, 0L) != 0
-                    ? HtmlPrintEngine.ToPlainText(w.GetStr(0)).Length
-                    : EastAsianStringOps.GetStrlenS(HtmlPrintEngine.ToPlainText(w.GetStr(0)), engine.Options.LanguageCodePage);
+                return HtmlPrintEngine.GetStringLen(
+                    w.GetStr(0),
+                    returnPixels: w.GetInt(1, 0L) != 0,
+                    measurer: engine.Glyphs,
+                    fontSize: engine.Options.FontSize,
+                    fontFamily: engine.CurrentFontName,
+                    sprites: engine.Sprites,
+                    expandTabs: engine.ConsoleBuffer.ExpandTabs);
 
 
             default:

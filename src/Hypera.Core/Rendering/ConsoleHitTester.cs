@@ -412,6 +412,11 @@ public static class ConsoleHitTester
             }
 
             LogicalRect content = ComputeDivContentRect(outer, part.Div);
+            if (!content.Contains(logicalX, logicalY))
+            {
+                return false;
+            }
+
             return HitTestLineList(
                 part.Div.Children,
                 startTopY: content.Y,
