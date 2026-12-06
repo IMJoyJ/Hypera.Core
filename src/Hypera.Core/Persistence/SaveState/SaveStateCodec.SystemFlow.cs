@@ -265,6 +265,11 @@ public static partial class SaveStateCodec
             pendingMeta = new PendingScriptInputMeta(kind, flags, hasDef, defInt, defStr, targetReg, timeoutMsg, displayTime, noFocus, mouseExtended, skipWithDefault);
         }
 
+        if (pendingReq is not null && pendingMeta is not null && (pendingMeta.Flags & WaitInputFlags.ButtonInventoryOnly) != 0)
+        {
+            pendingReq = pendingReq with { IsButtonOnly = true };
+        }
+
         int cycleBtnCount = ReadBoundedCount(r, opts.MaxCollectionCount, "CurrentCycleButtons count");
         var cycleButtons = new ButtonDescriptor[cycleBtnCount];
         for (int i = 0; i < cycleBtnCount; i++) cycleButtons[i] = ReadButtonDescriptor(r, opts);

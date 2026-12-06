@@ -109,9 +109,10 @@ public sealed partial class EmueraEngine
         }
 
         IReadOnlyList<ButtonDescriptor> activeButtons = SnapshotActiveButtonsForGeneration();
+        bool isButtonOnly = (flags & WaitInputFlags.ButtonInventoryOnly) != 0;
 
         // BINPUT / BINPUTS / ONEBINPUT / ONEBINPUTS active button inventory check!
-        if ((flags & WaitInputFlags.ButtonInventoryOnly) != 0)
+        if (isButtonOnly)
         {
             bool requireIntButtons = kind is InputRequestKind.IntValue or InputRequestKind.OneInt;
             var matchingButtons = new List<ButtonDescriptor>(activeButtons.Count);
@@ -203,7 +204,8 @@ public sealed partial class EmueraEngine
             DisplayTime: displayTime,
             NoFocus: noFocus,
             MouseExtended: mouseExtended,
-            SkipWithDefault: skipWithDefault);
+            SkipWithDefault: skipWithDefault,
+            IsButtonOnly: isButtonOnly);
         Status = EngineStepStatus.WaitingInput;
         NotifyRedrawFlush();
         EmitSnapshotInternal(DisplayFrameReason.WaitingInput);

@@ -638,4 +638,136 @@ RETURN CNT
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 2)); // RESULTS:0 == ""
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 3)); // RESULTS:1 == ""
     }
+
+    [Fact]
+    public void InputRequest_IsButtonOnly_TrueOnlyForButtonInventoryInstructions()
+    {
+        // Backward-compatible default when callers omit trailing IsButtonOnly parameter.
+        Assert.False(new InputRequest(1, InputRequestKind.IntValue).IsButtonOnly);
+
+        const string erb = """
+@MAIN
+PRINTBUTTON "[10] Int", 10
+PRINTL
+BINPUT
+FLAG:0 = RESULT
+
+PRINTBUTTON "[ACT] Str", "ACT"
+PRINTL
+BINPUTS
+SAVESTR:0 = %RESULTS%
+
+PRINTBUTTON "[7] OneInt", 7
+PRINTL
+ONEBINPUT
+FLAG:1 = RESULT
+
+PRINTBUTTON "[A] OneStr", "A"
+PRINTL
+ONEBINPUTS
+SAVESTR:1 = %RESULTS%
+
+INPUT
+FLAG:2 = RESULT
+
+INPUTS
+SAVESTR:2 = %RESULTS%
+
+ONEINPUT
+FLAG:3 = RESULT
+
+ONEINPUTS
+SAVESTR:3 = %RESULTS%
+
+TINPUT 500, 99, 0
+FLAG:4 = RESULT
+
+TINPUTS 500, "TDEF", 0
+SAVESTR:4 = %RESULTS%
+
+WAIT
+INPUTMOUSEKEY
+INPUTANY
+SAVESTR:5 = %RESULTS%
+RETURN
+""";
+
+        using EmueraEngine engine = CompileAndCreateEngine(erb);
+
+        static InputRequest ExpectPrompt(EmueraEngine eng, InputRequestKind expectedKind, bool expectedButtonOnly)
+        {
+            StepUntilNotRunning(eng);
+            Assert.Equal(EngineStepStatus.WaitingInput, eng.Status);
+            InputRequest req = Assert.IsType<InputRequest>(eng.PendingInputRequest);
+            Assert.Equal(expectedKind, req.Kind);
+            Assert.Equal(expectedButtonOnly, req.IsButtonOnly);
+            Assert.Equal(expectedButtonOnly, eng.CaptureSnapshot().PendingInput!.IsButtonOnly);
+            return req;
+        }
+
+        // BINPUT: IsButtonOnly == true (and remains true after rejecting invalid value)
+        InputRequest binput = ExpectPrompt(engine, InputRequestKind.IntValue, expectedButtonOnly: true);
+        engine.SubmitInput(new InputResponse(binput.GenerationId, IntValue: 999));
+        Assert.Equal(EngineStepStatus.WaitingInput, engine.Status);
+        Assert.True(engine.PendingInputRequest!.IsButtonOnly);
+        engine.SubmitInput(new InputResponse(binput.GenerationId, IntValue: 10));
+
+        // BINPUTS: IsButtonOnly == true
+        InputRequest binputs = ExpectPrompt(engine, InputRequestKind.StringValue, expectedButtonOnly: true);
+        engine.SubmitInput(new InputResponse(binputs.GenerationId, StringValue: "ACT"));
+
+        // ONEBINPUT: IsButtonOnly == true
+        InputRequest oneBinput = ExpectPrompt(engine, InputRequestKind.OneInt, expectedButtonOnly: true);
+        engine.SubmitInput(new InputResponse(oneBinput.GenerationId, IntValue: 7));
+
+        // ONEBINPUTS: IsButtonOnly == true
+        InputRequest oneBinputs = ExpectPrompt(engine, InputRequestKind.OneString, expectedButtonOnly: true);
+        engine.SubmitInput(new InputResponse(oneBinputs.GenerationId, StringValue: "A"));
+
+        // INPUT / INPUTS / ONEINPUT / ONEINPUTS: IsButtonOnly == false
+        InputRequest input = ExpectPrompt(engine, InputRequestKind.IntValue, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(input.GenerationId, IntValue: 42));
+
+        InputRequest inputs = ExpectPrompt(engine, InputRequestKind.StringValue, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(inputs.GenerationId, StringValue: "HELLO"));
+
+        InputRequest oneInput = ExpectPrompt(engine, InputRequestKind.OneInt, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(oneInput.GenerationId, IntValue: 5));
+
+        InputRequest oneInputs = ExpectPrompt(engine, InputRequestKind.OneString, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(oneInputs.GenerationId, StringValue: "Z"));
+
+        // TINPUT / TINPUTS / WAIT / INPUTMOUSEKEY / INPUTANY: IsButtonOnly == false
+        InputRequest tinput = ExpectPrompt(engine, InputRequestKind.IntValue, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(tinput.GenerationId, IsTimeout: true));
+
+        InputRequest tinputs = ExpectPrompt(engine, InputRequestKind.StringValue, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(tinputs.GenerationId, IsTimeout: true));
+
+        InputRequest wait = ExpectPrompt(engine, InputRequestKind.AnyKey, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(wait.GenerationId));
+
+        InputRequest mouseKey = ExpectPrompt(engine, InputRequestKind.MouseClick, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(mouseKey.GenerationId, IntValue: 1));
+
+        InputRequest inputAny = ExpectPrompt(engine, InputRequestKind.StringValue, expectedButtonOnly: false);
+        engine.SubmitInput(new InputResponse(inputAny.GenerationId, StringValue: "ANY"));
+
+        StepUntilNotRunning(engine);
+        Assert.Equal(EngineStepStatus.Completed, engine.Status);
+        Assert.Null(engine.PendingInputRequest);
+
+        VariableStore vars = engine.FastVariables!;
+        Assert.Equal(10L, vars.GetInt("FLAG", 0));
+        Assert.Equal("ACT", vars.GetStr("SAVESTR", 0));
+        Assert.Equal(7L, vars.GetInt("FLAG", 1));
+        Assert.Equal("A", vars.GetStr("SAVESTR", 1));
+        Assert.Equal(42L, vars.GetInt("FLAG", 2));
+        Assert.Equal("HELLO", vars.GetStr("SAVESTR", 2));
+        Assert.Equal(5L, vars.GetInt("FLAG", 3));
+        Assert.Equal("Z", vars.GetStr("SAVESTR", 3));
+        Assert.Equal(99L, vars.GetInt("FLAG", 4));
+        Assert.Equal("TDEF", vars.GetStr("SAVESTR", 4));
+        Assert.Equal("ANY", vars.GetStr("SAVESTR", 5));
+    }
 }

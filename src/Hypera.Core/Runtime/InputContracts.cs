@@ -42,7 +42,8 @@ public sealed record InputRequest(
     bool DisplayTime = false,
     bool NoFocus = false,
     bool MouseExtended = false,
-    bool SkipWithDefault = false);
+    bool SkipWithDefault = false,
+    bool IsButtonOnly = false);
 
 /// <summary>
 /// Captures CBG button-map and HTML srcm color-pick hit-test slots written to RESULT:3, RESULT:4, and RESULT:6,

@@ -786,4 +786,47 @@ RETURN
             AssertLiveUntouched();
         }
     }
+
+    [Fact]
+    public void SaveStateRoundTrip_PreservesPendingInputIsButtonOnlyForMemoryAndHss()
+    {
+        const string erb = """
+@MAIN
+PRINTBUTTON "[1] Pick", 1
+PRINTL
+BINPUT
+INPUT
+RETURN
+""";
+
+        using EmueraEngine src = CompileAndCreateEngine(erb);
+        StepUntilNotRunning(src);
+        Assert.Equal(EngineStepStatus.WaitingInput, src.Status);
+        Assert.True(src.PendingInputRequest!.IsButtonOnly);
+
+        using EngineSaveState memButtonOnly = src.CaptureSaveState();
+        byte[] hssButtonOnly = src.ExportSaveState();
+
+        src.SubmitInput(new InputResponse(src.PendingInputRequest.GenerationId, IntValue: 1));
+        StepUntilNotRunning(src);
+        Assert.Equal(EngineStepStatus.WaitingInput, src.Status);
+        Assert.False(src.PendingInputRequest!.IsButtonOnly);
+
+        byte[] hssRegularInput = src.ExportSaveState();
+
+        // Memory-tier restore preserves IsButtonOnly == true
+        SaveStateRestoreResult memRestore = src.RestoreSaveState(memButtonOnly);
+        Assert.True(memRestore.Succeeded, memRestore.ErrorMessage);
+        Assert.True(src.PendingInputRequest!.IsButtonOnly);
+
+        // .hss v1 binary codec restores IsButtonOnly == true for BINPUT and false for INPUT
+        using EmueraEngine dst = CompileAndCreateEngine(erb);
+        SaveStateRestoreResult binputRestore = dst.ImportSaveState(hssButtonOnly);
+        Assert.True(binputRestore.Succeeded, binputRestore.ErrorMessage);
+        Assert.True(dst.PendingInputRequest!.IsButtonOnly);
+
+        SaveStateRestoreResult inputRestore = dst.ImportSaveState(hssRegularInput);
+        Assert.True(inputRestore.Succeeded, inputRestore.ErrorMessage);
+        Assert.False(dst.PendingInputRequest!.IsButtonOnly);
+    }
 }
