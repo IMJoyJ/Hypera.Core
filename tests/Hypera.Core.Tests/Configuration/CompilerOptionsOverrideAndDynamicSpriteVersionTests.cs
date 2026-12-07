@@ -145,59 +145,31 @@ public sealed class CompilerOptionsOverrideAndDynamicSpriteVersionTests
     }
 
     [Fact]
-    public void BuiltInLocales_ContainAllNewLocalClientAndCompilerKeys()
+    public void BuiltInLocales_ExcludeHostAndCompilerUiKeys_AndRetainDiagnostics()
     {
         using var localizer = new HyperaLocalizer();
-        string[] requiredKeys =
+        string[] hostUiKeys =
         [
             "nav.library",
             "player.fullscreenTooltip",
-            "player.exitFullscreenTooltip",
-            "player.scrollbackLines",
-            "player.scrollToBottom",
-            "player.continue",
             "catalog.libraryTitle",
-            "catalog.importGame",
-            "catalog.emptyLocalHint",
-            "catalog.pickPackageFile",
-            "catalog.pickFolder",
             "appDetail.backToLibrary",
-            "appDetail.editApp",
-            "appDetail.deleteApp",
-            "appDetail.deleteVersion",
-            "appDetail.tabVersions",
-            "appDetail.tabBuilds",
-            "appDetail.tabSaves",
-            "appDetail.recompile",
             "compiler.title",
             "compiler.opt.UseNewRandom",
-            "compiler.opt.FunctionNotFoundWarning",
-            "compiler.opt.FunctionNotFoundWarning.ignore",
-            "compiler.opt.FunctionNotFoundWarning.later",
-            "compiler.opt.FunctionNotFoundWarning.once",
-            "compiler.opt.FunctionNotFoundWarning.display",
-            "compiler.opt.ReduceArgumentOnLoad",
-            "compiler.opt.ReduceArgumentOnLoad.no",
-            "compiler.opt.ReduceArgumentOnLoad.once",
-            "compiler.opt.ReduceArgumentOnLoad.yes",
-            "compiler.opt.SkiaRealNumericProfile",
-            "compiler.opt.IncludeDotDirectories",
-            "compiler.opt.CompatiCallEvent",
-            "compiler.opt.SifBlankLineBehavior",
             "settings.sectionCompiler",
             "settings.sectionRuntime",
-            "settings.maxUndoSteps",
-            "settings.autoRollbackOnError",
+            "settings.input.title",
         ];
 
         foreach (string locale in new[] { "ja", "zh-CN", "en" })
         {
-            foreach (string key in requiredKeys)
+            foreach (string key in hostUiKeys)
             {
-                string value = localizer.Get(key, locale);
-                Assert.False(string.IsNullOrWhiteSpace(value), $"Missing value for {key} in {locale}");
-                Assert.NotEqual(key, value);
+                Assert.False(localizer.TryGetTemplate(key, locale, out _), $"Host UI key '{key}' should not be in Core {locale}");
             }
+
+            Assert.True(localizer.TryGetExactTemplate("diag.severity.error", locale, out string severity));
+            Assert.False(string.IsNullOrWhiteSpace(severity));
         }
     }
 }

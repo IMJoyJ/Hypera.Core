@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
 using Hypera.Compiler;
 using Hypera.Diagnostics;
 using Hypera.Localization;
@@ -31,13 +34,67 @@ public sealed class LocalizationAndDiagnosticsTests
         Assert.Equal("English", localizer.AvailableLocales[2].NativeName);
         Assert.True(localizer.AvailableLocales[2].IsBuiltIn);
 
-        // Minimalist UI keys exist across all 3 built-in packs
-        Assert.Equal("プレイ", localizer.Get("nav.play"));
-        Assert.Equal("游玩", localizer.Get("nav.play", "zh-CN"));
-        Assert.Equal("Play", localizer.Get("nav.play", "en"));
-        Assert.Equal("言語", localizer.Get("settings.language", "ja"));
-        Assert.Equal("语言", localizer.Get("settings.language", "zh-CN"));
-        Assert.Equal("Language", localizer.Get("settings.language", "en"));
+        // Core diagnostic keys exist across all 3 built-in packs
+        Assert.Equal("エラー", localizer.Get("diag.severity.error"));
+        Assert.Equal("错误", localizer.Get("diag.severity.error", "zh-CN"));
+        Assert.Equal("error", localizer.Get("diag.severity.error", "en"));
+        Assert.Equal("情報", localizer.Get("diag.severity.info", "ja"));
+        Assert.Equal("信息", localizer.Get("diag.severity.info", "zh-CN"));
+        Assert.Equal("info", localizer.Get("diag.severity.info", "en"));
+
+        // Host/UI keys are intentionally absent from Hypera.Core's built-in packs
+        foreach (string hostKey in new[]
+        {
+            "app.play",
+            "nav.play",
+            "settings.language",
+            "settings.input.title",
+            "compiler.title",
+            "admin.title",
+        })
+        {
+            Assert.False(localizer.TryGetTemplate(hostKey, "ja", out _), $"Unexpected host key '{hostKey}' in ja");
+            Assert.False(localizer.TryGetTemplate(hostKey, "zh-CN", out _), $"Unexpected host key '{hostKey}' in zh-CN");
+            Assert.False(localizer.TryGetTemplate(hostKey, "en", out _), $"Unexpected host key '{hostKey}' in en");
+        }
+
+        // Every embedded locale resource in Hypera.Core contains strictly _meta + diag.* keys with identical key order
+        Assembly coreAsm = typeof(HyperaLocalizer).Assembly;
+        string[] localeResources = coreAsm.GetManifestResourceNames()
+            .Where(static n => n.Contains(".Localization.Locales.", StringComparison.Ordinal)
+                && n.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(static n => n, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(3, localeResources.Length);
+
+        List<string>? referenceKeys = null;
+        foreach (string resName in localeResources)
+        {
+            using Stream stream = coreAsm.GetManifestResourceStream(resName)!;
+            using JsonDocument doc = JsonDocument.Parse(stream);
+            var keys = new List<string>();
+            foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == "_meta")
+                {
+                    continue;
+                }
+
+                Assert.StartsWith("diag.", prop.Name, StringComparison.Ordinal);
+                Assert.False(string.IsNullOrWhiteSpace(prop.Value.GetString()));
+                keys.Add(prop.Name);
+            }
+
+            Assert.Equal(296, keys.Count);
+            if (referenceKeys is null)
+            {
+                referenceKeys = keys;
+            }
+            else
+            {
+                Assert.Equal(referenceKeys, keys);
+            }
+        }
     }
 
     [Fact]
@@ -196,7 +253,7 @@ public sealed class LocalizationAndDiagnosticsTests
             Assert.Equal("함수 '@MAIN'의 'IF' 블록이 닫히지 않았습니다 ('ENDIF' 누락).", diag.FormatMessage(localizer, "ko"));
 
             // Missing key in ko.json falls back to Japanese (default fallback locale!)
-            Assert.Equal("設定", localizer.Get("settings.title", "ko"));
+            Assert.Equal("情報", localizer.Get("diag.severity.info", "ko"));
             Assert.Equal(localizer.Get("diag.ERA1426", "ja"), localizer.Get("diag.ERA1426", "ko"));
         }
         finally
@@ -221,7 +278,7 @@ public sealed class LocalizationAndDiagnosticsTests
                   "_meta": {
                     "code": "zh-CN"
                   },
-                  "nav.play": "启动游戏"
+                  "diag.severity.error": "严重错误"
                 }
                 """;
             File.WriteAllText(Path.Combine(tempDir, "zh-CN.json"), zhOverride);
@@ -229,12 +286,13 @@ public sealed class LocalizationAndDiagnosticsTests
             using var localizer = new HyperaLocalizer();
             localizer.LoadExternalDirectory(tempDir, enableWatcher: false);
 
-            Assert.Equal("启动游戏", localizer.Get("nav.play", "zh-CN"));
-            Assert.Equal("存档", localizer.Get("nav.saves", "zh-CN"));
+            Assert.Equal("严重错误", localizer.Get("diag.severity.error", "zh-CN"));
+            Assert.Equal("警告", localizer.Get("diag.severity.warning", "zh-CN"));
             LocaleInfo? zhInfo = localizer.GetLocaleInfo("zh-CN");
             Assert.NotNull(zhInfo);
             Assert.True(zhInfo.IsBuiltIn);
             Assert.Equal("简体中文", zhInfo.NativeName);
+            Assert.Equal("Simplified Chinese", zhInfo.EnglishName);
         }
         finally
         {
@@ -250,10 +308,10 @@ public sealed class LocalizationAndDiagnosticsTests
     {
         using var localizer = new HyperaLocalizer();
 
-        Assert.Equal("Play", localizer.Get("nav.play", "en-US"));
-        Assert.Equal("游玩", localizer.Get("nav.play", "zh-Hans"));
-        Assert.Equal("プレイ", localizer.Get("nav.play", "ja-JP"));
-        Assert.Equal("プレイ", localizer.Get("nav.play", "xx-UNKNOWN"));
+        Assert.Equal("error", localizer.Get("diag.severity.error", "en-US"));
+        Assert.Equal("错误", localizer.Get("diag.severity.error", "zh-Hans"));
+        Assert.Equal("エラー", localizer.Get("diag.severity.error", "ja-JP"));
+        Assert.Equal("エラー", localizer.Get("diag.severity.error", "xx-UNKNOWN"));
 
         // Malformed format string must not throw FormatException
         localizer.LoadJsonOverlay("""{ "_meta": { "code": "broken" }, "diag.ERA1426": "Bad {0 template" }""");
@@ -264,5 +322,170 @@ public sealed class LocalizationAndDiagnosticsTests
         var legacy = new Diagnostic("ERA1001", DiagnosticSeverity.Error, "Legacy msg", SourceSpan.SingleLine(1, 2, 3, 4), "a.erb");
         Assert.True(legacy.Arguments.IsEmpty);
         Assert.Equal("a.erb(2,3): error ERA1001: Legacy msg", legacy.ToString());
+    }
+
+    [Fact]
+    public void MergeJsonOverlay_MergesWithoutWipingExistingKeys_OverwritesMatches_AndPreservesMetadata()
+    {
+        using var localizer = new HyperaLocalizer();
+        int changedCount = 0;
+        localizer.LocalesChanged += () => changedCount++;
+
+        // Merge into _builtIn with trivial/omitted metadata
+        localizer.MergeJsonOverlay(
+            """{ "_meta": { "code": "zh-CN" }, "settings.input.title": "输入设置", "app.play": "开始" }""",
+            isBuiltIn: true);
+        Assert.Equal(1, changedCount);
+        Assert.Equal("输入设置", localizer.Get("settings.input.title", "zh-CN"));
+        Assert.Equal("开始", localizer.Get("app.play", "zh-CN"));
+        Assert.Equal("错误", localizer.Get("diag.severity.error", "zh-CN"));
+
+        LocaleInfo zhInfo = localizer.GetLocaleInfo("zh-CN")!;
+        Assert.Equal("简体中文", zhInfo.NativeName);
+        Assert.Equal("Simplified Chinese", zhInfo.EnglishName);
+        Assert.True(zhInfo.IsBuiltIn);
+
+        // Second merge overwrites matching key, preserves earlier merged key + trivial name ignored
+        localizer.MergeJsonOverlay(
+            """{ "_meta": { "code": "zh-CN", "nativeName": "zh-CN", "englishName": "zh-CN" }, "app.play": "游玩", "nav.saves": "存档" }""",
+            isBuiltIn: true);
+        Assert.Equal(2, changedCount);
+        Assert.Equal("输入设置", localizer.Get("settings.input.title", "zh-CN"));
+        Assert.Equal("游玩", localizer.Get("app.play", "zh-CN"));
+        Assert.Equal("存档", localizer.Get("nav.saves", "zh-CN"));
+        Assert.Equal("简体中文", localizer.GetLocaleInfo("zh-CN")!.NativeName);
+        Assert.Equal("Simplified Chinese", localizer.GetLocaleInfo("zh-CN")!.EnglishName);
+
+        // Partial metadata merge updates NativeName without clobbering EnglishName
+        localizer.MergeJsonOverlay(
+            """{ "_meta": { "code": "zh-CN", "nativeName": "中文（简体）" }, "nav.admin": "管理" }""",
+            isBuiltIn: true);
+        Assert.Equal("中文（简体）", localizer.GetLocaleInfo("zh-CN")!.NativeName);
+        Assert.Equal("Simplified Chinese", localizer.GetLocaleInfo("zh-CN")!.EnglishName);
+
+        // External layer merges incrementally too, and invalid JSON is ignored without firing event
+        localizer.MergeJsonOverlay("""{ "app.play": "外部游玩" }""", fallbackCode: "zh-CN", isBuiltIn: false);
+        localizer.MergeJsonOverlay("""{ "nav.saves": "外部存档" }""", fallbackCode: "zh-CN", isBuiltIn: false);
+        Assert.Equal("外部游玩", localizer.Get("app.play", "zh-CN"));
+        Assert.Equal("外部存档", localizer.Get("nav.saves", "zh-CN"));
+        Assert.Equal("输入设置", localizer.Get("settings.input.title", "zh-CN"));
+
+        int beforeInvalid = changedCount;
+        localizer.MergeJsonOverlay("{ not valid json", fallbackCode: "zh-CN", isBuiltIn: true);
+        Assert.Equal(beforeInvalid, changedCount);
+    }
+
+    [Fact]
+    public void MergeBuiltInResources_SupportsShortAndNestedMarkers_AndExternalWinsAfterReload()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"hypera_locales_merge_res_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var localizer = new HyperaLocalizer();
+            int changedCount = 0;
+            localizer.LocalesChanged += () => changedCount++;
+
+            var fakeAsm = new FakeResourceAssembly(new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                // No _meta.code — exercises ExtractCodeFromResourceName for both ".Locales." and ".Localization.Locales."
+                ["FakeHost.Input.Locales.zh-CN.json"] = """{ "settings.input.title": "输入", "settings.input.reset": "重置" }""",
+                ["FakeHost.Input.Locales.en.json"] = """{ "settings.input.title": "Input" }""",
+                ["FakeHost.Web.Localization.Locales.zh-CN.json"] = """{ "app.play": "游玩" }""",
+                ["FakeHost.Unrelated.zh-CN.json"] = """{ "ignored.key": "nope" }""",
+                ["FakeHost.Input.Locales.readme.txt"] = "not json",
+            });
+
+            Assert.Equal(0, localizer.MergeBuiltInResources(fakeAsm, ".NoSuchMarker."));
+            Assert.Equal(0, changedCount);
+
+            int merged = localizer.MergeBuiltInResources(fakeAsm);
+            Assert.Equal(3, merged);
+            Assert.Equal(1, changedCount); // Rebuilt and notified exactly once
+
+            Assert.Equal("输入", localizer.Get("settings.input.title", "zh-CN"));
+            Assert.Equal("重置", localizer.Get("settings.input.reset", "zh-CN"));
+            Assert.Equal("Input", localizer.Get("settings.input.title", "en"));
+            Assert.Equal("游玩", localizer.Get("app.play", "zh-CN"));
+            Assert.Equal("错误", localizer.Get("diag.severity.error", "zh-CN"));
+            Assert.False(localizer.TryGetTemplate("ignored.key", "zh-CN", out _));
+            Assert.Equal("简体中文", localizer.GetLocaleInfo("zh-CN")!.NativeName);
+            Assert.Equal("Simplified Chinese", localizer.GetLocaleInfo("zh-CN")!.EnglishName);
+
+            // External directory overrides Core + merged built-in packs, including after ReloadExternalDirectory()
+            string extZh = """
+                {
+                  "_meta": { "code": "zh-CN" },
+                  "diag.severity.error": "社区错误",
+                  "settings.input.title": "社区输入",
+                  "app.play": "社区游玩"
+                }
+                """;
+            File.WriteAllText(Path.Combine(tempDir, "zh-CN.json"), extZh);
+            localizer.LoadExternalDirectory(tempDir, enableWatcher: false);
+
+            Assert.Equal("社区错误", localizer.Get("diag.severity.error", "zh-CN"));
+            Assert.Equal("社区输入", localizer.Get("settings.input.title", "zh-CN"));
+            Assert.Equal("社区游玩", localizer.Get("app.play", "zh-CN"));
+            Assert.Equal("重置", localizer.Get("settings.input.reset", "zh-CN"));
+
+            // Merging another built-in pack while external is mounted keeps external override on top
+            localizer.MergeJsonOverlay("""{ "_meta": { "code": "zh-CN" }, "settings.input.title": "后合并内置", "standalone.ok": "好" }""", isBuiltIn: true);
+            Assert.Equal("社区输入", localizer.Get("settings.input.title", "zh-CN"));
+            Assert.Equal("好", localizer.Get("standalone.ok", "zh-CN"));
+
+            localizer.ReloadExternalDirectory();
+            Assert.Equal("社区错误", localizer.Get("diag.severity.error", "zh-CN"));
+            Assert.Equal("社区输入", localizer.Get("settings.input.title", "zh-CN"));
+            Assert.Equal("社区游玩", localizer.Get("app.play", "zh-CN"));
+            Assert.Equal("重置", localizer.Get("settings.input.reset", "zh-CN"));
+            Assert.Equal("好", localizer.Get("standalone.ok", "zh-CN"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void TryGetExactTemplate_ResolvesRequestedCultureOnly_WithoutJapaneseFallback()
+    {
+        using var localizer = new HyperaLocalizer();
+        localizer.MergeJsonOverlay("""{ "_meta": { "code": "ja" }, "standalone.jaOnly": "日本語のみ" }""", isBuiltIn: true);
+        localizer.MergeJsonOverlay("""{ "_meta": { "code": "en" }, "standalone.enOnly": "English only" }""", isBuiltIn: true);
+
+        // TryGetTemplate retains backward-compatible fallback to "ja"
+        Assert.True(localizer.TryGetTemplate("standalone.jaOnly", "en", out string fallbackJa));
+        Assert.Equal("日本語のみ", fallbackJa);
+
+        // TryGetExactTemplate does NOT implicitly fall back to "ja"
+        Assert.False(localizer.TryGetExactTemplate("standalone.jaOnly", "en", out string missingEn));
+        Assert.Equal(string.Empty, missingEn);
+        Assert.False(localizer.TryGetExactTemplate("diag.severity.error", "xx-UNKNOWN", out _));
+        Assert.False(localizer.TryGetExactTemplate("diag.severity.error", "", out _));
+        Assert.False(localizer.TryGetExactTemplate("diag.severity.error", "   ", out _));
+        Assert.False(localizer.TryGetExactTemplate("", "en", out _));
+
+        // Exact & region-tag resolution works when key exists in target pack
+        Assert.True(localizer.TryGetExactTemplate("standalone.enOnly", "en", out string exactEn));
+        Assert.Equal("English only", exactEn);
+        Assert.True(localizer.TryGetExactTemplate("standalone.enOnly", "en-US", out string regionEn));
+        Assert.Equal("English only", regionEn);
+        Assert.True(localizer.TryGetExactTemplate("diag.severity.error", "zh-Hans", out string regionZh));
+        Assert.Equal("错误", regionZh);
+    }
+
+    private sealed class FakeResourceAssembly(IReadOnlyDictionary<string, string> resources) : Assembly
+    {
+        public override string[] GetManifestResourceNames() => [.. resources.Keys];
+
+        public override Stream? GetManifestResourceStream(string name) =>
+            resources.TryGetValue(name, out string? content)
+                ? new MemoryStream(Encoding.UTF8.GetBytes(content))
+                : null;
     }
 }

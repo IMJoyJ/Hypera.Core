@@ -136,12 +136,99 @@ public sealed class HyperaLocalizer : IDisposable
 
         lock (_sync)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             Dictionary<string, LocalePack> target = isBuiltIn ? _builtIn : _external;
             target[parsed.Info.Code] = parsed;
             RebuildSnapshotLocked();
         }
 
         LocalesChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Parses a JSON locale pack and merges its entries into the existing external (or built-in) pack
+    /// for that locale code without wiping unrelated keys. Preserves non-trivial locale metadata when
+    /// the overlay omits or leaves names trivial.
+    /// </summary>
+    public void MergeJsonOverlay(string json, string? fallbackCode = null, bool isBuiltIn = false)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(json);
+
+        LocalePack? parsed = ParseLocaleJson(json, fallbackCode, isBuiltIn);
+        if (parsed is null)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Dictionary<string, LocalePack> target = isBuiltIn ? _builtIn : _external;
+            MergePackIntoDictionary(target, parsed, isBuiltIn);
+            RebuildSnapshotLocked();
+        }
+
+        LocalesChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Scans <paramref name="assembly"/> for embedded <c>.json</c> resources whose manifest names
+    /// contain <paramref name="resourceMarker"/> (ordinal match) and merges them into the built-in
+    /// locale layer. Rebuilds the snapshot and raises <see cref="LocalesChanged"/> once when at least
+    /// one pack is merged.
+    /// </summary>
+    /// <returns>The number of locale packs merged.</returns>
+    public int MergeBuiltInResources(Assembly assembly, string resourceMarker = ".Locales.")
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(assembly);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceMarker);
+
+        List<LocalePack> parsedPacks = ReadEmbeddedResourcePacks(assembly, resourceMarker);
+        if (parsedPacks.Count == 0)
+        {
+            return 0;
+        }
+
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            foreach (LocalePack pack in parsedPacks)
+            {
+                MergePackIntoDictionary(_builtIn, pack, isBuiltIn: true);
+            }
+
+            RebuildSnapshotLocked();
+        }
+
+        LocalesChanged?.Invoke();
+        return parsedPacks.Count;
+    }
+
+    /// <summary>
+    /// Resolves <paramref name="key"/> strictly within the pack matched for <paramref name="cultureCode"/>
+    /// (including region-tag fallback), without implicitly falling back to <see cref="DefaultLocaleCode"/>.
+    /// </summary>
+    public bool TryGetExactTemplate(string key, string cultureCode, out string template)
+    {
+        if (string.IsNullOrEmpty(key) || string.IsNullOrWhiteSpace(cultureCode))
+        {
+            template = string.Empty;
+            return false;
+        }
+
+        LocalizationSnapshot snap = _snapshot;
+        if (TryResolvePack(snap, cultureCode.Trim(), out LocalePack? pack)
+            && pack is not null
+            && pack.Entries.TryGetValue(key, out string? found))
+        {
+            template = found;
+            return true;
+        }
+
+        template = string.Empty;
+        return false;
     }
 
     public bool TryGetTemplate(string key, string? cultureCode, out string template)
@@ -292,16 +379,27 @@ public sealed class HyperaLocalizer : IDisposable
 
     private void LoadEmbeddedResources()
     {
-        Assembly asm = typeof(HyperaLocalizer).Assembly;
-        foreach (string resName in asm.GetManifestResourceNames())
+        foreach (LocalePack pack in ReadEmbeddedResourcePacks(typeof(HyperaLocalizer).Assembly, ".Localization.Locales."))
+        {
+            MergePackIntoDictionary(_builtIn, pack, isBuiltIn: true);
+        }
+    }
+
+    private static List<LocalePack> ReadEmbeddedResourcePacks(Assembly assembly, string resourceMarker)
+    {
+        string[] resourceNames = assembly.GetManifestResourceNames();
+        Array.Sort(resourceNames, StringComparer.Ordinal);
+
+        var packs = new List<LocalePack>();
+        foreach (string resName in resourceNames)
         {
             if (!resName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                || !resName.Contains(".Localization.Locales.", StringComparison.Ordinal))
+                || !resName.Contains(resourceMarker, StringComparison.Ordinal))
             {
                 continue;
             }
 
-            using Stream? stream = asm.GetManifestResourceStream(resName);
+            using Stream? stream = assembly.GetManifestResourceStream(resName);
             if (stream is null)
             {
                 continue;
@@ -309,13 +407,69 @@ public sealed class HyperaLocalizer : IDisposable
 
             using var reader = new StreamReader(stream);
             string json = reader.ReadToEnd();
-            string fileCode = ExtractCodeFromResourceName(resName);
+            string fileCode = ExtractCodeFromResourceName(resName, resourceMarker);
             LocalePack? pack = ParseLocaleJson(json, fileCode, isBuiltIn: true);
             if (pack is not null)
             {
-                _builtIn[pack.Info.Code] = pack;
+                packs.Add(pack);
             }
         }
+
+        return packs;
+    }
+
+    private static void MergePackIntoDictionary(
+        Dictionary<string, LocalePack> target,
+        LocalePack overlayPack,
+        bool isBuiltIn)
+    {
+        if (target.TryGetValue(overlayPack.Info.Code, out LocalePack? existing))
+        {
+            target[existing.Info.Code] = CombinePacks(existing, overlayPack, isBuiltIn);
+        }
+        else
+        {
+            target[overlayPack.Info.Code] = overlayPack;
+        }
+    }
+
+    private static LocalePack CombinePacks(LocalePack basePack, LocalePack overlayPack, bool isBuiltIn)
+    {
+        var combined = new Dictionary<string, string>(basePack.Entries, StringComparer.Ordinal);
+        foreach ((string k, string v) in overlayPack.Entries)
+        {
+            combined[k] = v;
+        }
+
+        string nativeName = overlayPack.HasExplicitNativeName
+            && HasNonTrivialName(overlayPack.Info.NativeName, overlayPack.Info.Code)
+            ? overlayPack.Info.NativeName
+            : basePack.Info.NativeName;
+
+        string englishName = overlayPack.HasExplicitEnglishName
+            && HasNonTrivialName(overlayPack.Info.EnglishName, overlayPack.Info.Code)
+            ? overlayPack.Info.EnglishName
+            : HasNonTrivialName(basePack.Info.EnglishName, basePack.Info.Code)
+                ? basePack.Info.EnglishName
+                : nativeName;
+
+        LocaleInfo info = new(
+            Code: basePack.Info.Code,
+            NativeName: nativeName,
+            EnglishName: englishName,
+            IsBuiltIn: isBuiltIn);
+
+        return new LocalePack(
+            info,
+            combined,
+            HasExplicitNativeName: basePack.HasExplicitNativeName || overlayPack.HasExplicitNativeName,
+            HasExplicitEnglishName: basePack.HasExplicitEnglishName || overlayPack.HasExplicitEnglishName);
+    }
+
+    private static bool HasNonTrivialName(string? value, string code)
+    {
+        return !string.IsNullOrWhiteSpace(value)
+            && !string.Equals(value, code, StringComparison.OrdinalIgnoreCase);
     }
 
     private void ReloadExternalLocked()
@@ -357,23 +511,7 @@ public sealed class HyperaLocalizer : IDisposable
         {
             if (merged.TryGetValue(code, out LocalePack? basePack))
             {
-                var combined = new Dictionary<string, string>(basePack.Entries, StringComparer.Ordinal);
-                foreach ((string k, string v) in extPack.Entries)
-                {
-                    combined[k] = v;
-                }
-
-                LocaleInfo info = new(
-                    Code: basePack.Info.Code,
-                    NativeName: !string.IsNullOrWhiteSpace(extPack.Info.NativeName) && !string.Equals(extPack.Info.NativeName, extPack.Info.Code, StringComparison.OrdinalIgnoreCase)
-                        ? extPack.Info.NativeName
-                        : basePack.Info.NativeName,
-                    EnglishName: !string.IsNullOrWhiteSpace(extPack.Info.EnglishName) && !string.Equals(extPack.Info.EnglishName, extPack.Info.Code, StringComparison.OrdinalIgnoreCase)
-                        ? extPack.Info.EnglishName
-                        : basePack.Info.EnglishName,
-                    IsBuiltIn: true);
-
-                merged[code] = new LocalePack(info, combined);
+                merged[code] = CombinePacks(basePack, extPack, isBuiltIn: true);
             }
             else
             {
@@ -497,12 +635,16 @@ public sealed class HyperaLocalizer : IDisposable
                 return null;
             }
 
-            string finalNative = !string.IsNullOrWhiteSpace(nativeName) ? nativeName.Trim() : finalCode;
-            string finalEnglish = !string.IsNullOrWhiteSpace(englishName) ? englishName.Trim() : finalNative;
+            bool hasExplicitNative = !string.IsNullOrWhiteSpace(nativeName);
+            bool hasExplicitEnglish = !string.IsNullOrWhiteSpace(englishName);
+            string finalNative = hasExplicitNative ? nativeName!.Trim() : finalCode;
+            string finalEnglish = hasExplicitEnglish ? englishName!.Trim() : finalNative;
 
             return new LocalePack(
                 new LocaleInfo(finalCode, finalNative, finalEnglish, isBuiltIn),
-                entries);
+                entries,
+                hasExplicitNative,
+                hasExplicitEnglish);
         }
         catch (JsonException)
         {
@@ -510,11 +652,10 @@ public sealed class HyperaLocalizer : IDisposable
         }
     }
 
-    private static string ExtractCodeFromResourceName(string resourceName)
+    private static string ExtractCodeFromResourceName(string resourceName, string resourceMarker)
     {
-        const string marker = ".Localization.Locales.";
-        int idx = resourceName.IndexOf(marker, StringComparison.Ordinal);
-        string tail = idx >= 0 ? resourceName[(idx + marker.Length)..] : resourceName;
+        int idx = resourceName.LastIndexOf(resourceMarker, StringComparison.Ordinal);
+        string tail = idx >= 0 ? resourceName[(idx + resourceMarker.Length)..] : resourceName;
         return tail.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             ? tail[..^5]
             : tail;
@@ -553,7 +694,11 @@ public sealed class HyperaLocalizer : IDisposable
         return lastContent;
     }
 
-    private sealed record LocalePack(LocaleInfo Info, Dictionary<string, string> Entries);
+    private sealed record LocalePack(
+        LocaleInfo Info,
+        Dictionary<string, string> Entries,
+        bool HasExplicitNativeName = true,
+        bool HasExplicitEnglishName = true);
 
     private sealed record LocalizationSnapshot(
         Dictionary<string, LocalePack> Packs,
