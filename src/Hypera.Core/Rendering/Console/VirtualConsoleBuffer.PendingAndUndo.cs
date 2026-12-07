@@ -250,7 +250,7 @@ public sealed partial class VirtualConsoleBuffer
         InvalidatePendingCache();
     }
 
-    private ConsoleLine? GetOrBuildPendingLine()
+    internal ConsoleLine? GetOrBuildPendingLine()
     {
         if (!HasPendingLine)
         {

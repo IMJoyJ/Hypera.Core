@@ -135,6 +135,18 @@ public sealed partial class VirtualConsoleBuffer
         }
     }
 
+    internal const int MaxTopOverscanLines = 64;
+
+    internal int GetBaseMaxVisibleLines()
+    {
+        int effLineH = _measurer.GetEffectiveLineHeight(
+            CurrentFontFamily,
+            Viewport.FontSize,
+            Viewport.LineHeight,
+            SamplingMode);
+        return Math.Max(1, (Viewport.LogicalHeight / effLineH) + 2);
+    }
+
     /// <summary>
     /// Captures the current visible console scene for rendering and pixel hit-testing.
     /// </summary>
@@ -144,12 +156,7 @@ public sealed partial class VirtualConsoleBuffer
         long elapsedAnimationMs = 0,
         bool includeDynamicAssetVersions = false)
     {
-        int effLineH = _measurer.GetEffectiveLineHeight(
-            CurrentFontFamily,
-            Viewport.FontSize,
-            Viewport.LineHeight,
-            SamplingMode);
-        int maxVisible = Math.Max(1, (Viewport.LogicalHeight / effLineH) + 2);
+        int maxVisible = GetBaseMaxVisibleLines();
 
         List<ConsoleLine> allLines = _physicalLines;
         ConsoleLine? pendingLine = GetOrBuildPendingLine();
@@ -169,7 +176,6 @@ public sealed partial class VirtualConsoleBuffer
                 baseVisibleHeight += Math.Max(1, ln.LineHeight);
             }
 
-            const int MaxTopOverscanLines = 64;
             int minProbe = Math.Max(0, start - MaxTopOverscanLines);
             float probeTopY = Viewport.LogicalHeight - baseVisibleHeight;
             int extendedStart = start;

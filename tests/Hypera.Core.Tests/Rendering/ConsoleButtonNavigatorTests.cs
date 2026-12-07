@@ -547,4 +547,524 @@ public sealed class ConsoleButtonNavigatorTests
         Assert.Equal("Top", deduped.TooltipText);
         Assert.Equal(5f, deduped.Bounds.X);
     }
+
+    private static VirtualConsoleBuffer CreateBuffer(
+        GlyphMeasurer measurer,
+        int width = 400,
+        int height = 200,
+        int fontSize = 12,
+        int lineHeight = 20,
+        SpriteRegistry? sprites = null,
+        GraphicsManager? graphics = null) =>
+        new(
+            new LogicalViewport(width, height, FontSize: fontSize, LineHeight: lineHeight),
+            measurer,
+            sprites: sprites,
+            defaultFontFamily: "Arial",
+            graphics: graphics);
+
+    private static string RectButtonHtml(string value, int xPx, int yPx, int wPx, int hPx) =>
+        xPx > 0
+            ? $"<shape type='space' param='{xPx}px'/><button value='{value}'><shape type='rect' param='0px,{yPx}px,{wPx}px,{hPx}px' color='#FFFFFF'/></button>"
+            : $"<button value='{value}'><shape type='rect' param='0px,{yPx}px,{wPx}px,{hPx}px' color='#FFFFFF'/></button>";
+
+    [Fact]
+    public void CollectActiveTargets_ScrolledUpBacklog_ShiftsVisibleBoundsAndRevealsOffBottomButtons()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 400, height: 200, lineHeight: 20);
+
+        for (int i = 0; i < 30; i++)
+        {
+            buffer.PrintPlain($"history line {i}");
+            buffer.NewLine();
+        }
+
+        for (int b = 0; b < 4; b++)
+        {
+            buffer.HtmlPrint(RectButtonHtml(b.ToString(), 10, 0, 80, 16));
+        }
+
+        // Unterminated pending line button at the very bottom
+        buffer.HtmlPrint(RectButtonHtml("99", 10, 0, 80, 16), noNewLine: true);
+        Assert.True(buffer.HasPendingLine);
+
+        int lineH = buffer.PhysicalLines[0].LineHeight;
+        ConsoleScene scene0 = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> atBottom = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene0);
+        IReadOnlyList<ConsoleFocusableTarget> legacy = ConsoleButtonNavigator.CollectTargets(scene0);
+
+        Assert.Equal(5, atBottom.Count);
+        Assert.Equal(legacy.Count, atBottom.Count);
+        for (int i = 0; i < atBottom.Count; i++)
+        {
+            Assert.True(atBottom[i].IsVisible);
+            Assert.Null(atBottom[i].PreferredScrollOffsetLines);
+            Assert.Equal(legacy[i].Bounds, atBottom[i].Bounds);
+            Assert.Equal(atBottom[i].Bounds, atBottom[i].UnclippedBounds);
+            Assert.Equal(atBottom[i].Bounds, atBottom[i].EffectiveDrawBounds);
+        }
+
+        // Scroll up 3 lines: buttons [0],[1] stay visible shifted down by 3 * lineH; [2],[3],[99] move off-bottom.
+        buffer.ScrollOffsetLines = 3;
+        ConsoleScene sceneScrolled = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> scrolled = ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneScrolled);
+        Assert.Equal(5, scrolled.Count);
+
+        float expectedShift = 3f * lineH;
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.True(scrolled[i].IsVisible);
+            Assert.Equal(atBottom[i].Bounds.Y + expectedShift, scrolled[i].Bounds.Y);
+            Assert.Equal(scrolled[i].Bounds, scrolled[i].UnclippedBounds);
+            Assert.Null(scrolled[i].PreferredScrollOffsetLines);
+        }
+
+        for (int i = 2; i < 5; i++)
+        {
+            ConsoleFocusableTarget off = scrolled[i];
+            Assert.False(off.IsVisible);
+            Assert.True(off.Bounds.Y >= 200f);
+            Assert.Equal(atBottom[i].Bounds.Y + expectedShift, off.Bounds.Y);
+            Assert.Equal(off.Bounds, off.UnclippedBounds);
+            Assert.Equal(new LogicalPoint(off.Bounds.X + (off.Bounds.Width * 0.5f), off.Bounds.Y + (off.Bounds.Height * 0.5f)), off.ActivationPoint);
+            Assert.NotNull(off.PreferredScrollOffsetLines);
+            Assert.InRange(off.PreferredScrollOffsetLines!.Value, 0, buffer.MaxScrollOffsetLines);
+
+            // Applying PreferredScrollOffsetLines MUST make the exact button fully visible!
+            buffer.ScrollOffsetLines = off.PreferredScrollOffsetLines.Value;
+            ConsoleScene revealedScene = buffer.CaptureScene();
+            IReadOnlyList<ConsoleFocusableTarget> revealedTargets = ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedScene);
+            ConsoleFocusableTarget revealed = Assert.Single(revealedTargets, t => ReferenceEquals(t.HtmlButton, off.HtmlButton));
+            Assert.True(revealed.IsVisible);
+            Assert.NotNull(revealed.UnclippedBounds);
+            Assert.True(revealed.UnclippedBounds!.Value.Y >= 0f);
+            Assert.True(revealed.UnclippedBounds.Value.Bottom <= 200f);
+            Assert.Null(revealed.PreferredScrollOffsetLines);
+
+            buffer.ScrollOffsetLines = 3;
+        }
+    }
+
+    [Fact]
+    public void CollectActiveTargets_TallMultiPageMenu_NavigatesUpToOffTopAndRevealsEverySampledButton()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 400, height: 200, lineHeight: 20);
+
+        const int totalButtons = 65;
+        for (int i = 0; i < totalButtons; i++)
+        {
+            buffer.HtmlPrint(RectButtonHtml(i.ToString(), 12, 0, 90, 16));
+        }
+
+        ConsoleScene scene0 = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene0);
+        Assert.Equal(totalButtons, targets.Count);
+
+        // Top buttons are completely above viewport (Bottom <= 0)
+        Assert.False(targets[0].IsVisible);
+        Assert.True(targets[0].Bounds.Bottom <= 0f);
+        Assert.True(targets[^1].IsVisible);
+
+        // Navigating Up from bottom-most reaches every single button down to 0
+        ConsoleFocusableTarget current = targets[^1];
+        for (int expected = totalButtons - 2; expected >= 0; expected--)
+        {
+            ConsoleFocusableTarget? next = ConsoleButtonNavigator.MoveFocus(targets, current, NavigationDirection.Up, wrapAround: false);
+            Assert.NotNull(next);
+            Assert.Equal(expected.ToString(), next!.DisplayValue);
+            current = next;
+        }
+
+        // Verify reveal invariant on top, near-top, middle, and just-off-top buttons
+        int[] probeIndices = [0, 1, 2, 15, 30, 50, 54];
+        foreach (int idx in probeIndices)
+        {
+            buffer.ScrollOffsetLines = 0;
+            ConsoleFocusableTarget off = targets[idx];
+            Assert.False(off.IsVisible);
+            Assert.NotNull(off.PreferredScrollOffsetLines);
+            int revealOffset = off.PreferredScrollOffsetLines!.Value;
+            Assert.InRange(revealOffset, 0, buffer.MaxScrollOffsetLines);
+
+            buffer.ScrollOffsetLines = revealOffset;
+            ConsoleScene revealedScene = buffer.CaptureScene();
+            IReadOnlyList<ConsoleFocusableTarget> revealedList = ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedScene);
+            ConsoleFocusableTarget revealed = Assert.Single(revealedList, t => ReferenceEquals(t.HtmlButton, off.HtmlButton));
+            Assert.True(revealed.IsVisible);
+            Assert.True(revealed.UnclippedBounds!.Value.Y >= 0f);
+            Assert.True(revealed.UnclippedBounds.Value.Bottom <= 200f);
+            Assert.Null(revealed.PreferredScrollOffsetLines);
+
+            if (idx == 30)
+            {
+                // Middle button gets ~2 margin lines above it
+                Assert.True(revealed.UnclippedBounds.Value.Y >= 20f * 2f);
+            }
+        }
+    }
+
+    [Fact]
+    public void CollectActiveTargets_ScrolledCompletelyAboveAllButtons_MoveFocusMatchesUnscrolledSequence()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 400, height: 200, lineHeight: 20);
+
+        for (int i = 0; i < 40; i++)
+        {
+            buffer.PrintPlain($"log {i}");
+            buffer.NewLine();
+        }
+
+        // Jagged 3-row grid: [0][1][2], [3][4], [5]
+        buffer.HtmlPrint(
+            "<shape type='space' param='10px'/><button value='0'><shape type='rect' param='0px,0px,40px,16px' color='#FFFFFF'/></button>" +
+            "<shape type='space' param='20px'/><button value='1'><shape type='rect' param='0px,0px,40px,16px' color='#FFFFFF'/></button>" +
+            "<shape type='space' param='20px'/><button value='2'><shape type='rect' param='0px,0px,40px,16px' color='#FFFFFF'/></button>");
+        buffer.HtmlPrint(
+            "<shape type='space' param='10px'/><button value='3'><shape type='rect' param='0px,0px,40px,16px' color='#FFFFFF'/></button>" +
+            "<shape type='space' param='20px'/><button value='4'><shape type='rect' param='0px,0px,40px,16px' color='#FFFFFF'/></button>");
+        buffer.HtmlPrint(
+            "<shape type='space' param='65px'/><button value='5'><shape type='rect' param='0px,0px,50px,16px' color='#FFFFFF'/></button>");
+
+        ConsoleScene scene0 = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> unscrolled = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene0);
+        Assert.Equal(6, unscrolled.Count);
+        Assert.All(unscrolled, t => Assert.True(t.IsVisible));
+
+        // Scroll all the way to the top so every button is completely off-bottom
+        buffer.ScrollOffsetLines = buffer.MaxScrollOffsetLines;
+        ConsoleScene sceneTop = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> scrolled = ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneTop);
+        Assert.Equal(6, scrolled.Count);
+        Assert.All(scrolled, t =>
+        {
+            Assert.False(t.IsVisible);
+            Assert.True(t.Bounds.Y >= 200f);
+        });
+
+        NavigationDirection[] dirs = [NavigationDirection.Up, NavigationDirection.Down, NavigationDirection.Left, NavigationDirection.Right];
+        foreach (bool wrap in new[] { true, false })
+        {
+            for (int i = 0; i < unscrolled.Count; i++)
+            {
+                Assert.Same(unscrolled[i].HtmlButton, scrolled[i].HtmlButton);
+                foreach (NavigationDirection dir in dirs)
+                {
+                    ConsoleFocusableTarget? exp = ConsoleButtonNavigator.MoveFocus(unscrolled, unscrolled[i], dir, wrap);
+                    ConsoleFocusableTarget? act = ConsoleButtonNavigator.MoveFocus(scrolled, scrolled[i], dir, wrap);
+                    Assert.Same(exp?.HtmlButton, act?.HtmlButton);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void CollectActiveTargets_PartiallyClippedTopAndBottomButtons_ReportUnclippedBoundsAndRevealOffset()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        // Height 210 with lineHeight 20 -> bottom 10 lines occupy Y=[10..210), line before them is Y=[-10..10) (half-cut at top!)
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 400, height: 210, lineHeight: 20);
+
+        for (int i = 0; i < 20; i++)
+        {
+            buffer.HtmlPrint(RectButtonHtml($"row{i}", 10, 0, 80, 20));
+        }
+
+        // Line 20: escaped bottom rect extending downward by +20px below line height (height 40)
+        buffer.HtmlPrint(RectButtonHtml("escapedBot", 10, 0, 80, 40));
+        for (int i = 0; i < 6; i++)
+        {
+            buffer.PrintPlain($"tail {i}");
+            buffer.NewLine();
+        }
+
+        // Verify top-edge partially clipped button at ScrollOffsetLines == 0
+        ConsoleScene scene0 = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> targets0 = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene0);
+        // Total lines = 27 (indices 0..26). Line 26 at [190..210), line 17 at [10..30), line 16 at [-10..10).
+        ConsoleFocusableTarget topClipped = Assert.Single(targets0, t => t.DisplayValue == "row16");
+        Assert.True(topClipped.IsVisible);
+        Assert.Equal(0f, topClipped.Bounds.Y);
+        Assert.Equal(10f, topClipped.Bounds.Height);
+        Assert.Equal(new LogicalRect(10f, -10f, 80f, 20f), topClipped.UnclippedBounds);
+        Assert.Equal(topClipped.UnclippedBounds, topClipped.EffectiveDrawBounds);
+        Assert.NotNull(topClipped.PreferredScrollOffsetLines);
+
+        buffer.ScrollOffsetLines = topClipped.PreferredScrollOffsetLines!.Value;
+        ConsoleScene revealedTopScene = buffer.CaptureScene();
+        ConsoleFocusableTarget revealedTop = Assert.Single(
+            ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedTopScene),
+            t => ReferenceEquals(t.HtmlButton, topClipped.HtmlButton));
+        Assert.True(revealedTop.IsVisible);
+        Assert.True(revealedTop.UnclippedBounds!.Value.Y >= 0f);
+        Assert.True(revealedTop.UnclippedBounds.Value.Bottom <= 210f);
+        Assert.Null(revealedTop.PreferredScrollOffsetLines);
+
+        // Scroll up 6 lines so line 20 ("escapedBot", height 40) sits at Y=[190..230) -> half-cut at bottom!
+        buffer.ScrollOffsetLines = 6;
+        ConsoleScene sceneBotClip = buffer.CaptureScene();
+        ConsoleFocusableTarget botClipped = Assert.Single(
+            ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneBotClip),
+            t => t.DisplayValue == "escapedBot");
+        Assert.True(botClipped.IsVisible);
+        Assert.Equal(190f, botClipped.Bounds.Y);
+        Assert.Equal(210f, botClipped.Bounds.Bottom);
+        Assert.Equal(20f, botClipped.Bounds.Height);
+        Assert.Equal(new LogicalRect(10f, 190f, 80f, 40f), botClipped.UnclippedBounds);
+        Assert.Equal(botClipped.UnclippedBounds, botClipped.EffectiveDrawBounds);
+        Assert.NotNull(botClipped.PreferredScrollOffsetLines);
+
+        buffer.ScrollOffsetLines = botClipped.PreferredScrollOffsetLines!.Value;
+        ConsoleScene revealedBotScene = buffer.CaptureScene();
+        ConsoleFocusableTarget revealedBot = Assert.Single(
+            ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedBotScene),
+            t => ReferenceEquals(t.HtmlButton, botClipped.HtmlButton));
+        Assert.True(revealedBot.IsVisible);
+        Assert.True(revealedBot.UnclippedBounds!.Value.Y >= 0f);
+        Assert.True(revealedBot.UnclippedBounds.Value.Bottom <= 210f);
+        Assert.Null(revealedBot.PreferredScrollOffsetLines);
+    }
+
+    [Fact]
+    public void CollectActiveTargets_FixedIslandAndCbgButtons_StayVisibleWithNullScrollOffsetWhileConsoleScrolls()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        using var gm = new GraphicsManager(fonts, measurer);
+        using var sprites = new SpriteRegistry();
+
+        gm.Create(1, 40, 24);
+        gm.Clear(1, 0xFF00AAFFu);
+        sprites.CreateSprite("CBG_BTN", 1, gm);
+
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 400, height: 200, lineHeight: 20, sprites: sprites, graphics: gm);
+        buffer.HtmlPrintIsland(RectButtonHtml("island1", 10, 0, 60, 18), depth: 0);
+        buffer.CbgSetButtonSprite(buttonValue: 42, normalSprite: "CBG_BTN", hoverSprite: "CBG_BTN", x: 300, y: 0, zDepth: -2, tooltip: "FixedCBG");
+
+        for (int i = 0; i < 25; i++)
+        {
+            buffer.PrintPlain($"history {i}");
+            buffer.NewLine();
+        }
+
+        buffer.HtmlPrint(RectButtonHtml("console1", 10, 0, 80, 16));
+
+        ConsoleScene scene0 = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> atBottom = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene0, gm, sprites);
+        ConsoleFocusableTarget island0 = Assert.Single(atBottom, t => t.DisplayValue == "island1");
+        ConsoleFocusableTarget cbg0 = Assert.Single(atBottom, t => t.Kind == FocusableTargetKind.CbgButton && t.CbgButtonValue == 42);
+        ConsoleFocusableTarget console0 = Assert.Single(atBottom, t => t.DisplayValue == "console1");
+        Assert.True(island0.IsVisible);
+        Assert.Null(island0.PreferredScrollOffsetLines);
+        Assert.True(cbg0.IsVisible);
+        Assert.Null(cbg0.PreferredScrollOffsetLines);
+        Assert.True(console0.IsVisible);
+
+        buffer.ScrollOffsetLines = 15;
+        ConsoleScene sceneScrolled = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> scrolled = ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneScrolled, gm, sprites);
+        ConsoleFocusableTarget island1 = Assert.Single(scrolled, t => t.DisplayValue == "island1");
+        ConsoleFocusableTarget cbg1 = Assert.Single(scrolled, t => t.Kind == FocusableTargetKind.CbgButton && t.CbgButtonValue == 42);
+        ConsoleFocusableTarget console1 = Assert.Single(scrolled, t => t.DisplayValue == "console1");
+
+        Assert.True(island1.IsVisible);
+        Assert.Null(island1.PreferredScrollOffsetLines);
+        Assert.Equal(island0.Bounds, island1.Bounds);
+
+        Assert.True(cbg1.IsVisible);
+        Assert.Null(cbg1.PreferredScrollOffsetLines);
+        Assert.Equal(cbg0.Bounds, cbg1.Bounds);
+
+        Assert.False(console1.IsVisible);
+        Assert.NotNull(console1.PreferredScrollOffsetLines);
+    }
+
+    [Fact]
+    public void CollectActiveTargets_ShortBuffer_InactiveGeneration_AndHorizontalClipping()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 200, height: 200, lineHeight: 20);
+
+        // Older generation button -> must be excluded even when visible
+        buffer.HtmlPrint(RectButtonHtml("stale", 10, 0, 50, 16));
+        buffer.AdvanceButtonGeneration();
+
+        // Short buffer active buttons: one normal, one partially clipped on right edge, one strictly off-right
+        buffer.HtmlPrint(RectButtonHtml("active", 10, 0, 50, 16), noWrap: true);
+        buffer.HtmlPrint(RectButtonHtml("rightClipped", 180, 0, 50, 16), noWrap: true);
+        buffer.HtmlPrint(RectButtonHtml("offRight", 220, 0, 50, 16), noWrap: true);
+
+        Assert.Equal(0, buffer.MaxScrollOffsetLines);
+        ConsoleScene scene = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> active = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene);
+        IReadOnlyList<ConsoleFocusableTarget> legacy = ConsoleButtonNavigator.CollectTargets(scene);
+
+        Assert.Equal(2, active.Count);
+        Assert.Equal(legacy.Count, active.Count);
+        Assert.DoesNotContain(active, t => t.DisplayValue is "stale" or "offRight");
+
+        ConsoleFocusableTarget normal = Assert.Single(active, t => t.DisplayValue == "active");
+        ConsoleFocusableTarget clipped = Assert.Single(active, t => t.DisplayValue == "rightClipped");
+        Assert.True(normal.IsVisible);
+        Assert.Null(normal.PreferredScrollOffsetLines);
+        Assert.Equal(new LogicalRect(10f, 140f, 50f, 16f), normal.Bounds);
+
+        // Horizontally clipped only -> vertical scroll cannot fix it, so PreferredScrollOffsetLines stays null
+        Assert.True(clipped.IsVisible);
+        Assert.Null(clipped.PreferredScrollOffsetLines);
+        Assert.Equal(new LogicalRect(180f, 160f, 20f, 16f), clipped.Bounds);
+        Assert.Equal(new LogicalRect(180f, 160f, 50f, 16f), clipped.UnclippedBounds);
+
+        // Also ensure scrolled-off older-generation buttons stay excluded in tall buffers
+        for (int i = 0; i < 20; i++)
+        {
+            buffer.PrintPlain($"pad {i}");
+            buffer.NewLine();
+        }
+
+        buffer.AdvanceButtonGeneration();
+        buffer.HtmlPrint(RectButtonHtml("newest", 10, 0, 50, 16));
+        buffer.ScrollOffsetLines = buffer.MaxScrollOffsetLines;
+        ConsoleScene tallScene = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> tallTargets = ConsoleButtonNavigator.CollectActiveTargets(buffer, tallScene);
+        ConsoleFocusableTarget onlyNewest = Assert.Single(tallTargets);
+        Assert.Equal("newest", onlyNewest.DisplayValue);
+        Assert.False(onlyNewest.IsVisible);
+    }
+
+    [Fact]
+    public void CollectActiveTargets_TallButtonExceedingViewport_PrioritizesTopWithoutOscillation()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 300, height: 200, lineHeight: 20);
+
+        for (int i = 0; i < 15; i++)
+        {
+            buffer.PrintPlain($"before {i}");
+            buffer.NewLine();
+        }
+
+        // Tall 260px button exceeding 200px viewport height
+        buffer.HtmlPrint(RectButtonHtml("tall", 10, 0, 60, 260));
+
+        for (int i = 0; i < 25; i++)
+        {
+            buffer.PrintPlain($"after {i}");
+            buffer.NewLine();
+        }
+
+        // Start at bottom (tall button is far above viewport)
+        ConsoleScene sceneBottom = buffer.CaptureScene();
+        ConsoleFocusableTarget offTop = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneBottom));
+        Assert.False(offTop.IsVisible);
+        Assert.NotNull(offTop.PreferredScrollOffsetLines);
+
+        buffer.ScrollOffsetLines = offTop.PreferredScrollOffsetLines!.Value;
+        ConsoleScene revealedScene = buffer.CaptureScene();
+        ConsoleFocusableTarget revealed = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedScene));
+        Assert.True(revealed.IsVisible);
+        Assert.Equal(0f, revealed.UnclippedBounds!.Value.Y);
+        Assert.Equal(260f, revealed.UnclippedBounds.Value.Height);
+        Assert.Equal(200f, revealed.Bounds.Height);
+        Assert.Null(revealed.PreferredScrollOffsetLines);
+
+        // Start at top (tall button is below viewport)
+        buffer.ScrollOffsetLines = buffer.MaxScrollOffsetLines;
+        ConsoleScene sceneTop = buffer.CaptureScene();
+        ConsoleFocusableTarget offBot = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneTop));
+        Assert.False(offBot.IsVisible);
+        Assert.NotNull(offBot.PreferredScrollOffsetLines);
+
+        buffer.ScrollOffsetLines = offBot.PreferredScrollOffsetLines!.Value;
+        ConsoleScene revealedFromTop = buffer.CaptureScene();
+        ConsoleFocusableTarget revealed2 = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedFromTop));
+        Assert.True(revealed2.IsVisible);
+        Assert.Equal(0f, revealed2.UnclippedBounds!.Value.Y);
+        Assert.Null(revealed2.PreferredScrollOffsetLines);
+    }
+
+    [Fact]
+    public void CollectActiveTargets_OffScreenRelativeDiv_RespectsParentClipAndExcludesOverflowChild()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 300, height: 200, lineHeight: 20);
+
+        for (int i = 0; i < 20; i++)
+        {
+            buffer.PrintPlain($"hist {i}");
+            buffer.NewLine();
+        }
+
+        // Relative div width=100px, height=40px at x=20px; child1 overflows right edge, child2 is strictly outside div!
+        buffer.HtmlPrint(
+            "<shape type='space' param='20px'/>" +
+            "<div width='100px' height='40px'>" +
+            "<nobr>" +
+            "<button value='inside'><shape type='rect' param='0px,0px,140px,18px' color='#FFFFFF'/></button>" +
+            "<button value='overflow'><shape type='rect' param='0px,0px,30px,18px' color='#FF0000'/></button>" +
+            "</nobr>" +
+            "</div>",
+            noWrap: true);
+        buffer.PrintPlain("footer");
+        buffer.NewLine();
+
+        buffer.ScrollOffsetLines = 15;
+        ConsoleScene sceneScrolled = buffer.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneScrolled);
+        ConsoleFocusableTarget inside = Assert.Single(targets);
+        Assert.Equal("inside", inside.DisplayValue);
+        Assert.False(inside.IsVisible);
+        Assert.Equal(100f, inside.Bounds.Width);
+        Assert.Equal(inside.Bounds, inside.UnclippedBounds);
+        Assert.NotNull(inside.PreferredScrollOffsetLines);
+
+        buffer.ScrollOffsetLines = inside.PreferredScrollOffsetLines!.Value;
+        ConsoleScene revealedScene = buffer.CaptureScene();
+        ConsoleFocusableTarget revealed = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedScene));
+        Assert.Same(inside.HtmlButton, revealed.HtmlButton);
+        Assert.True(revealed.IsVisible);
+        Assert.Equal(100f, revealed.Bounds.Width);
+        Assert.Null(revealed.PreferredScrollOffsetLines);
+    }
+
+    [Fact]
+    public void CollectActiveTargets_NegativeYOffsetOnLineBelowEndExclusive_IsNotVisibleUntilLineEntersScene()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 300, height: 200, lineHeight: 20);
+
+        for (int i = 0; i < 20; i++)
+        {
+            buffer.PrintPlain($"line {i}");
+            buffer.NewLine();
+        }
+
+        // Line 20 (last line) has negative yOffset=-18px, so at ScrollOffsetLines=1 (endExclusive=20)
+        // its continuous rect Y=[182..198) is numerically inside [0, 200), yet CaptureScene excludes line 20!
+        buffer.HtmlPrint(RectButtonHtml("negY", 10, -18, 60, 16));
+
+        buffer.ScrollOffsetLines = 1;
+        ConsoleScene sceneScrolled = buffer.CaptureScene();
+        ConsoleFocusableTarget target = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, sceneScrolled));
+        Assert.Equal("negY", target.DisplayValue);
+        Assert.False(target.IsVisible);
+        Assert.Equal(0, target.PreferredScrollOffsetLines);
+
+        buffer.ScrollOffsetLines = target.PreferredScrollOffsetLines!.Value;
+        ConsoleScene revealedScene = buffer.CaptureScene();
+        ConsoleFocusableTarget revealed = Assert.Single(ConsoleButtonNavigator.CollectActiveTargets(buffer, revealedScene));
+        Assert.Same(target.HtmlButton, revealed.HtmlButton);
+        Assert.True(revealed.IsVisible);
+        Assert.Null(revealed.PreferredScrollOffsetLines);
+    }
 }
