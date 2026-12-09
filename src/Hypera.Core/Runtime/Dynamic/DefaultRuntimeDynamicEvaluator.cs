@@ -133,17 +133,27 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
         }
 
         VariableStore store = engine.RequireVariableStore();
-        string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
-        if (!store.TryResolveSlot(lookupName, out int slotId))
+        string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
+        if (store.TryResolveExistingSlot(lookupName, out int slotId))
         {
-            throw new KeyNotFoundException($"Unknown integer variable '{variableExpression}'.");
+            long raw = store.GetInt(slotId, idxSpan);
+            return store.TryGetSlotValueKind(slotId, out VariableValueKind kind) && kind == VariableValueKind.Real
+                ? TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
+                : raw;
         }
 
-        long raw = store.GetInt(slotId, idxSpan);
-        VariableSlotStorage? slot = store.TryGetSlot(slotId);
-        return slot is { ValueKind: VariableValueKind.Real }
-            ? TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
-            : raw;
+        if (store.TryMatchDefaultFunctionStatic(lookupName, out VariableValueKind defaultKind, out int defaultSize))
+        {
+            if (defaultKind == VariableValueKind.Str)
+            {
+                throw new InvalidOperationException($"Variable '{lookupName}' is not a numeric variable.");
+            }
+
+            ValidateDefaultFunctionStaticIndices(lookupName, defaultSize, idxSpan);
+            return 0L;
+        }
+
+        throw new KeyNotFoundException($"Unknown integer variable '{variableExpression}'.");
     }
 
     public string GetVariableStr(EmueraEngine engine, CallFrame? activeFrame, string variableExpression)
@@ -163,13 +173,24 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
         }
 
         VariableStore store = engine.RequireVariableStore();
-        string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
-        if (!store.TryResolveSlot(lookupName, out int slotId))
+        string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
+        if (store.TryResolveExistingSlot(lookupName, out int slotId))
         {
-            throw new KeyNotFoundException($"Unknown string variable '{variableExpression}'.");
+            return store.GetStr(slotId, idxSpan);
         }
 
-        return store.GetStr(slotId, idxSpan);
+        if (store.TryMatchDefaultFunctionStatic(lookupName, out VariableValueKind defaultKind, out int defaultSize))
+        {
+            if (defaultKind != VariableValueKind.Str)
+            {
+                throw new InvalidOperationException($"Variable '{lookupName}' is not a string variable.");
+            }
+
+            ValidateDefaultFunctionStaticIndices(lookupName, defaultSize, idxSpan);
+            return string.Empty;
+        }
+
+        throw new KeyNotFoundException($"Unknown string variable '{variableExpression}'.");
     }
 
     public void SetVariableInt(EmueraEngine engine, CallFrame? activeFrame, string variableExpression, long value)
@@ -192,14 +213,13 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
         }
 
         VariableStore store = engine.RequireVariableStore();
-        string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
+        string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
         if (!store.TryResolveSlot(lookupName, out int slotId))
         {
             throw new KeyNotFoundException($"Unknown integer variable '{variableExpression}'.");
         }
 
-        VariableSlotStorage? slot = store.TryGetSlot(slotId);
-        long stored = slot is { ValueKind: VariableValueKind.Real }
+        long stored = store.TryGetSlotValueKind(slotId, out VariableValueKind kind) && kind == VariableValueKind.Real
             ? BitConverter.DoubleToInt64Bits((double)value)
             : value;
         store.SetInt(slotId, stored, idxSpan);
@@ -225,14 +245,13 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
         }
 
         VariableStore store = engine.RequireVariableStore();
-        string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
+        string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
         if (!store.TryResolveSlot(lookupName, out int slotId))
         {
             throw new KeyNotFoundException($"Unknown numeric variable '{variableExpression}'.");
         }
 
-        VariableSlotStorage? slot = store.TryGetSlot(slotId);
-        long stored = slot is { ValueKind: VariableValueKind.Real }
+        long stored = store.TryGetSlotValueKind(slotId, out VariableValueKind kind) && kind == VariableValueKind.Real
             ? BitConverter.DoubleToInt64Bits(value)
             : TruncateDoubleToInt64(value);
         store.SetInt(slotId, stored, idxSpan);
@@ -256,7 +275,7 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
         }
 
         VariableStore store = engine.RequireVariableStore();
-        string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
+        string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
         if (!store.TryResolveSlot(lookupName, out int slotId))
         {
             throw new KeyNotFoundException($"Unknown string variable '{variableExpression}'.");
@@ -278,17 +297,39 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
             return 0L;
         }
 
-        if (activeFrame is not null && activeFrame.TryGetLocal(trimmed, engine.Module.CompilerOptions.IgnoreCase, out FrameLocalStorage? local) && local is not null)
+        VariableStore store = engine.RequireVariableStore();
+        string lookup;
+        int atPos = trimmed.IndexOf('@');
+        if (atPos >= 0)
         {
-            return local.ValueKind == VariableValueKind.Str ? 2L : 1L;
+            string left = trimmed[..atPos].Trim();
+            string right = trimmed[(atPos + 1)..].Trim();
+            if (left.Length == 0 || right.Length == 0)
+            {
+                return 0L;
+            }
+
+            lookup = left.Length + 1 + right.Length == trimmed.Length ? trimmed : $"{left}@{right}";
+        }
+        else
+        {
+            if (activeFrame is not null && activeFrame.TryGetLocal(trimmed, engine.Module.CompilerOptions.IgnoreCase, out FrameLocalStorage? local) && local is not null)
+            {
+                return local.ValueKind == VariableValueKind.Str ? 2L : 1L;
+            }
+
+            lookup = ResolveLookupVariableName(store, activeFrame, trimmed, null);
         }
 
-        VariableStore store = engine.RequireVariableStore();
-        string lookup = ResolveLookupVariableName(store, activeFrame, trimmed, null);
-        if (store.TryResolveSlot(lookup, out int slotId))
+        if (store.TryResolveExistingSlot(lookup, out int slotId)
+            && store.TryGetSlotValueKind(slotId, out VariableValueKind valueKind))
         {
-            VariableSlotStorage slot = store.GetSlotOrThrow(slotId);
-            return slot.ValueKind == VariableValueKind.Str ? 2L : 1L;
+            return valueKind == VariableValueKind.Str ? 2L : 1L;
+        }
+
+        if (store.TryMatchDefaultFunctionStatic(lookup, out VariableValueKind defaultKind, out _))
+        {
+            return defaultKind == VariableValueKind.Str ? 2L : 1L;
         }
 
         return 0L;
@@ -324,10 +365,14 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
             string varName;
             string? funcScope = null;
             int atPos = head.IndexOf('@');
-            if (atPos > 0)
+            if (atPos >= 0)
             {
                 varName = head[..atPos].Trim();
                 funcScope = head[(atPos + 1)..].Trim();
+                if (varName.Length == 0 || funcScope.Length == 0)
+                {
+                    return 0L;
+                }
             }
             else
             {
@@ -353,61 +398,114 @@ public sealed partial class DefaultRuntimeDynamicEvaluator : IDynamicEvaluator
                 return AreIndicesInBounds(local.Rank, local.Dim0, local.Dim1, local.Dim2, count, s0, s1, s2) ? 1L : 0L;
             }
 
-            string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
-            if (!store.TryResolveSlot(lookupName, out int slotId))
+            string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
+            if (store.TryResolveExistingSlot(lookupName, out int slotId)
+                && store.TryGetSlotShape(slotId, out bool isCharaData, out int rank, out int d0, out int d1, out int d2))
             {
-                return 0L;
-            }
-
-            VariableSlotStorage slot = store.GetSlotOrThrow(slotId);
-            if (!TryEvaluateCellSubscripts(engine, activeFrame, store, varName, parts, slot.IsCharaData, out long i0, out long i1, out long i2, out int subCount))
-            {
-                return 0L;
-            }
-
-            if (slot.IsCharaData)
-            {
-                CharacterStore chars = store.Characters;
-                if (!chars.TryGetSchema(slotId, out CharacterSlotSchema? schema) || schema is null)
+                if (!TryEvaluateCellSubscripts(engine, activeFrame, store, varName, parts, isCharaData, out long i0, out long i1, out long i2, out int subCount))
                 {
                     return 0L;
                 }
 
-                long charaIdx;
-                int remCount;
-                long r0 = 0, r1 = 0, r2 = 0;
-                if (subCount == 0)
+                if (isCharaData)
                 {
-                    charaIdx = store.Target;
-                    remCount = 0;
-                }
-                else if (schema.SubRank >= 1 && subCount == 1)
-                {
-                    charaIdx = store.Target;
-                    remCount = 1;
-                    r0 = i0;
-                }
-                else
-                {
-                    charaIdx = i0;
-                    remCount = subCount - 1;
-                    r0 = i1;
-                    r1 = i2;
+                    CharacterStore chars = store.Characters;
+                    if (!chars.TryGetSchema(slotId, out CharacterSlotSchema? schema) || schema is null)
+                    {
+                        return 0L;
+                    }
+
+                    long charaIdx;
+                    int remCount;
+                    long r0 = 0, r1 = 0, r2 = 0;
+                    if (subCount == 0)
+                    {
+                        charaIdx = store.Target;
+                        remCount = 0;
+                    }
+                    else if (schema.SubRank >= 1 && subCount == 1)
+                    {
+                        charaIdx = store.Target;
+                        remCount = 1;
+                        r0 = i0;
+                    }
+                    else
+                    {
+                        charaIdx = i0;
+                        remCount = subCount - 1;
+                        r0 = i1;
+                        r1 = i2;
+                    }
+
+                    if ((ulong)charaIdx >= (ulong)chars.Count)
+                    {
+                        return 0L;
+                    }
+
+                    return AreIndicesInBounds(schema.SubRank, schema.Dim0, schema.Dim1, schema.Dim2, remCount, r0, r1, r2) ? 1L : 0L;
                 }
 
-                if ((ulong)charaIdx >= (ulong)chars.Count)
+                return AreIndicesInBounds(rank, d0, d1, d2, subCount, i0, i1, i2) ? 1L : 0L;
+            }
+
+            if (store.TryMatchDefaultFunctionStatic(lookupName, out _, out int defaultSize))
+            {
+                if (!TryEvaluateCellSubscripts(engine, activeFrame, store, varName, parts, isCharaData: false, out long i0, out long i1, out long i2, out int subCount))
                 {
                     return 0L;
                 }
 
-                return AreIndicesInBounds(schema.SubRank, schema.Dim0, schema.Dim1, schema.Dim2, remCount, r0, r1, r2) ? 1L : 0L;
+                return AreIndicesInBounds(1, defaultSize, 1, 1, subCount, i0, i1, i2) ? 1L : 0L;
             }
 
-            return AreIndicesInBounds(slot.Rank, slot.Dim0, slot.Dim1, slot.Dim2, subCount, i0, i1, i2) ? 1L : 0L;
+            return 0L;
         }
         catch
         {
             return 0L;
+        }
+    }
+
+    private static string ResolveScopedLookupName(
+        VariableStore store,
+        CallFrame? activeFrame,
+        string varName,
+        string? explicitFuncScope)
+    {
+        if (!string.IsNullOrEmpty(explicitFuncScope))
+        {
+            return $"{varName}@{explicitFuncScope}";
+        }
+
+        return ResolveLookupVariableName(store, activeFrame, varName, null);
+    }
+
+    private static void ValidateDefaultFunctionStaticIndices(string name, int defaultSize, ReadOnlySpan<long> indices)
+    {
+        switch (indices.Length)
+        {
+            case 0:
+                return;
+            case 1:
+                if ((ulong)indices[0] >= (ulong)defaultSize)
+                {
+                    throw new IndexOutOfRangeException($"Index {indices[0]} is out of bounds [0..{defaultSize}) for variable '{name}'.");
+                }
+                return;
+            case 2:
+                if ((ulong)indices[0] >= (ulong)defaultSize || (ulong)indices[1] >= 1UL)
+                {
+                    throw new IndexOutOfRangeException($"Index ({indices[0]}, {indices[1]}) is out of bounds ({defaultSize}, 1) for variable '{name}'.");
+                }
+                return;
+            case 3:
+                if ((ulong)indices[0] >= (ulong)defaultSize || (ulong)indices[1] >= 1UL || (ulong)indices[2] >= 1UL)
+                {
+                    throw new IndexOutOfRangeException($"Index ({indices[0]}, {indices[1]}, {indices[2]}) is out of bounds ({defaultSize}, 1, 1) for variable '{name}'.");
+                }
+                return;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(indices), $"Too many indices for variable '{name}'.");
         }
     }
 

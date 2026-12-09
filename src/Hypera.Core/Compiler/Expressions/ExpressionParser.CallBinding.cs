@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Hypera.Bytecode;
+using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Diagnostics;
 
@@ -182,7 +183,8 @@ public sealed partial class ExpressionParser
                     continue;
                 }
 
-                converted[i] = param.HasExplicitDefault
+                bool omitDefaultAtCallSite = _symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized;
+                converted[i] = !omitDefaultAtCallSite && param.HasExplicitDefault
                     ? destVar.ValueKind switch
                     {
                         VariableValueKind.Str => new StrLiteralExpr(param.DefaultStrValue, callSpan),
@@ -249,6 +251,25 @@ public sealed partial class ExpressionParser
             converted[i] = arg;
         }
 
+        if (_symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized)
+        {
+            int trimmedLen = converted.Length;
+            while (trimmedLen > 0 && converted[trimmedLen - 1] is null)
+            {
+                trimmedLen--;
+            }
+
+            if (trimmedLen == 0)
+            {
+                return [];
+            }
+
+            if (trimmedLen < converted.Length)
+            {
+                return [.. converted.AsSpan(0, trimmedLen)];
+            }
+        }
+
         return [.. converted];
     }
 
@@ -291,7 +312,10 @@ public sealed partial class ExpressionParser
                     }
                 }
 
-                if (spec.CanConstantFold && TryFoldBuiltinMethod(spec.Kind, resolvedArgs, callSpan, ctx.ActiveFunction, out ExprNode? folded))
+                bool canFold = spec.CanConstantFold
+                    || (_symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized
+                        && spec.Kind is BuiltinMethodKind.COLOR_FROMNAME or BuiltinMethodKind.GETNUM);
+                if (canFold && TryFoldBuiltinMethod(spec.Kind, resolvedArgs, callSpan, ctx.ActiveFunction, out ExprNode? folded))
                 {
                     return folded!;
                 }

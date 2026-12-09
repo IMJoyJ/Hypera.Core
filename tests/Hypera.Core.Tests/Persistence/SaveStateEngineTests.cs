@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
@@ -524,26 +525,54 @@ REFBYNAME R, "LOCAL@FOO"
 INPUT
 R:1 += RESULT
 RETURN
+
+@FOO
+RETURN
+
+@BAR
+RETURN
 """;
         var vfs = new CompilerMemoryVfs().AddFile("ERB/MAIN.ERB", erb);
         var compiler = new ErbProjectCompiler(CompilerOptions.Default);
         CompilationResult compiled = compiler.CompileProject(vfs, throwOnError: true);
 
+        // Strip LOCAL@FOO and LOCAL@BAR from module static descriptors to exercise runtime dynamic auto-provisioning
+        // for existing functions in reversed creation order across Engine A and Engine B.
+        ImmutableArray<VariableSlotDescriptor> strippedStatics =
+            [.. compiled.Module.StaticVariables.Where(static v =>
+                !v.Name.Equals("LOCAL@FOO", StringComparison.OrdinalIgnoreCase) &&
+                !v.Name.Equals("LOCAL@BAR", StringComparison.OrdinalIgnoreCase))];
+        var testModule = new BytecodeModule
+        {
+            Header = compiled.Module.Header with { StaticVariableCount = (uint)strippedStatics.Length },
+            CompilerOptions = compiled.Module.CompilerOptions,
+            ReplaceConfig = compiled.Module.ReplaceConfig,
+            Instructions = compiled.Module.Instructions,
+            IntConstants = compiled.Module.IntConstants,
+            StringConstants = compiled.Module.StringConstants,
+            Functions = compiled.Module.Functions,
+            EventGroups = compiled.Module.EventGroups,
+            StaticVariables = strippedStatics,
+            DefinedMacros = compiled.Module.DefinedMacros,
+            SourceMap = compiled.Module.SourceMap,
+            DefaultFunctionStaticSizes = compiled.Module.DefaultFunctionStaticSizes,
+        };
+
         // Engine A creates dynamic LOCAL@FOO first (gets slot N), sets LOCAL@FOO:1 = 111, binds REF R to LOCAL@FOO, pauses at INPUT.
         byte[] hssFromA;
         int fooSlotInA;
-        using (var engineA = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default))
+        using (var engineA = new EmueraEngine(testModule, vfs, RuntimeOptions.Default))
         {
             Assert.True(engineA.FastVariables!.TryResolveSlot("LOCAL@FOO", out fooSlotInA));
             engineA.FastVariables.SetInt1D(fooSlotInA, 1, 111L);
-            engineA.PushEntryFrame(compiled.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+            engineA.PushEntryFrame(testModule.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
             StepUntilNotRunning(engineA);
             Assert.Equal(EngineStepStatus.WaitingInput, engineA.Status);
             hssFromA = engineA.ExportSaveState();
         }
 
         // Engine B creates LOCAL@BAR FIRST (taking colliding slot N with value 999!) and LOCAL@FOO SECOND (slot N+1 with value 777!).
-        using var engineB = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default);
+        using var engineB = new EmueraEngine(testModule, vfs, RuntimeOptions.Default);
         Assert.True(engineB.FastVariables!.TryResolveSlot("LOCAL@BAR", out int barSlotInB));
         Assert.True(engineB.FastVariables.TryResolveSlot("LOCAL@FOO", out int fooSlotInB));
         Assert.Equal(fooSlotInA, barSlotInB);

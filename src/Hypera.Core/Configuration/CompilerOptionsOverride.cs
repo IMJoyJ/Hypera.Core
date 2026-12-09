@@ -59,6 +59,13 @@ public sealed record CompilerOptionsOverride
     // Fork-specific numeric profile
     public bool? SkiaRealNumericProfile { get; init; }
 
+    // Bytecode optimization profile & opt-in switches
+    public BytecodeOptimizationProfile? OptimizationProfile { get; init; }
+    public bool? StripDebugStatements { get; init; }
+    public bool? AdceElideBoundsChecks { get; init; }
+    public bool? ForceDiscardDeadArgParams { get; init; }
+    public bool? CompactInstructions { get; init; }
+
     [JsonIgnore]
     public int OverrideCount => DescribeOverrides().Count;
 
@@ -107,6 +114,11 @@ public sealed record CompilerOptionsOverride
             VarsizeDimConfig = VarsizeDimConfig ?? baseOptions.VarsizeDimConfig,
             IncludeDotDirectories = IncludeDotDirectories ?? baseOptions.IncludeDotDirectories,
             SkiaRealNumericProfile = SkiaRealNumericProfile ?? baseOptions.SkiaRealNumericProfile,
+            OptimizationProfile = OptimizationProfile ?? baseOptions.OptimizationProfile,
+            StripDebugStatements = StripDebugStatements ?? baseOptions.StripDebugStatements,
+            AdceElideBoundsChecks = AdceElideBoundsChecks ?? baseOptions.AdceElideBoundsChecks,
+            ForceDiscardDeadArgParams = ForceDiscardDeadArgParams ?? baseOptions.ForceDiscardDeadArgParams,
+            CompactInstructions = CompactInstructions ?? baseOptions.CompactInstructions,
         };
     }
 
@@ -156,6 +168,11 @@ public sealed record CompilerOptionsOverride
             VarsizeDimConfig = overlay.VarsizeDimConfig ?? VarsizeDimConfig,
             IncludeDotDirectories = overlay.IncludeDotDirectories ?? IncludeDotDirectories,
             SkiaRealNumericProfile = overlay.SkiaRealNumericProfile ?? SkiaRealNumericProfile,
+            OptimizationProfile = overlay.OptimizationProfile ?? OptimizationProfile,
+            StripDebugStatements = overlay.StripDebugStatements ?? StripDebugStatements,
+            AdceElideBoundsChecks = overlay.AdceElideBoundsChecks ?? AdceElideBoundsChecks,
+            ForceDiscardDeadArgParams = overlay.ForceDiscardDeadArgParams ?? ForceDiscardDeadArgParams,
+            CompactInstructions = overlay.CompactInstructions ?? CompactInstructions,
         };
     }
 
@@ -220,6 +237,15 @@ public sealed record CompilerOptionsOverride
         AddBool(nameof(VarsizeDimConfig), VarsizeDimConfig);
         AddBool(nameof(IncludeDotDirectories), IncludeDotDirectories);
         AddBool(nameof(SkiaRealNumericProfile), SkiaRealNumericProfile);
+        if (OptimizationProfile.HasValue)
+        {
+            list.Add((nameof(OptimizationProfile), OptimizationProfile.Value.ToString()));
+        }
+
+        AddBool(nameof(StripDebugStatements), StripDebugStatements);
+        AddBool(nameof(AdceElideBoundsChecks), AdceElideBoundsChecks);
+        AddBool(nameof(ForceDiscardDeadArgParams), ForceDiscardDeadArgParams);
+        AddBool(nameof(CompactInstructions), CompactInstructions);
         return list;
     }
 

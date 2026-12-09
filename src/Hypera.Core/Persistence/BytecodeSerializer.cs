@@ -1,27 +1,40 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Diagnostics;
+using Hypera.VirtualFs;
 
 namespace Hypera.Persistence;
 
 /// <summary>
-/// Binary serializer/deserializer for compiled <see cref="BytecodeModule"/> (<c>.heb</c>, magic <c>"HEBC"</c>)
-/// with defense-in-depth allocation caps, stream-length pre-validation, and optional <see cref="BytecodeVerifier"/> checks.
+/// Binary serializer/deserializer for compiled <see cref="BytecodeModule"/> (<c>.heb</c> v4, magic <c>"HEBC"</c>)
+/// featuring <c>AoS-Compact PC-rel</c> and flat <c>AoS16</c> instruction streams, order-preserving SoA string blobs,
+/// deduplicated <c>MetaV4NoDup</c> metadata, SoA delta+ZigZag <c>SourceMap</c> runs, defense-in-depth hard/soft
+/// allocation caps, zero-copy prefix peeking, CRC-verified sequential stream I/O, optional bounded parallel pure-CPU
+/// section decoding, and optional <see cref="BytecodeVerifier"/> validation.
 /// </summary>
 public static partial class BytecodeSerializer
 {
-    private const int MinFunctionDescriptorBytes = 31; // id(4)+nameLen(4)+entryPc(4)+insnCount(4)+intReg(2)+strReg(2)+isMethod(1)+retKind(1)+eventFlags(1)+paramCount(4)+localCount(4)
-    private const int MinParameterBytes = 20;          // nameLen(4)+kind(1)+isByRef(1)+regIdx(4)+hasDef(1)+defInt(8)+hasDefStr(1)
-    private const int MinVariableSlotBytes = 15;       // slotId(4)+nameLen(4)+kind(1)+scope(1)+dimCount(4)+flags(1)
-    private const int MinEventGroupBytes = 8;          // nameLen(4)+handlerCount(4)
-    private const int MinEventHandlerBytes = 9;        // funcId(4)+flags(1)+defOrder(4)
-    private const int MinSourceFileBytes = 12;         // id(4)+vpathLen(4)+displayLen(4)
-    private const int MinSourceRunBytes = 12;          // startPc(4)+fileId(4)+lineNo(4)
+    private const int MinCompactInstructionBytes = 2;  // u8 denseOp + u8 mask
+    private const int MaxCompactInstructionBytes = 20; // 0xFF+u16(3) + mask(1) + aux(2) + a(2) + b(2) + zigzag64(10)
+    private const int MinFunctionDescriptorBytes = 5;  // funcNameLen(1) + fnFlags(1) + insnCount/canonId(1) + intReg(1) + strReg(1)
+    private const int MinParameterBytes = 3;           // nameSymIdx(1) + pFlags(1) + regIdx(1)
+    private const int MinInlineLocalBytes = 4;         // slotId(1) + nameSymIdx(1) + kindScopeDim(1) + flags(1)
+    private const int MinStaticVariableBytes = 3;      // headerByte(1) + flagsByte(1) + nameSymIdx(1)
+    private const int MinEventGroupBytes = 2;          // nameLen(1) + handlerCount(1)
+    private const int MinEventHandlerBytes = 3;        // funcId(1) + flags(1) + defOrder(1)
+    private const int MinSourceFileBytes = 2;          // vpathLen(1) + hasCustomDisplay(1)
+    private const int MinSourceRunBytes = 3;           // startPcDelta(1) + fileIdDelta(1) + lineNoDelta(1)
     private const int NonSeekableInitialCapacityCap = 4096;
+    private const int ParallelDecodeInstructionThreshold = 65_536;
+    private const int ArrayPoolSectionThresholdBytes = 1024 * 1024;
+    private const int StreamReadChunkBytes = 2 * 1024 * 1024;
 
     public static byte[] Serialize(BytecodeModule module)
     {
@@ -36,13 +49,33 @@ public static partial class BytecodeSerializer
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(output);
 
+        ImmutableArray<Instruction> instructions = module.Instructions.IsDefault ? [] : module.Instructions;
+        ImmutableArray<DenseIntJumpTable> denseJumpTables = module.DenseIntJumpTables.IsDefault ? [] : module.DenseIntJumpTables;
+        ImmutableArray<SparseIntJumpTable> sparseJumpTables = module.SparseIntJumpTables.IsDefault ? [] : module.SparseIntJumpTables;
+        ImmutableArray<StringJumpTable> stringJumpTables = module.StringJumpTables.IsDefault ? [] : module.StringJumpTables;
+        ImmutableArray<long> intConstants = module.IntConstants.IsDefault ? [] : module.IntConstants;
+        ImmutableArray<string> stringConstants = module.StringConstants.IsDefault ? [] : module.StringConstants;
+        ImmutableArray<FunctionDescriptor> functions = module.Functions.IsDefault ? [] : module.Functions;
+        ImmutableArray<VariableSlotDescriptor> staticVariables = module.StaticVariables.IsDefault ? [] : module.StaticVariables;
+        ImmutableArray<EventFunctionGroup> eventGroups = module.EventGroups.IsDefault ? [] : module.EventGroups;
+        ImmutableArray<string> definedMacros = module.DefinedMacros.IsDefault ? [] : module.DefinedMacros;
+        SourceMap sourceMap = module.SourceMap ?? SourceMap.Empty;
+        CompilerOptions compilerOptions = module.CompilerOptions ?? CompilerOptions.Default;
+        ReplaceConfiguration replaceConfig = module.ReplaceConfig ?? ReplaceConfiguration.Default;
+
+        bool hasAnyJumpTables = !denseJumpTables.IsEmpty || !sparseJumpTables.IsEmpty || !stringJumpTables.IsEmpty;
+        BytecodeModuleFlags effectiveFlags = ResolveSerializeFlags(module, compilerOptions, sourceMap, hasAnyJumpTables);
+        bool compactInstructions = (effectiveFlags & BytecodeModuleFlags.CompactAosInstructions) != 0;
+        bool hasLineSourceMap = (effectiveFlags & BytecodeModuleFlags.HasLineSourceMap) != 0;
+        bool hasJumpTablesSection = (effectiveFlags & BytecodeModuleFlags.HasJumpTablesSection) != 0;
+
         BytecodeModuleHeader header = BytecodeModuleHeader.Create(
-            instructionCount: (uint)module.Instructions.Length,
-            functionCount: (uint)module.Functions.Length,
-            intConstantCount: (uint)module.IntConstants.Length,
-            stringConstantCount: (uint)module.StringConstants.Length,
-            staticVariableCount: (uint)module.StaticVariables.Length,
-            flags: module.Header.Flags);
+            instructionCount: (uint)instructions.Length,
+            functionCount: (uint)functions.Length,
+            intConstantCount: (uint)intConstants.Length,
+            stringConstantCount: (uint)stringConstants.Length,
+            staticVariableCount: (uint)staticVariables.Length,
+            flags: (ushort)effectiveFlags);
 
         Span<byte> headerBytes = stackalloc byte[BytecodeModuleHeader.SizeInBytes];
         header.WriteTo(headerBytes);
@@ -50,93 +83,65 @@ public static partial class BytecodeSerializer
 
         using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
 
-        WriteCompilerOptions(writer, module.CompilerOptions);
-        WriteReplaceConfig(writer, module.ReplaceConfig);
+        // 1. DefaultFunctionStaticSizes (6 x ULEB128)
+        WriteDefaultFunctionStaticSizes(writer, module.DefaultFunctionStaticSizes);
 
-        // Flat blittable Instruction[]
-        if (!module.Instructions.IsEmpty)
+        // 2. CompilerOptions (zero-copy peekable prefix) & ReplaceConfig
+        WriteCompilerOptions(writer, compilerOptions);
+        WriteReplaceConfig(writer, replaceConfig);
+        writer.Flush();
+
+        // 3. Instructions (AoS-Compact PC-rel when bit 2 == 1; flat AoS16 otherwise)
+        if (compactInstructions)
         {
-            ReadOnlySpan<Instruction> insns = module.Instructions.AsSpan();
-            if (BitConverter.IsLittleEndian)
-            {
-                writer.Write(MemoryMarshal.AsBytes(insns));
-            }
-            else
-            {
-                foreach (Instruction insn in insns)
-                {
-                    writer.Write((ushort)insn.Op);
-                    writer.Write(insn.Aux);
-                    writer.Write(insn.A);
-                    writer.Write(insn.B);
-                    writer.Write(insn.C);
-                    writer.Write(insn.D);
-                    writer.Write(insn.Immediate);
-                }
-            }
+            WriteInstructionsCompact(output, instructions.AsSpan());
+        }
+        else
+        {
+            WriteInstructionsFlat(output, writer, instructions.AsSpan());
         }
 
-        // IntConstants
-        foreach (long value in module.IntConstants)
+        // 4. Optional JumpTables section (Dense/Sparse Int + Ordinal String jump tables)
+        if (hasJumpTablesSection)
         {
-            writer.Write(value);
+            WriteJumpTablesSection(output, denseJumpTables, sparseJumpTables, stringJumpTables);
         }
 
-        // StringConstants
-        foreach (string str in module.StringConstants)
-        {
-            WriteUtf8String(writer, str);
-        }
+        // 5. IntConstants (bulk little-endian 8B)
+        WriteIntConstants(output, writer, intConstants.AsSpan());
 
-        // FunctionDescriptors
-        foreach (FunctionDescriptor func in module.Functions)
-        {
-            WriteFunctionDescriptor(writer, func);
-        }
+        // 6. StringConstants (order-preserving SoA blob framed by sectionByteLength)
+        WriteStringConstantsSoA(output, stringConstants.AsSpan());
 
-        // EventFunctionGroups
-        writer.Write(module.EventGroups.Length);
-        foreach (EventFunctionGroup group in module.EventGroups)
-        {
-            WriteUtf8String(writer, group.EventName);
-            writer.Write(group.OrderedHandlers.Length);
-            foreach (EventHandlerEntry handler in group.OrderedHandlers)
-            {
-                writer.Write(handler.FunctionId);
-                writer.Write((byte)handler.Flags);
-                writer.Write(handler.DefinitionOrder);
-            }
-        }
+        // 7. Metadata (MetaV4NoDup framed by sectionByteLength)
+        WriteMetadataSection(output, functions, staticVariables, eventGroups, definedMacros);
 
-        // StaticVariables
-        foreach (VariableSlotDescriptor slot in module.StaticVariables)
-        {
-            WriteVariableSlot(writer, slot);
-        }
+        // 8. SourceMap (v4 SoA delta+ZigZag framed by sectionByteLength)
+        WriteSourceMapSection(output, sourceMap, hasLineSourceMap);
 
-        // DefinedMacros
-        ImmutableArray<string> macros = module.DefinedMacros.IsDefault ? [] : module.DefinedMacros;
-        writer.Write(macros.Length);
-        foreach (string macro in macros)
-        {
-            WriteUtf8String(writer, macro);
-        }
-
-        // SourceMap
-        WriteSourceMap(writer, module.SourceMap);
         writer.Flush();
     }
 
     public static BytecodeModule Deserialize(ReadOnlySpan<byte> data) =>
         Deserialize(data, options: null, verify: false);
 
-    public static BytecodeModule Deserialize(
+    public static unsafe BytecodeModule Deserialize(
         ReadOnlySpan<byte> data,
         BytecodeReadOptions? options,
         bool verify = false)
     {
-        using var ms = new MemoryStream(data.ToArray(), writable: false);
-        return Deserialize(ms, options, verify);
+        if (data.IsEmpty)
+        {
+            using var emptyMs = new MemoryStream([], writable: false);
+            return Deserialize(emptyMs, options, verify);
+        }
+
+        // Pin span in place to read zero-copy without duplicating multi-hundred-MiB payloads via data.ToArray().
+        fixed (byte* ptr = &MemoryMarshal.GetReference(data))
+        {
+            using var ums = new UnmanagedMemoryStream(ptr, data.Length, data.Length, FileAccess.Read);
+            return Deserialize(ums, options, verify);
+        }
     }
 
     public static BytecodeModule Deserialize(Stream input) =>
@@ -161,11 +166,24 @@ public static partial class BytecodeSerializer
         BytecodeReadOptions opts = options ?? BytecodeReadOptions.Default;
         ValidateReadOptions(opts);
 
-        long totalBytes = input.CanSeek ? input.Length : -1L;
+        BoundedCrcDecompressionStream? boundedStream = input as BoundedCrcDecompressionStream;
+        bool hasKnownLength = input.CanSeek || boundedStream is not null;
+        long totalBytes = input.CanSeek
+            ? input.Length
+            : boundedStream is not null
+                ? boundedStream.DeclaredUncompressedBytes
+                : -1L;
         long reportStep = byteProgress is not null && totalBytes > 0
             ? Math.Max(256 * 1024L, totalBytes / 100)
             : long.MaxValue;
         long nextReportAt = reportStep;
+
+        long GetCurrentPosition() =>
+            input.CanSeek
+                ? input.Position
+                : boundedStream is not null
+                    ? boundedStream.BytesRead
+                    : 0L;
 
         void MaybeReportProgress()
         {
@@ -174,7 +192,7 @@ public static partial class BytecodeSerializer
                 return;
             }
 
-            long pos = input.Position;
+            long pos = GetCurrentPosition();
             if (pos >= nextReportAt)
             {
                 byteProgress(Math.Min(pos, totalBytes), totalBytes);
@@ -184,202 +202,299 @@ public static partial class BytecodeSerializer
 
         if (byteProgress is not null && totalBytes > 0)
         {
-            byteProgress(input.Position, totalBytes);
+            byteProgress(GetCurrentPosition(), totalBytes);
         }
 
         Span<byte> headerBytes = stackalloc byte[BytecodeModuleHeader.SizeInBytes];
-        try
-        {
-            input.ReadExactly(headerBytes);
-        }
-        catch (EndOfStreamException ex)
-        {
-            throw new InvalidDataException("Truncated .heb bytecode header.", ex);
-        }
+        ReadExactlyOrThrowInvalidData(input, headerBytes, "Truncated .heb bytecode header.");
 
         if (!BytecodeModuleHeader.TryRead(headerBytes, out BytecodeModuleHeader header))
         {
-            throw new InvalidDataException("Invalid .heb bytecode magic or unsupported version.");
-        }
+            if (header.Magic != BytecodeModuleHeader.ExpectedMagic)
+            {
+                throw new InvalidDataException("Invalid .heb bytecode magic.");
+            }
 
-        // Pre-validate all header counts against limits and remaining stream capacity BEFORE allocating anything.
-        int insnCount = ValidateCount(header.InstructionCount, opts.MaxInstructionCount, input, Instruction.SizeInBytes, "InstructionCount");
-        int funcCount = ValidateCount(header.FunctionCount, opts.MaxFunctionCount, input, MinFunctionDescriptorBytes, "FunctionCount");
-        int intConstCount = ValidateCount(header.IntConstantCount, opts.MaxConstantCount, input, sizeof(long), "IntConstantCount");
-        int strConstCount = ValidateCount(header.StringConstantCount, opts.MaxConstantCount, input, sizeof(uint), "StringConstantCount");
-        int staticVarCount = ValidateCount(header.StaticVariableCount, opts.MaxStaticVariableCount, input, MinVariableSlotBytes, "StaticVariableCount");
-
-        if (input.CanSeek)
-        {
-            long remaining = input.Length - input.Position;
-            long minCombinedBytes =
-                (long)insnCount * Instruction.SizeInBytes
-                + (long)funcCount * MinFunctionDescriptorBytes
-                + (long)intConstCount * sizeof(long)
-                + (long)strConstCount * sizeof(uint)
-                + (long)staticVarCount * MinVariableSlotBytes;
-            if (minCombinedBytes > remaining)
+            if (header.Version != BytecodeModuleHeader.CurrentVersion)
             {
                 throw new InvalidDataException(
-                    $"Truncated .heb stream: header counts require at least {minCombinedBytes} bytes, but only {Math.Max(0L, remaining)} bytes remain.");
+                    $"Unsupported .heb bytecode format version {header.Version} (expected HEB v{BytecodeModuleHeader.CurrentVersion}). " +
+                    $"HEB v{header.Version} bytecode requires recompilation/repackaging for HEB v{BytecodeModuleHeader.CurrentVersion}.");
+            }
+
+            if (header.HasUnknownFlags)
+            {
+                throw new InvalidDataException(
+                    $"Unsupported .heb bytecode header flags 0x{header.Flags:X4}: reserved bits 8..15 must be zero.");
+            }
+
+            throw new InvalidDataException("Invalid .heb bytecode header.");
+        }
+
+        var moduleFlags = (BytecodeModuleFlags)header.Flags;
+        bool compactInstructions = (moduleFlags & BytecodeModuleFlags.CompactAosInstructions) != 0;
+        bool hasLineSourceMap = (moduleFlags & BytecodeModuleFlags.HasLineSourceMap) != 0;
+        bool hasJumpTablesSection = (moduleFlags & BytecodeModuleFlags.HasJumpTablesSection) != 0;
+        int minInsnBytes = compactInstructions ? MinCompactInstructionBytes : Instruction.SizeInBytes;
+
+        var state = new BytecodeReadState(input, opts);
+
+        // Pre-validate all header counts against hard ceilings, remaining stream capacity, and soft caps BEFORE allocating.
+        int insnCount = ValidateCount(
+            header.InstructionCount,
+            opts.MaxInstructionCount,
+            ResourceLimitPolicy.HardMaxInstructionCount,
+            ResourceLimitKind.BytecodeInstructionCount,
+            "instructions",
+            input,
+            minInsnBytes,
+            "InstructionCount",
+            state);
+        int funcCount = ValidateCount(
+            header.FunctionCount,
+            opts.MaxFunctionCount,
+            ResourceLimitPolicy.HardMaxFunctionCount,
+            ResourceLimitKind.BytecodeFunctionCount,
+            "functions",
+            input,
+            MinFunctionDescriptorBytes,
+            "FunctionCount",
+            state);
+        int intConstCount = ValidateCount(
+            header.IntConstantCount,
+            opts.MaxConstantCount,
+            ResourceLimitPolicy.HardMaxConstantCount,
+            ResourceLimitKind.BytecodeIntConstantCount,
+            "int constants",
+            input,
+            sizeof(long),
+            "IntConstantCount",
+            state);
+        int strConstCount = ValidateCount(
+            header.StringConstantCount,
+            opts.MaxConstantCount,
+            ResourceLimitPolicy.HardMaxConstantCount,
+            ResourceLimitKind.BytecodeStringConstantCount,
+            "string constants",
+            input,
+            1,
+            "StringConstantCount",
+            state);
+        int staticVarCount = ValidateCount(
+            header.StaticVariableCount,
+            opts.MaxStaticVariableCount,
+            ResourceLimitPolicy.HardMaxStaticVariableCount,
+            ResourceLimitKind.BytecodeStaticVariableCount,
+            "static variables",
+            input,
+            MinStaticVariableBytes,
+            "StaticVariableCount",
+            state);
+
+        if (TryGetKnownRemainingBytes(input, out long remainingAfterHeader))
+        {
+            long minCombinedBytes =
+                (long)insnCount * minInsnBytes
+                + (long)funcCount * MinFunctionDescriptorBytes
+                + (long)intConstCount * sizeof(long)
+                + (long)strConstCount
+                + (long)staticVarCount * MinStaticVariableBytes;
+            if (minCombinedBytes > remainingAfterHeader)
+            {
+                throw new InvalidDataException(
+                    $"Truncated .heb stream: header counts require at least {minCombinedBytes} bytes, but only {remainingAfterHeader} bytes remain.");
             }
         }
 
         try
         {
-            using var reader = new BinaryReader(input, Encoding.UTF8, leaveOpen: true);
-
-            CompilerOptions compilerOptions = ReadCompilerOptions(reader, opts);
-            ReplaceConfiguration replaceConfig = ReadReplaceConfig(reader, opts);
+            // All stream I/O executes strictly sequentially on the calling thread so non-seekable
+            // streams and BoundedCrcDecompressionStream maintain linear decompression and CRC-32 state.
+            FunctionStaticDefaultSizes defaultStaticSizes = ReadDefaultFunctionStaticSizes(input);
+            CompilerOptions compilerOptions = ReadCompilerOptions(input, opts, state);
+            ReplaceConfiguration replaceConfig = ReadReplaceConfig(input, opts, state);
             MaybeReportProgress();
 
-            // Re-validate instruction count against current remaining bytes before allocating builder.
-            ValidateCount(insnCount, opts.MaxInstructionCount, input, Instruction.SizeInBytes, "InstructionCount");
-            var instructions = CreateSafeBuilder<Instruction>(insnCount, input.CanSeek);
-            if (insnCount > 0)
-            {
-                const int ChunkInsns = 131_072; // 131,072 * 16B = 2 MB
-                int chunkBufInsns = Math.Min(insnCount, ChunkInsns);
-                byte[] chunkBuf = new byte[chunkBufInsns * Instruction.SizeInBytes];
-                int remaining = insnCount;
+            int decodeParallelism = opts.ResolveDecodeParallelism();
+            bool useParallelSectionDecode = decodeParallelism > 1 && insnCount >= ParallelDecodeInstructionThreshold;
 
-                while (remaining > 0)
+            ImmutableArray<Instruction> instructions = default;
+            OpCode[]? denseToOp = null;
+            using var compactInsnBuf = compactInstructions
+                ? ReadCompactInstructionsSectionHeaderAndBytes(input, insnCount, hasKnownLength, MaybeReportProgress, cancellationToken, out denseToOp)
+                : default;
+
+            if (!compactInstructions)
+            {
+                EnsureRemainingBytes(input, insnCount, Instruction.SizeInBytes, "InstructionCount");
+                instructions = ReadInstructionsFlat(input, insnCount, hasKnownLength, MaybeReportProgress, cancellationToken);
+            }
+            else if (!useParallelSectionDecode)
+            {
+                instructions = DecodeInstructionsCompact(compactInsnBuf.Span, denseToOp!, insnCount, cancellationToken);
+                MaybeReportProgress();
+            }
+
+            DecodedJumpTables jumpTables = DecodedJumpTables.Empty;
+            using var jumpTablesBuf = hasJumpTablesSection
+                ? ReadJumpTablesSectionBytes(input, hasKnownLength, MaybeReportProgress, cancellationToken)
+                : default;
+            if (hasJumpTablesSection && !useParallelSectionDecode)
+            {
+                jumpTables = DecodeJumpTablesSection(jumpTablesBuf.Span, opts, state, cancellationToken);
+            }
+
+            // IntConstants: direct bulk LE read.
+            EnsureRemainingBytes(input, intConstCount, sizeof(long), "IntConstantCount");
+            ImmutableArray<long> intConstants = ReadIntConstants(input, intConstCount, hasKnownLength, MaybeReportProgress, cancellationToken);
+            MaybeReportProgress();
+
+            // Read framed section bytes sequentially on the I/O thread.
+            ulong strSectionLenU64 = ReadVarUInt64(input, "Truncated .heb StringConstants section length.");
+            int strSectionLen = ValidateSectionByteLength(
+                strSectionLenU64,
+                minBytes: strConstCount == 0 ? 0L : strConstCount,
+                maxBytes: strConstCount == 0 ? 0L : ResourceLimitPolicy.HardMaxByteArrayLength,
+                input,
+                "StringConstants");
+            using var strSectionBuf = ReadSectionBytes(input, strSectionLen, hasKnownLength, "Truncated .heb StringConstants section.", MaybeReportProgress, cancellationToken);
+
+            ImmutableArray<string> strConstants = default;
+            if (!useParallelSectionDecode)
+            {
+                strConstants = DecodeStringConstantsSoA(strSectionBuf.Span, strConstCount, opts, state, cancellationToken);
+            }
+
+            ulong metaSectionLenU64 = ReadVarUInt64(input, "Truncated .heb Metadata section length.");
+            long minMetaBytes = 1L + (long)funcCount * MinFunctionDescriptorBytes + (long)staticVarCount * MinStaticVariableBytes;
+            int metaSectionLen = ValidateSectionByteLength(
+                metaSectionLenU64,
+                minBytes: minMetaBytes,
+                maxBytes: ResourceLimitPolicy.HardMaxByteArrayLength,
+                input,
+                "Metadata");
+            using var metaSectionBuf = ReadSectionBytes(input, metaSectionLen, hasKnownLength, "Truncated .heb Metadata section.", MaybeReportProgress, cancellationToken);
+
+            DecodedMetadata metadata = default;
+            if (!useParallelSectionDecode)
+            {
+                metadata = DecodeMetadataSection(metaSectionBuf.Span, funcCount, staticVarCount, opts, state, cancellationToken);
+            }
+
+            ulong sourceMapLenU64 = ReadVarUInt64(input, "Truncated .heb SourceMap section length.");
+            int sourceMapLen = ValidateSectionByteLength(
+                sourceMapLenU64,
+                minBytes: 2L, // fileCount(1) + fileFlags(1) minimum (plus runCount(1) -> >= 3)
+                maxBytes: ResourceLimitPolicy.HardMaxByteArrayLength,
+                input,
+                "SourceMap");
+            using var sourceMapBuf = ReadSectionBytes(input, sourceMapLen, hasKnownLength, "Truncated .heb SourceMap section.", MaybeReportProgress, cancellationToken);
+
+            // Guarantee full EOF +1B decompression-bomb probe and CRC-32 verification BEFORE parallel decode or returning any module.
+            boundedStream?.VerifyToEnd(cancellationToken);
+
+            SourceMap sourceMap;
+            if (useParallelSectionDecode)
+            {
+                sourceMap = SourceMap.Empty;
+                Exception? insnEx = null;
+                Exception? jtEx = null;
+                Exception? strEx = null;
+                Exception? metaEx = null;
+                Exception? smEx = null;
+
+                byte[] insnArr = compactInsnBuf.Array;
+                int insnLen = compactInsnBuf.Length;
+                OpCode[]? localDense = denseToOp;
+                byte[] jtArr = jumpTablesBuf.Array;
+                int jtLen = jumpTablesBuf.Length;
+                byte[] strArr = strSectionBuf.Array;
+                int strLen = strSectionBuf.Length;
+                byte[] metaArr = metaSectionBuf.Array;
+                int metaLen = metaSectionBuf.Length;
+                byte[] smArr = sourceMapBuf.Array;
+                int smLen = sourceMapBuf.Length;
+
+                var parallelOptions = new ParallelOptions
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int takeInsns = Math.Min(remaining, chunkBufInsns);
-                    int byteCount = takeInsns * Instruction.SizeInBytes;
-                    int offset = 0;
-                    while (offset < byteCount)
+                    MaxDegreeOfParallelism = decodeParallelism,
+                    CancellationToken = cancellationToken,
+                };
+
+                var tasks = new List<Action>(5);
+                if (compactInstructions)
+                {
+                    tasks.Add(() =>
                     {
-                        int read = input.Read(chunkBuf, offset, byteCount - offset);
-                        if (read == 0)
+                        try
                         {
-                            throw new InvalidDataException("Truncated .heb instruction stream.");
+                            instructions = DecodeInstructionsCompact(insnArr.AsSpan(0, insnLen), localDense!, insnCount, cancellationToken);
                         }
+                        catch (Exception ex)
+                        {
+                            insnEx = ex;
+                        }
+                    });
+                }
 
-                        offset += read;
-                    }
-
-                    if (BitConverter.IsLittleEndian)
+                if (hasJumpTablesSection)
+                {
+                    tasks.Add(() =>
                     {
-                        ReadOnlySpan<Instruction> casted = MemoryMarshal.Cast<byte, Instruction>(chunkBuf.AsSpan(0, byteCount));
-                        for (int i = 0; i < casted.Length; i++)
+                        try
                         {
-                            instructions.Add(casted[i]);
+                            jumpTables = DecodeJumpTablesSection(jtArr.AsSpan(0, jtLen), opts, state, cancellationToken);
                         }
-                    }
-                    else
+                        catch (Exception ex)
+                        {
+                            jtEx = ex;
+                        }
+                    });
+                }
+
+                tasks.Add(() =>
+                {
+                    try
                     {
-                        using var insnReader = new BinaryReader(new MemoryStream(chunkBuf, 0, byteCount, writable: false));
-                        for (int i = 0; i < takeInsns; i++)
-                        {
-                            instructions.Add(new Instruction(
-                                (OpCode)insnReader.ReadUInt16(),
-                                insnReader.ReadUInt16(),
-                                insnReader.ReadUInt16(),
-                                insnReader.ReadUInt16(),
-                                insnReader.ReadUInt16(),
-                                insnReader.ReadUInt16(),
-                                insnReader.ReadInt32()));
-                        }
+                        strConstants = DecodeStringConstantsSoA(strArr.AsSpan(0, strLen), strConstCount, opts, state, cancellationToken);
                     }
+                    catch (Exception ex)
+                    {
+                        strEx = ex;
+                    }
+                });
 
-                    remaining -= takeInsns;
-                    MaybeReportProgress();
-                }
-            }
-
-            // IntConstants
-            ValidateCount(intConstCount, opts.MaxConstantCount, input, sizeof(long), "IntConstantCount");
-            var intConstants = CreateSafeBuilder<long>(intConstCount, input.CanSeek);
-            for (int i = 0; i < intConstCount; i++)
-            {
-                intConstants.Add(reader.ReadInt64());
-                if ((i & 0xFFFF) == 0xFFFF)
+                tasks.Add(() =>
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    MaybeReportProgress();
-                }
-            }
+                    try
+                    {
+                        metadata = DecodeMetadataSection(metaArr.AsSpan(0, metaLen), funcCount, staticVarCount, opts, state, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        metaEx = ex;
+                    }
+                });
 
-            MaybeReportProgress();
-
-            // StringConstants
-            ValidateCount(strConstCount, opts.MaxConstantCount, input, sizeof(uint), "StringConstantCount");
-            var strConstants = CreateSafeBuilder<string>(strConstCount, input.CanSeek);
-            for (int i = 0; i < strConstCount; i++)
-            {
-                strConstants.Add(ReadUtf8String(reader, opts));
-                if ((i & 0x1FFF) == 0x1FFF)
+                tasks.Add(() =>
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    MaybeReportProgress();
-                }
+                    try
+                    {
+                        sourceMap = DecodeSourceMapSection(smArr.AsSpan(0, smLen), hasLineSourceMap, opts, state, cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        smEx = ex;
+                    }
+                });
+
+                Parallel.Invoke(parallelOptions, tasks.ToArray());
+                RethrowFirstDeterministic(insnEx, jtEx, strEx, metaEx, smEx);
             }
-
-            MaybeReportProgress();
-
-            // Functions
-            ValidateCount(funcCount, opts.MaxFunctionCount, input, MinFunctionDescriptorBytes, "FunctionCount");
-            var functions = CreateSafeBuilder<FunctionDescriptor>(funcCount, input.CanSeek);
-            for (int i = 0; i < funcCount; i++)
+            else
             {
-                functions.Add(ReadFunctionDescriptor(reader, opts));
-                if ((i & 0x3FF) == 0x3FF)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    MaybeReportProgress();
-                }
+                sourceMap = DecodeSourceMapSection(sourceMapBuf.Span, hasLineSourceMap, opts, state, cancellationToken);
             }
-
-            MaybeReportProgress();
-
-            // EventGroups
-            int eventGroupCount = ValidateCount(reader.ReadInt32(), opts.MaxEventGroupCount, input, MinEventGroupBytes, "EventGroupCount");
-            var eventGroups = CreateSafeBuilder<EventFunctionGroup>(eventGroupCount, input.CanSeek);
-            for (int i = 0; i < eventGroupCount; i++)
-            {
-                string eventName = ReadUtf8String(reader, opts);
-                int handlerCount = ValidateCount(reader.ReadInt32(), opts.MaxEventHandlersPerGroup, input, MinEventHandlerBytes, "EventHandlerCount");
-                var handlers = CreateSafeBuilder<EventHandlerEntry>(handlerCount, input.CanSeek);
-                for (int h = 0; h < handlerCount; h++)
-                {
-                    int funcId = reader.ReadInt32();
-                    var flags = (EventDirectiveFlags)reader.ReadByte();
-                    int defOrder = reader.ReadInt32();
-                    handlers.Add(new EventHandlerEntry(funcId, flags, defOrder));
-                }
-
-                eventGroups.Add(new EventFunctionGroup(eventName, handlers.ToImmutable()));
-            }
-
-            MaybeReportProgress();
-
-            // StaticVariables
-            ValidateCount(staticVarCount, opts.MaxStaticVariableCount, input, MinVariableSlotBytes, "StaticVariableCount");
-            var staticVars = CreateSafeBuilder<VariableSlotDescriptor>(staticVarCount, input.CanSeek);
-            for (int i = 0; i < staticVarCount; i++)
-            {
-                staticVars.Add(ReadVariableSlot(reader, opts));
-                if ((i & 0xFFF) == 0xFFF)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    MaybeReportProgress();
-                }
-            }
-
-            MaybeReportProgress();
-
-            // DefinedMacros
-            int macroCount = ValidateCount(reader.ReadInt32(), opts.MaxDefinedMacroCount, input, sizeof(uint), "DefinedMacroCount");
-            var definedMacros = CreateSafeBuilder<string>(macroCount, input.CanSeek);
-            for (int i = 0; i < macroCount; i++)
-            {
-                definedMacros.Add(ReadUtf8String(reader, opts));
-            }
-
-            // SourceMap
-            SourceMap sourceMap = ReadSourceMap(reader, opts, MaybeReportProgress, cancellationToken);
 
             if (byteProgress is not null && totalBytes > 0)
             {
@@ -389,21 +504,26 @@ public static partial class BytecodeSerializer
             var module = new BytecodeModule
             {
                 Header = header,
+                ModuleFlags = moduleFlags,
                 CompilerOptions = compilerOptions,
                 ReplaceConfig = replaceConfig,
-                Instructions = instructions.ToImmutable(),
-                IntConstants = intConstants.ToImmutable(),
-                StringConstants = strConstants.ToImmutable(),
-                Functions = functions.ToImmutable(),
-                EventGroups = eventGroups.ToImmutable(),
-                StaticVariables = staticVars.ToImmutable(),
-                DefinedMacros = definedMacros.ToImmutable(),
+                Instructions = instructions,
+                DenseIntJumpTables = jumpTables.Dense,
+                SparseIntJumpTables = jumpTables.Sparse,
+                StringJumpTables = jumpTables.Strings,
+                IntConstants = intConstants,
+                StringConstants = strConstants,
+                Functions = metadata.Functions,
+                EventGroups = metadata.EventGroups,
+                StaticVariables = metadata.StaticVariables,
+                DefinedMacros = metadata.DefinedMacros,
                 SourceMap = sourceMap,
+                DefaultFunctionStaticSizes = defaultStaticSizes,
             };
 
             if (verify || opts.VerifyBytecode)
             {
-                BytecodeVerifier.Verify(module, opts);
+                BytecodeVerifier.Verify(module, state.BuildEffectiveVerifyOptions());
             }
 
             return module;
@@ -412,16 +532,23 @@ public static partial class BytecodeSerializer
         {
             throw new InvalidDataException("Unexpected end of .heb bytecode stream.", ex);
         }
+        catch (OverflowException ex)
+        {
+            throw new InvalidDataException("Integer overflow while decoding .heb bytecode stream.", ex);
+        }
     }
 
     /// <summary>
-    /// Safely peeks just the <see cref="CompilerOptions"/> prefix from a raw <c>.heb</c> buffer without full deserialization.
-    /// Used by <see cref="VirtualFs.HepPackageWriter"/> to auto-populate <c>compilerOptionsSummary</c> in v2 manifests.
+    /// Safely peeks just the <see cref="CompilerOptions"/> prefix from a raw HEB v4 <c>.heb</c> span without
+    /// copying the payload or running full deserialization.
+    /// Used by <see cref="HepPackageWriter"/> to auto-populate <c>compilerOptionsSummary</c> in v2 manifests.
     /// </summary>
     internal static bool TryReadCompilerOptions(ReadOnlySpan<byte> hebBytes, out CompilerOptions? compilerOptions)
     {
         compilerOptions = null;
-        if (hebBytes.Length < BytecodeModuleHeader.SizeInBytes + 9)
+        // Minimum possible HEB v4 prefix: 28B header + 6x1B DefaultFunctionStaticSizes + 4B flags + 1B modeByte + 1B strLen(0)
+        const int MinFixedPrefixBytes = BytecodeModuleHeader.SizeInBytes + 6 + 4 + 1 + 1;
+        if (hebBytes.Length < MinFixedPrefixBytes)
         {
             return false;
         }
@@ -431,16 +558,294 @@ public static partial class BytecodeSerializer
             return false;
         }
 
-        try
+        int pos = BytecodeModuleHeader.SizeInBytes;
+
+        // Skip 6 x ULEB128 DefaultFunctionStaticSizes (each must fit in non-negative int32).
+        for (int i = 0; i < 6; i++)
         {
-            using var ms = new MemoryStream(hebBytes[BytecodeModuleHeader.SizeInBytes..].ToArray(), writable: false);
-            using var reader = new BinaryReader(ms, Encoding.UTF8, leaveOpen: false);
-            compilerOptions = ReadCompilerOptions(reader, BytecodeReadOptions.Default);
-            return true;
+            if (!TryReadVarUInt32(hebBytes, ref pos, out uint sz) || sz > int.MaxValue)
+            {
+                return false;
+            }
         }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+
+        if (hebBytes.Length - pos < 4 + 1)
         {
             return false;
+        }
+
+        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(hebBytes.Slice(pos, 4));
+        pos += 4;
+        byte modeByte = hebBytes[pos++];
+        byte extOptByte = 0;
+        if ((modeByte & ModeByteHasExtendedOptMask) != 0)
+        {
+            if (hebBytes.Length - pos < 1 + 1)
+            {
+                return false;
+            }
+
+            extOptByte = hebBytes[pos++];
+        }
+
+        if (!TryReadVarUInt32(hebBytes, ref pos, out uint strLen))
+        {
+            return false;
+        }
+
+        if (strLen > (uint)BytecodeReadOptions.Default.MaxStringByteLength || (ulong)(hebBytes.Length - pos) < strLen)
+        {
+            return false;
+        }
+
+        string continuationBr = strLen == 0
+            ? string.Empty
+            : Encoding.UTF8.GetString(hebBytes.Slice(pos, (int)strLen));
+
+        compilerOptions = BuildCompilerOptions(flags, modeByte, extOptByte, continuationBr);
+        return true;
+    }
+
+    private static BytecodeModuleFlags ResolveSerializeFlags(
+        BytecodeModule module,
+        CompilerOptions compilerOptions,
+        SourceMap sourceMap,
+        bool hasAnyJumpTables)
+    {
+        BytecodeModuleFlags flags;
+        if (module.ModuleFlags != BytecodeModuleFlags.None)
+        {
+            flags = module.ModuleFlags;
+        }
+        else if (module.Header.Flags != 0)
+        {
+            flags = (BytecodeModuleFlags)module.Header.Flags;
+        }
+        else
+        {
+            bool isRelease = compilerOptions.OptimizationProfile == BytecodeOptimizationProfile.Release;
+            flags = BytecodeModuleFlags.None;
+            if (isRelease)
+            {
+                flags |= BytecodeModuleFlags.IsReleaseBuild;
+            }
+
+            if (compilerOptions.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized)
+            {
+                flags |= BytecodeModuleFlags.IsOptimized;
+            }
+
+            if (compilerOptions.EffectiveCompactInstructions)
+            {
+                flags |= BytecodeModuleFlags.CompactAosInstructions;
+            }
+
+            if (compilerOptions.StripDebugStatements)
+            {
+                flags |= BytecodeModuleFlags.DebugStatementsStripped;
+            }
+
+            if (!isRelease && sourceMap.Runs.Count > 0)
+            {
+                flags |= BytecodeModuleFlags.HasLineSourceMap;
+            }
+        }
+
+        if (hasAnyJumpTables)
+        {
+            flags |= BytecodeModuleFlags.HasJumpTablesSection;
+        }
+
+        if (((ushort)flags & ~(ushort)BytecodeModuleFlags.KnownMask) != 0)
+        {
+            throw new InvalidDataException(
+                $"Unsupported .heb bytecode header flags 0x{(ushort)flags:X4}: reserved bits 8..15 must be zero.");
+        }
+
+        return flags;
+    }
+
+    private static void RethrowFirstDeterministic(Exception? e0, Exception? e1, Exception? e2, Exception? e3, Exception? e4)
+    {
+        if (e0 is null && e1 is null && e2 is null && e3 is null && e4 is null)
+        {
+            return;
+        }
+
+        // Preserve cancellation first, then hard InvalidDataException over soft ResourceLimitExceededException,
+        // breaking ties strictly in canonical section order (Instructions -> JumpTables -> StringConstants -> Metadata -> SourceMap).
+        ReadOnlySpan<Exception?> ordered = [e0, e1, e2, e3, e4];
+        foreach (Exception? ex in ordered)
+        {
+            if (ex is OperationCanceledException)
+            {
+                ExceptionDispatchInfo.Capture(ex).Throw();
+            }
+        }
+
+        foreach (Exception? ex in ordered)
+        {
+            if (ex is InvalidDataException or OverflowException or EndOfStreamException)
+            {
+                if (ex is InvalidDataException)
+                {
+                    ExceptionDispatchInfo.Capture(ex).Throw();
+                }
+
+                throw new InvalidDataException("Malformed .heb bytecode section.", ex);
+            }
+        }
+
+        foreach (Exception? ex in ordered)
+        {
+            if (ex is not null)
+            {
+                ExceptionDispatchInfo.Capture(ex).Throw();
+            }
+        }
+    }
+
+    private static int ValidateSectionByteLength(
+        ulong sectionLen,
+        long minBytes,
+        long maxBytes,
+        Stream input,
+        string sectionName)
+    {
+        if (sectionLen > (ulong)ResourceLimitPolicy.HardMaxByteArrayLength || sectionLen > (ulong)maxBytes)
+        {
+            throw new InvalidDataException(
+                $"Invalid .heb {sectionName} section byte length {sectionLen} exceeds hard limit ({Math.Min(maxBytes, ResourceLimitPolicy.HardMaxByteArrayLength)}).");
+        }
+
+        long len = (long)sectionLen;
+        if (len < minBytes)
+        {
+            throw new InvalidDataException(
+                $"Malformed .heb {sectionName} section byte length {len} is smaller than required minimum {minBytes} bytes.");
+        }
+
+        if (len > 0 && TryGetKnownRemainingBytes(input, out long remaining) && len > remaining)
+        {
+            throw new InvalidDataException(
+                $"Truncated .heb {sectionName} section: declared {len} bytes, but only {remaining} bytes remain.");
+        }
+
+        return (int)len;
+    }
+
+    private static RentedOrOwnedBuffer ReadSectionBytes(
+        Stream input,
+        int byteLength,
+        bool hasKnownLength,
+        string truncatedMessage,
+        Action maybeReportProgress,
+        CancellationToken cancellationToken)
+    {
+        if (byteLength == 0)
+        {
+            return default;
+        }
+
+        if (hasKnownLength)
+        {
+            bool rented = byteLength <= ArrayPoolSectionThresholdBytes;
+            byte[] buffer = rented ? ArrayPool<byte>.Shared.Rent(byteLength) : new byte[byteLength];
+            try
+            {
+                int offset = 0;
+                while (offset < byteLength)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int take = Math.Min(byteLength - offset, StreamReadChunkBytes);
+                    ReadExactlyOrThrowInvalidData(input, buffer.AsSpan(offset, take), truncatedMessage);
+                    offset += take;
+                    maybeReportProgress();
+                }
+
+                return new RentedOrOwnedBuffer(buffer, byteLength, rented);
+            }
+            catch
+            {
+                if (rented)
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+
+                throw;
+            }
+        }
+
+        // Unknown-length non-seekable stream: grow geometrically in bounded chunks so forged length prefixes cannot OOM.
+        const int ChunkSize = 64 * 1024;
+        int initialCap = Math.Min(byteLength, ChunkSize);
+        using var ms = new MemoryStream(initialCap);
+        byte[] chunk = ArrayPool<byte>.Shared.Rent(initialCap);
+        try
+        {
+            int left = byteLength;
+            while (left > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int read = input.Read(chunk, 0, Math.Min(left, chunk.Length));
+                if (read == 0)
+                {
+                    throw new InvalidDataException(truncatedMessage);
+                }
+
+                ms.Write(chunk, 0, read);
+                left -= read;
+                maybeReportProgress();
+            }
+
+            byte[] result = ms.ToArray();
+            return new RentedOrOwnedBuffer(result, result.Length, rented: false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
+    }
+
+    private static void ReadExactlyOrThrowInvalidData(Stream stream, Span<byte> destination, string truncatedMessage)
+    {
+        try
+        {
+            stream.ReadExactly(destination);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException(truncatedMessage, ex);
+        }
+    }
+
+    private static bool TryGetKnownRemainingBytes(Stream stream, out long remainingBytes)
+    {
+        if (stream.CanSeek)
+        {
+            remainingBytes = Math.Max(0L, stream.Length - stream.Position);
+            return true;
+        }
+
+        if (stream is BoundedCrcDecompressionStream bounded)
+        {
+            remainingBytes = Math.Max(0L, bounded.DeclaredUncompressedBytes - bounded.BytesRead);
+            return true;
+        }
+
+        remainingBytes = -1L;
+        return false;
+    }
+
+    private static void EnsureRemainingBytes(Stream stream, int count, int minBytesPerElement, string fieldName)
+    {
+        if (count > 0 && minBytesPerElement > 0 && TryGetKnownRemainingBytes(stream, out long remaining))
+        {
+            if (count > remaining / minBytesPerElement)
+            {
+                throw new InvalidDataException(
+                    $"Truncated .heb stream: {fieldName} count {count} requires at least {count * (long)minBytesPerElement} bytes, but only {remaining} bytes remain.");
+            }
         }
     }
 
@@ -462,32 +867,270 @@ public static partial class BytecodeSerializer
             || opts.MaxSourceFileCount < 0
             || opts.MaxSourceMapRunCount < 0
             || opts.MaxLongListCount < 0
-            || opts.MaxRegisterCount < 0)
+            || opts.MaxRegisterCount < 0
+            || opts.MaxJumpTableCount < 0
+            || opts.MaxJumpTableEntryCount < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(opts), "BytecodeReadOptions limits must be non-negative.");
         }
     }
 
-    private static int ValidateCount(long count, int maxLimit, Stream stream, int minBytesPerElement, string fieldName)
+    private static int ValidateCount(
+        long count,
+        int softLimit,
+        int hardCeiling,
+        ResourceLimitKind kind,
+        string unitLabel,
+        Stream stream,
+        int minBytesPerElement,
+        string fieldName,
+        BytecodeReadState state)
     {
-        if (count < 0 || count > maxLimit)
+        if (count < 0 || count > hardCeiling)
         {
-            throw new InvalidDataException($"Invalid .heb {fieldName} count {count} (allowed: 0..{maxLimit}).");
+            throw new InvalidDataException($"Invalid .heb {fieldName} count {count} (hard limit: 0..{hardCeiling}).");
         }
 
-        if (count > 0 && minBytesPerElement > 0 && stream.CanSeek)
+        if (count > 0 && minBytesPerElement > 0 && TryGetKnownRemainingBytes(stream, out long remaining))
         {
-            long remaining = stream.Length - stream.Position;
-            if (remaining < 0 || count > remaining / minBytesPerElement)
+            if (count > remaining / minBytesPerElement)
             {
                 throw new InvalidDataException(
-                    $"Truncated .heb stream: {fieldName} count {count} requires at least {count * (long)minBytesPerElement} bytes, but only {Math.Max(0L, remaining)} bytes remain.");
+                    $"Truncated .heb stream: {fieldName} count {count} requires at least {count * (long)minBytesPerElement} bytes, but only {remaining} bytes remain.");
             }
+        }
+
+        if (count > softLimit)
+        {
+            state.EnforceSoftLimit(
+                kind,
+                count,
+                softLimit,
+                unitLabel,
+                $"Invalid .heb {fieldName} count {count} exceeds soft limit {softLimit} (allowed: 0..{softLimit}).");
         }
 
         return (int)count;
     }
 
-    private static ImmutableArray<T>.Builder CreateSafeBuilder<T>(int count, bool canSeek) =>
-        ImmutableArray.CreateBuilder<T>(canSeek ? count : Math.Min(count, NonSeekableInitialCapacityCap));
+    private static int ValidateSpanCount(
+        ulong countU64,
+        int softLimit,
+        int hardCeiling,
+        ResourceLimitKind kind,
+        string unitLabel,
+        int remainingBytes,
+        int minBytesPerElement,
+        string fieldName,
+        BytecodeReadState state)
+    {
+        if (countU64 > (ulong)hardCeiling)
+        {
+            throw new InvalidDataException($"Invalid .heb {fieldName} count {countU64} (hard limit: 0..{hardCeiling}).");
+        }
+
+        int count = (int)countU64;
+        if (count > 0 && minBytesPerElement > 0 && count > remainingBytes / minBytesPerElement)
+        {
+            throw new InvalidDataException(
+                $"Truncated .heb section: {fieldName} count {count} requires at least {count * (long)minBytesPerElement} bytes, but only {remainingBytes} bytes remain.");
+        }
+
+        if (count > softLimit)
+        {
+            state.EnforceSoftLimit(
+                kind,
+                count,
+                softLimit,
+                unitLabel,
+                $"Invalid .heb {fieldName} count {count} exceeds soft limit {softLimit} (allowed: 0..{softLimit}).");
+        }
+
+        return count;
+    }
+
+    private static int ValidateSpanHardCount(ulong countU64, int maxLimit, int remainingBytes, int minBytesPerElement, string fieldName)
+    {
+        if (countU64 > (ulong)maxLimit)
+        {
+            throw new InvalidDataException($"Invalid .heb {fieldName} count {countU64} (allowed: 0..{maxLimit}).");
+        }
+
+        int count = (int)countU64;
+        if (count > 0 && minBytesPerElement > 0 && count > remainingBytes / minBytesPerElement)
+        {
+            throw new InvalidDataException(
+                $"Truncated .heb section: {fieldName} count {count} requires at least {count * (long)minBytesPerElement} bytes, but only {remainingBytes} bytes remain.");
+        }
+
+        return count;
+    }
+
+    private static ImmutableArray<T>.Builder CreateSafeBuilder<T>(int count, bool canPreallocate) =>
+        ImmutableArray.CreateBuilder<T>(canPreallocate ? count : Math.Min(count, NonSeekableInitialCapacityCap));
+
+    private struct RentedOrOwnedBuffer(byte[] array, int length, bool rented) : IDisposable
+    {
+        private byte[]? _array = array;
+        private readonly int _length = length;
+        private readonly bool _rented = rented;
+
+        public readonly byte[] Array => _array ?? [];
+        public readonly int Length => _length;
+        public readonly ReadOnlySpan<byte> Span => _array is null || _length == 0 ? ReadOnlySpan<byte>.Empty : _array.AsSpan(0, _length);
+
+        public void Dispose()
+        {
+            byte[]? arr = _array;
+            _array = null;
+            if (_rented && arr is not null)
+            {
+                ArrayPool<byte>.Shared.Return(arr);
+            }
+        }
+    }
+
+    private readonly record struct DecodedJumpTables(
+        ImmutableArray<DenseIntJumpTable> Dense,
+        ImmutableArray<SparseIntJumpTable> Sparse,
+        ImmutableArray<StringJumpTable> Strings)
+    {
+        public static DecodedJumpTables Empty { get; } = new(
+            ImmutableArray<DenseIntJumpTable>.Empty,
+            ImmutableArray<SparseIntJumpTable>.Empty,
+            ImmutableArray<StringJumpTable>.Empty);
+    }
+
+    private readonly record struct DecodedMetadata(
+        ImmutableArray<FunctionDescriptor> Functions,
+        ImmutableArray<VariableSlotDescriptor> StaticVariables,
+        ImmutableArray<EventFunctionGroup> EventGroups,
+        ImmutableArray<string> DefinedMacros);
+
+    /// <summary>
+    /// Thread-safe soft-limit approval gate shared across sequential header checks and optional parallel section decoders.
+    /// </summary>
+    private sealed class BytecodeReadState
+    {
+        private readonly Lock _sync = new();
+        private readonly BytecodeReadOptions _options;
+        private readonly string? _packagePath;
+        private readonly string? _entryPath;
+        private readonly string? _packageFingerprint;
+        private readonly long _compressedBytes;
+        private readonly long _uncompressedBytes;
+        private Dictionary<ResourceLimitKind, long>? _approvedMaxByKind;
+
+        public BytecodeReadState(Stream input, BytecodeReadOptions options)
+        {
+            _options = options;
+            if (input is BoundedCrcDecompressionStream bounded)
+            {
+                _packagePath = bounded.PackagePath;
+                _entryPath = bounded.EntryPath;
+                _packageFingerprint = bounded.PackageFingerprint;
+                _compressedBytes = bounded.CompressedBytes;
+                _uncompressedBytes = bounded.DeclaredUncompressedBytes;
+            }
+            else if (input is FileStream fs)
+            {
+                _packagePath = null;
+                _entryPath = fs.Name;
+                _packageFingerprint = null;
+                long len = fs.CanSeek ? fs.Length : 0L;
+                _compressedBytes = len;
+                _uncompressedBytes = len;
+            }
+            else
+            {
+                _packagePath = null;
+                _entryPath = null;
+                _packageFingerprint = null;
+                long len = input.CanSeek ? input.Length : 0L;
+                _compressedBytes = len;
+                _uncompressedBytes = len;
+            }
+        }
+
+        public void EnforceSoftLimit(
+            ResourceLimitKind kind,
+            long actual,
+            long limit,
+            string unitLabel,
+            string message)
+        {
+            if (actual <= limit)
+            {
+                return;
+            }
+
+            lock (_sync)
+            {
+                if (_approvedMaxByKind is not null
+                    && _approvedMaxByKind.TryGetValue(kind, out long approvedMax)
+                    && actual <= approvedMax)
+                {
+                    return;
+                }
+
+                var context = new ResourceLimitPromptContext(
+                    Kind: kind,
+                    PackagePath: _packagePath,
+                    EntryPath: _entryPath,
+                    PackageFingerprint: _packageFingerprint,
+                    CompressedBytes: _compressedBytes,
+                    UncompressedBytes: _uncompressedBytes,
+                    CompressionRatio: ResourceLimitPolicy.ComputeCompressionRatio(_uncompressedBytes, _compressedBytes),
+                    LimitBytesOrCount: limit,
+                    ActualBytesOrCount: actual,
+                    UnitLabel: unitLabel);
+
+                ResourceLimitPolicy.EnforceSoftLimit(context, _options.SoftLimitApprovalCallback, message);
+
+                _approvedMaxByKind ??= new Dictionary<ResourceLimitKind, long>();
+                _approvedMaxByKind[kind] = actual;
+            }
+        }
+
+        public BytecodeReadOptions BuildEffectiveVerifyOptions()
+        {
+            lock (_sync)
+            {
+                Dictionary<ResourceLimitKind, long>? approvedMap = _approvedMaxByKind;
+                if (approvedMap is null || approvedMap.Count == 0)
+                {
+                    return _options;
+                }
+
+                static int GetEffective(Dictionary<ResourceLimitKind, long> map, ResourceLimitKind kind, int configured) =>
+                    map.TryGetValue(kind, out long approved) && approved > configured
+                        ? checked((int)approved)
+                        : configured;
+
+                int maxConst = Math.Max(
+                    GetEffective(approvedMap, ResourceLimitKind.BytecodeIntConstantCount, _options.MaxConstantCount),
+                    GetEffective(approvedMap, ResourceLimitKind.BytecodeStringConstantCount, _options.MaxConstantCount));
+
+                return _options with
+                {
+                    MaxInstructionCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeInstructionCount, _options.MaxInstructionCount),
+                    MaxFunctionCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeFunctionCount, _options.MaxFunctionCount),
+                    MaxConstantCount = maxConst,
+                    MaxStaticVariableCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeStaticVariableCount, _options.MaxStaticVariableCount),
+                    MaxStringByteLength = GetEffective(approvedMap, ResourceLimitKind.BytecodeStringByteLength, _options.MaxStringByteLength),
+                    MaxEventGroupCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeEventGroupCount, _options.MaxEventGroupCount),
+                    MaxEventHandlersPerGroup = GetEffective(approvedMap, ResourceLimitKind.BytecodeEventHandlersPerGroup, _options.MaxEventHandlersPerGroup),
+                    MaxParametersPerFunction = GetEffective(approvedMap, ResourceLimitKind.BytecodeParametersPerFunction, _options.MaxParametersPerFunction),
+                    MaxLocalVariablesPerFunction = GetEffective(approvedMap, ResourceLimitKind.BytecodeLocalVariablesPerFunction, _options.MaxLocalVariablesPerFunction),
+                    MaxDefaultValueCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeDefaultValueCount, _options.MaxDefaultValueCount),
+                    MaxDefinedMacroCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeDefinedMacroCount, _options.MaxDefinedMacroCount),
+                    MaxSourceFileCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeSourceFileCount, _options.MaxSourceFileCount),
+                    MaxSourceMapRunCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeSourceMapRunCount, _options.MaxSourceMapRunCount),
+                    MaxLongListCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeLongListCount, _options.MaxLongListCount),
+                    MaxJumpTableCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeJumpTableCount, _options.MaxJumpTableCount),
+                    MaxJumpTableEntryCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeJumpTableEntryCount, _options.MaxJumpTableEntryCount),
+                };
+            }
+        }
+    }
 }

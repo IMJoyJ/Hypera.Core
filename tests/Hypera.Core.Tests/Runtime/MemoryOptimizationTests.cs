@@ -88,6 +88,9 @@ public sealed class MemoryOptimizationTests
                 A:14 = GIANT_INT:150000
                 TSTR:9 '= GIANT_STR:180000
                 CALL COLD_FUNC_CHECK
+                IF A:99 == 1
+                    CALL NEVER_CALLED_1
+                ENDIF
                 QUIT
 
                 @COLD_FUNC_CHECK
@@ -117,6 +120,8 @@ public sealed class MemoryOptimizationTests
             Assert.Null(vars.TryGetMaterializedSlot(unusedId));
             Assert.True(vars.TryResolveExistingSlot("LOCAL@NEVER_CALLED_1", out int never1Id));
             Assert.Null(vars.TryGetMaterializedSlot(never1Id));
+            // Truly unreachable @NEVER_CALLED_2 is body-skipped (IgnoreUncalledFunction = true) and its default LOCAL is pruned (HEB v4).
+            Assert.False(vars.TryResolveExistingSlot("LOCAL@NEVER_CALLED_2", out _));
 
             // Bounds check still fires on unmaterialized slots
             Assert.Throws<IndexOutOfRangeException>(() => vars.GetInt1D(unusedId, -1));

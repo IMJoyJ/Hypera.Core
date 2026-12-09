@@ -299,5 +299,8 @@
   "diag.ERA1901": "Unexpected token '{0}' in dynamic integer expression.",
   "diag.ERA1902": "Unexpected token '{0}' in dynamic string expression.",
   "diag.ERA1903": "Unexpected token '{0}' in variable designator '{1}'.",
-  "diag.ERA1905": "Unexpected token '{0}' in @debug expression."
+  "diag.ERA1905": "Unexpected token '{0}' in @debug expression.",
+  "diag.opt.ERA1901": "Aggressive dead-code elimination (AdceElideBoundsChecks) elided {0} potential bounds check(s) across {1} function(s).",
+  "diag.opt.ERA1902": "Release dead-parameter pruning was conservatively skipped due to {0} unconstrained dynamic variable reflection site(s) (first in '@{1}'). Enable ForceDiscardDeadArgParams to override.",
+  "diag.opt.ERA1902.pinned": "Release dead-parameter pruning pinned {0} function(s) due to explicit dynamic cross-function variable references (first target '@{1}')."
 }

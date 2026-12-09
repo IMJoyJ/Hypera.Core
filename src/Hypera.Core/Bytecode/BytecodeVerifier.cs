@@ -1,15 +1,20 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 namespace Hypera.Bytecode;
 
 /// <summary>
-/// Static bytecode verifier for <see cref="BytecodeModule"/> (<c>.heb</c> v3).
-/// Validates function PC ranges, branch/jump targets, constant pool indices, register bounds,
-/// static &amp; frame-local slot IDs, event handler targets, and variable array dimensions
-/// (rejecting negative/zero dimensions and integer/element-budget overflows).
+/// Static bytecode verifier for <see cref="BytecodeModule"/> (<c>.heb</c> v4).
+/// Validates module flags, function PC ranges, header locations, inline arg slots, branch/jump targets,
+/// constant pool indices, register bounds, static &amp; frame-local slot IDs, event handler targets,
+/// and variable array dimensions (rejecting negative/zero dimensions and integer/element-budget overflows).
+/// Supports ICF shared-body verification caching and optional parallel verification across function slices.
 /// </summary>
 public static partial class BytecodeVerifier
 {
+    private const int ParallelVerifyFunctionThreshold = 4_096;
+    private const int ParallelVerifyChunkSize = 512;
+
     /// <summary>
     /// Statically verifies <paramref name="module"/> against <paramref name="options"/>,
     /// throwing <see cref="InvalidDataException"/> on the first violation detected.
@@ -25,11 +30,30 @@ public static partial class BytecodeVerifier
     /// <summary>
     /// Non-throwing static verification of <paramref name="module"/> against <paramref name="options"/>.
     /// </summary>
-    public static bool TryVerify(BytecodeModule module, BytecodeReadOptions? options, out string? error)
+    public static bool TryVerify(BytecodeModule module, BytecodeReadOptions? options, out string? error) =>
+        TryVerifyInternal(module, options, out error, out _);
+
+    /// <summary>
+    /// Internal verification entrypoint that also reports the number of ICF shared-body cache hits.
+    /// </summary>
+    internal static bool TryVerifyInternal(
+        BytecodeModule module,
+        BytecodeReadOptions? options,
+        out string? error,
+        out int sharedBodyCacheHits)
     {
         ArgumentNullException.ThrowIfNull(module);
         BytecodeReadOptions opts = options ?? BytecodeReadOptions.Default;
         error = null;
+        sharedBodyCacheHits = 0;
+
+        // 0. Hard-reject unknown reserved ModuleFlags / Header.Flags bits (8..15).
+        ushort combinedFlags = (ushort)((ushort)module.ModuleFlags | module.Header.Flags);
+        if ((combinedFlags & ~(ushort)BytecodeModuleFlags.KnownMask) != 0)
+        {
+            error = $"Unsupported .heb module flags 0x{combinedFlags:X4}: reserved bits 8..15 must be zero.";
+            return false;
+        }
 
         int insnCount = module.Instructions.IsDefault ? 0 : module.Instructions.Length;
         int funcCount = module.Functions.IsDefault ? 0 : module.Functions.Length;
@@ -132,140 +156,7 @@ public static partial class BytecodeVerifier
             }
         }
 
-        // 3. Validate each FunctionDescriptor, its LocalVariables, Parameters, and Instruction slice.
-        ImmutableArray<Instruction> insns = module.Instructions;
-        ImmutableArray<long> intConsts = module.IntConstants;
-
-        for (int f = 0; f < funcCount; f++)
-        {
-            FunctionDescriptor fn = module.Functions[f];
-            if (fn is null)
-            {
-                error = $"Functions[{f}] is null.";
-                return false;
-            }
-
-            if (fn.EntryPc < 0 || fn.InstructionCount < 0)
-            {
-                error = $"Function '{fn.Name}' (#{f}) has negative EntryPc ({fn.EntryPc}) or InstructionCount ({fn.InstructionCount}).";
-                return false;
-            }
-
-            if (fn.EntryPc > insnCount || fn.InstructionCount > insnCount - fn.EntryPc)
-            {
-                error = $"Function '{fn.Name}' (#{f}) instruction range [{fn.EntryPc}..+{fn.InstructionCount}) exceeds module Instructions.Length ({insnCount}).";
-                return false;
-            }
-
-            if (fn.IntRegisterCount > opts.MaxRegisterCount || fn.StrRegisterCount > opts.MaxRegisterCount)
-            {
-                error = $"Function '{fn.Name}' (#{f}) register count (int={fn.IntRegisterCount}, str={fn.StrRegisterCount}) exceeds MaxRegisterCount ({opts.MaxRegisterCount}).";
-                return false;
-            }
-
-            int paramCount = fn.Parameters.IsDefault ? 0 : fn.Parameters.Length;
-            if (paramCount > opts.MaxParametersPerFunction)
-            {
-                error = $"Function '{fn.Name}' (#{f}) parameter count {paramCount} exceeds MaxParametersPerFunction ({opts.MaxParametersPerFunction}).";
-                return false;
-            }
-
-            int localCount = fn.LocalVariables.IsDefault ? 0 : fn.LocalVariables.Length;
-            if (localCount > opts.MaxLocalVariablesPerFunction)
-            {
-                error = $"Function '{fn.Name}' (#{f}) local variable count {localCount} exceeds MaxLocalVariablesPerFunction ({opts.MaxLocalVariablesPerFunction}).";
-                return false;
-            }
-
-            var frameLocalSlots = new Dictionary<int, VariableSlotDescriptor>(localCount);
-            for (int l = 0; l < localCount; l++)
-            {
-                VariableSlotDescriptor lv = fn.LocalVariables[l];
-                if (lv is null)
-                {
-                    error = $"Function '{fn.Name}' LocalVariables[{l}] is null.";
-                    return false;
-                }
-
-                if (lv.SlotId < 0)
-                {
-                    error = $"Function '{fn.Name}' LocalVariables[{l}] ('{lv.Name}') has negative SlotId {lv.SlotId}.";
-                    return false;
-                }
-
-                if (!ValidateVariableSlot(lv, opts, $"Function '{fn.Name}' LocalVariables[{l}] ('{lv.Name}')", out error))
-                {
-                    return false;
-                }
-
-                if (lv.Scope is VariableScopeKind.FunctionDynamic or VariableScopeKind.Reference)
-                {
-                    if (lv.SlotId >= opts.MaxLocalVariablesPerFunction)
-                    {
-                        error = $"Function '{fn.Name}' frame-local SlotId {lv.SlotId} ('{lv.Name}') exceeds MaxLocalVariablesPerFunction ({opts.MaxLocalVariablesPerFunction}).";
-                        return false;
-                    }
-
-                    if (!frameLocalSlots.TryAdd(lv.SlotId, lv))
-                    {
-                        error = $"Function '{fn.Name}' has duplicate frame-local SlotId {lv.SlotId} ('{lv.Name}').";
-                        return false;
-                    }
-                }
-            }
-
-            for (int p = 0; p < paramCount; p++)
-            {
-                FunctionParameterDescriptor param = fn.Parameters[p];
-                if (param is null)
-                {
-                    error = $"Function '{fn.Name}' Parameters[{p}] is null.";
-                    return false;
-                }
-
-                if (!Enum.IsDefined(param.ValueKind))
-                {
-                    error = $"Function '{fn.Name}' Parameter '{param.Name}' has invalid ValueKind {(byte)param.ValueKind}.";
-                    return false;
-                }
-
-                if (param.RegisterOrSlotIndex < 0)
-                {
-                    error = $"Function '{fn.Name}' Parameter '{param.Name}' has negative RegisterOrSlotIndex {param.RegisterOrSlotIndex}.";
-                    return false;
-                }
-
-                if (param.IsByRef && !frameLocalSlots.ContainsKey(param.RegisterOrSlotIndex))
-                {
-                    error = $"Function '{fn.Name}' ByRef parameter '{param.Name}' references missing frame-local SlotId {param.RegisterOrSlotIndex}.";
-                    return false;
-                }
-            }
-
-            int fnStart = fn.EntryPc;
-            int fnEnd = fnStart + fn.InstructionCount;
-            for (int pc = fnStart; pc < fnEnd; pc++)
-            {
-                Instruction insn = insns[pc];
-                if (!VerifyInstruction(
-                    fn,
-                    pc,
-                    fnStart,
-                    fnEnd,
-                    insn,
-                    funcCount,
-                    intConsts,
-                    strConstCount,
-                    staticSlotIds,
-                    frameLocalSlots,
-                    out error))
-                {
-                    return false;
-                }
-            }
-        }
-
-        // 4. Validate SourceMap bounds (when present).
+        // 3. Validate SourceMap bounds (before functions so FunctionDescriptor.HeaderFileId can be checked safely).
         if (module.SourceMap is not null)
         {
             if (module.SourceMap.Files.Count > opts.MaxSourceFileCount)
@@ -291,7 +182,510 @@ public static partial class BytecodeVerifier
             }
         }
 
+        // 3b. Validate JumpTables (Dense/Sparse Int + Ordinal String) once per module before scanning functions.
+        ImmutableArray<string> strConsts = module.StringConstants.IsDefault ? [] : module.StringConstants;
+        ImmutableArray<DenseIntJumpTable> denseJumpTables = module.DenseIntJumpTables.IsDefault
+            ? ImmutableArray<DenseIntJumpTable>.Empty
+            : module.DenseIntJumpTables;
+        ImmutableArray<SparseIntJumpTable> sparseJumpTables = module.SparseIntJumpTables.IsDefault
+            ? ImmutableArray<SparseIntJumpTable>.Empty
+            : module.SparseIntJumpTables;
+        ImmutableArray<StringJumpTable> strJumpTables = module.StringJumpTables.IsDefault
+            ? ImmutableArray<StringJumpTable>.Empty
+            : module.StringJumpTables;
+
+        if (!ValidateJumpTables(denseJumpTables, sparseJumpTables, strJumpTables, strConsts, opts, out error))
+        {
+            return false;
+        }
+
+        // 4. Validate each FunctionDescriptor, its LocalVariables, Parameters, and Instruction slice
+        //    with ICF shared-body verification caching and optional bounded parallelism.
+        ImmutableArray<Instruction> insns = module.Instructions.IsDefault ? [] : module.Instructions;
+        ImmutableArray<long> intConsts = module.IntConstants.IsDefault ? [] : module.IntConstants;
+        int parallelism = opts.ResolveDecodeParallelism();
+
+        if (parallelism > 1 && funcCount >= ParallelVerifyFunctionThreshold)
+        {
+            var concurrentCache = new ConcurrentDictionary<BodyCacheKey, VerifiedBodySummary>();
+            var errorSync = new object();
+            int firstFailedIndex = int.MaxValue;
+            string? firstError = null;
+            int totalHits = 0;
+
+            OrderablePartitioner<Tuple<int, int>> partitioner = Partitioner.Create(0, funcCount, ParallelVerifyChunkSize);
+            Parallel.ForEach(
+                partitioner,
+                new ParallelOptions { MaxDegreeOfParallelism = parallelism },
+                (range, loopState) =>
+                {
+                    int localHits = 0;
+                    for (int f = range.Item1; f < range.Item2; f++)
+                    {
+                        if (f >= Volatile.Read(ref firstFailedIndex))
+                        {
+                            break;
+                        }
+
+                        if (!VerifyFunction(
+                            module,
+                            f,
+                            funcCount,
+                            insnCount,
+                            insns,
+                            intConsts,
+                            strConsts,
+                            staticSlotIds,
+                            opts,
+                            sequentialCache: null,
+                            concurrentCache,
+                            ref localHits,
+                            out string? fnError))
+                        {
+                            lock (errorSync)
+                            {
+                                if (f < firstFailedIndex)
+                                {
+                                    firstFailedIndex = f;
+                                    firstError = fnError;
+                                }
+                            }
+
+                            loopState.Stop();
+                            break;
+                        }
+                    }
+
+                    if (localHits > 0)
+                    {
+                        Interlocked.Add(ref totalHits, localHits);
+                    }
+                });
+
+            sharedBodyCacheHits = totalHits;
+            if (firstError is not null)
+            {
+                error = firstError;
+                return false;
+            }
+
+            return true;
+        }
+
+        var seqCache = new Dictionary<BodyCacheKey, VerifiedBodySummary>();
+        int hits = 0;
+        for (int f = 0; f < funcCount; f++)
+        {
+            if (!VerifyFunction(
+                module,
+                f,
+                funcCount,
+                insnCount,
+                insns,
+                intConsts,
+                strConsts,
+                staticSlotIds,
+                opts,
+                seqCache,
+                concurrentCache: null,
+                ref hits,
+                out error))
+            {
+                sharedBodyCacheHits = hits;
+                return false;
+            }
+        }
+
+        sharedBodyCacheHits = hits;
         return true;
+    }
+
+    private static bool VerifyFunction(
+        BytecodeModule module,
+        int f,
+        int funcCount,
+        int insnCount,
+        ImmutableArray<Instruction> insns,
+        ImmutableArray<long> intConsts,
+        ImmutableArray<string> strConsts,
+        HashSet<int> staticSlotIds,
+        BytecodeReadOptions opts,
+        Dictionary<BodyCacheKey, VerifiedBodySummary>? sequentialCache,
+        ConcurrentDictionary<BodyCacheKey, VerifiedBodySummary>? concurrentCache,
+        ref int cacheHits,
+        out string? error)
+    {
+        error = null;
+        FunctionDescriptor fn = module.Functions[f];
+        if (fn is null)
+        {
+            error = $"Functions[{f}] is null.";
+            return false;
+        }
+
+        if (fn.EntryPc < 0 || fn.InstructionCount < 0)
+        {
+            error = $"Function '{fn.Name}' (#{f}) has negative EntryPc ({fn.EntryPc}) or InstructionCount ({fn.InstructionCount}).";
+            return false;
+        }
+
+        if (fn.EntryPc > insnCount || fn.InstructionCount > insnCount - fn.EntryPc)
+        {
+            error = $"Function '{fn.Name}' (#{f}) instruction range [{fn.EntryPc}..+{fn.InstructionCount}) exceeds module Instructions.Length ({insnCount}).";
+            return false;
+        }
+
+        if (fn.IntRegisterCount > opts.MaxRegisterCount || fn.StrRegisterCount > opts.MaxRegisterCount)
+        {
+            error = $"Function '{fn.Name}' (#{f}) register count (int={fn.IntRegisterCount}, str={fn.StrRegisterCount}) exceeds MaxRegisterCount ({opts.MaxRegisterCount}).";
+            return false;
+        }
+
+        // Validate HEB v4 function header source location metadata.
+        if (fn.HeaderFileId < -1)
+        {
+            error = $"Function '{fn.Name}' (#{f}) has invalid HeaderFileId {fn.HeaderFileId}.";
+            return false;
+        }
+
+        if (fn.HeaderFileId >= 0 && (module.SourceMap is null || !module.SourceMap.TryGetFile(fn.HeaderFileId, out _)))
+        {
+            error = $"Function '{fn.Name}' (#{f}) references missing SourceMap HeaderFileId {fn.HeaderFileId}.";
+            return false;
+        }
+
+        if (fn.HeaderLineNo < 0)
+        {
+            error = $"Function '{fn.Name}' (#{f}) has negative HeaderLineNo {fn.HeaderLineNo}.";
+            return false;
+        }
+
+        // Validate HEB v4 inline ARG/ARGS/ARGF static slot IDs (-1 = none/pruned).
+        if (!ValidateOptionalStaticSlot(fn, f, fn.ArgSlotId, "ArgSlotId", staticSlotIds, out error)
+            || !ValidateOptionalStaticSlot(fn, f, fn.ArgsSlotId, "ArgsSlotId", staticSlotIds, out error)
+            || !ValidateOptionalStaticSlot(fn, f, fn.ArgfSlotId, "ArgfSlotId", staticSlotIds, out error))
+        {
+            return false;
+        }
+
+        int paramCount = fn.Parameters.IsDefault ? 0 : fn.Parameters.Length;
+        if (paramCount > opts.MaxParametersPerFunction)
+        {
+            error = $"Function '{fn.Name}' (#{f}) parameter count {paramCount} exceeds MaxParametersPerFunction ({opts.MaxParametersPerFunction}).";
+            return false;
+        }
+
+        int localCount = fn.LocalVariables.IsDefault ? 0 : fn.LocalVariables.Length;
+        if (localCount > opts.MaxLocalVariablesPerFunction)
+        {
+            error = $"Function '{fn.Name}' (#{f}) local variable count {localCount} exceeds MaxLocalVariablesPerFunction ({opts.MaxLocalVariablesPerFunction}).";
+            return false;
+        }
+
+        Dictionary<int, VariableSlotDescriptor>? frameLocalSlots = null;
+        for (int l = 0; l < localCount; l++)
+        {
+            VariableSlotDescriptor lv = fn.LocalVariables[l];
+            if (lv is null)
+            {
+                error = $"Function '{fn.Name}' LocalVariables[{l}] is null.";
+                return false;
+            }
+
+            if (lv.SlotId < 0)
+            {
+                error = $"Function '{fn.Name}' LocalVariables[{l}] ('{lv.Name}') has negative SlotId {lv.SlotId}.";
+                return false;
+            }
+
+            if (!ValidateVariableSlot(lv, opts, $"Function '{fn.Name}' LocalVariables[{l}] ('{lv.Name}')", out error))
+            {
+                return false;
+            }
+
+            if (lv.Scope is VariableScopeKind.FunctionDynamic or VariableScopeKind.Reference)
+            {
+                if (lv.SlotId >= opts.MaxLocalVariablesPerFunction)
+                {
+                    error = $"Function '{fn.Name}' frame-local SlotId {lv.SlotId} ('{lv.Name}') exceeds MaxLocalVariablesPerFunction ({opts.MaxLocalVariablesPerFunction}).";
+                    return false;
+                }
+
+                frameLocalSlots ??= new Dictionary<int, VariableSlotDescriptor>(localCount);
+                if (!frameLocalSlots.TryAdd(lv.SlotId, lv))
+                {
+                    error = $"Function '{fn.Name}' has duplicate frame-local SlotId {lv.SlotId} ('{lv.Name}').";
+                    return false;
+                }
+            }
+        }
+
+        for (int p = 0; p < paramCount; p++)
+        {
+            FunctionParameterDescriptor param = fn.Parameters[p];
+            if (param is null)
+            {
+                error = $"Function '{fn.Name}' Parameters[{p}] is null.";
+                return false;
+            }
+
+            if (!Enum.IsDefined(param.ValueKind))
+            {
+                error = $"Function '{fn.Name}' Parameter '{param.Name}' has invalid ValueKind {(byte)param.ValueKind}.";
+                return false;
+            }
+
+            // Release ParamBindKind.Discard encodes non-ByRef dead argument slots with RegisterOrSlotIndex == -1.
+            if (param.IsByRef)
+            {
+                if (param.RegisterOrSlotIndex < 0)
+                {
+                    error = $"Function '{fn.Name}' ByRef parameter '{param.Name}' has negative RegisterOrSlotIndex {param.RegisterOrSlotIndex}.";
+                    return false;
+                }
+
+                if (frameLocalSlots is null || !frameLocalSlots.ContainsKey(param.RegisterOrSlotIndex))
+                {
+                    error = $"Function '{fn.Name}' ByRef parameter '{param.Name}' references missing frame-local SlotId {param.RegisterOrSlotIndex}.";
+                    return false;
+                }
+            }
+            else if (param.RegisterOrSlotIndex < -1)
+            {
+                error = $"Function '{fn.Name}' Parameter '{param.Name}' has invalid RegisterOrSlotIndex {param.RegisterOrSlotIndex} (must be >= -1).";
+                return false;
+            }
+        }
+
+        if (fn.InstructionCount == 0)
+        {
+            return true;
+        }
+
+        // ICF shared-body verification cache keyed by (EntryPc, InstructionCount, frameLocalSig).
+        FrameLocalSignature localSig = FrameLocalSignature.Create(frameLocalSlots);
+        var cacheKey = new BodyCacheKey(fn.EntryPc, fn.InstructionCount, localSig);
+        bool hit = sequentialCache is not null
+            ? sequentialCache.TryGetValue(cacheKey, out VerifiedBodySummary cached)
+            : concurrentCache!.TryGetValue(cacheKey, out cached);
+
+        if (hit)
+        {
+            cacheHits++;
+            if (cached.RequiredIntRegs > fn.IntRegisterCount)
+            {
+                error = $"Function '{fn.Name}' (#{f}) shares body [{fn.EntryPc}..+{fn.InstructionCount}) requiring at least {cached.RequiredIntRegs} int register(s), but IntRegisterCount={fn.IntRegisterCount}.";
+                return false;
+            }
+
+            if (cached.RequiredStrRegs > fn.StrRegisterCount)
+            {
+                error = $"Function '{fn.Name}' (#{f}) shares body [{fn.EntryPc}..+{fn.InstructionCount}) requiring at least {cached.RequiredStrRegs} str register(s), but StrRegisterCount={fn.StrRegisterCount}.";
+                return false;
+            }
+
+            return true;
+        }
+
+        int fnStart = fn.EntryPc;
+        int fnEnd = fnStart + fn.InstructionCount;
+        int requiredIntRegs = 0;
+        int requiredStrRegs = 0;
+
+        ImmutableArray<DenseIntJumpTable> denseJumpTables = module.DenseIntJumpTables.IsDefault
+            ? ImmutableArray<DenseIntJumpTable>.Empty
+            : module.DenseIntJumpTables;
+        ImmutableArray<SparseIntJumpTable> sparseJumpTables = module.SparseIntJumpTables.IsDefault
+            ? ImmutableArray<SparseIntJumpTable>.Empty
+            : module.SparseIntJumpTables;
+        ImmutableArray<StringJumpTable> strJumpTables = module.StringJumpTables.IsDefault
+            ? ImmutableArray<StringJumpTable>.Empty
+            : module.StringJumpTables;
+
+        for (int pc = fnStart; pc < fnEnd; pc++)
+        {
+            Instruction insn = insns[pc];
+            if (!VerifyInstruction(
+                fn,
+                pc,
+                fnStart,
+                fnEnd,
+                insn,
+                funcCount,
+                intConsts,
+                strConsts,
+                denseJumpTables,
+                sparseJumpTables,
+                strJumpTables,
+                staticSlotIds,
+                frameLocalSlots,
+                ref requiredIntRegs,
+                ref requiredStrRegs,
+                out error))
+            {
+                return false;
+            }
+        }
+
+        var summary = new VerifiedBodySummary(requiredIntRegs, requiredStrRegs);
+        if (sequentialCache is not null)
+        {
+            sequentialCache[cacheKey] = summary;
+        }
+        else
+        {
+            concurrentCache!.TryAdd(cacheKey, summary);
+        }
+
+        return true;
+    }
+
+    private static bool ValidateJumpTables(
+        ImmutableArray<DenseIntJumpTable> denseTables,
+        ImmutableArray<SparseIntJumpTable> sparseTables,
+        ImmutableArray<StringJumpTable> stringTables,
+        ImmutableArray<string> strConsts,
+        BytecodeReadOptions opts,
+        out string? error)
+    {
+        error = null;
+        long totalTables = (long)denseTables.Length + sparseTables.Length + stringTables.Length;
+        if (totalTables > opts.MaxJumpTableCount)
+        {
+            error = $"JumpTable count {totalTables} exceeds MaxJumpTableCount ({opts.MaxJumpTableCount}).";
+            return false;
+        }
+
+        long totalEntries = 0L;
+        for (int i = 0; i < denseTables.Length; i++)
+        {
+            DenseIntJumpTable tbl = denseTables[i];
+            if (tbl is null)
+            {
+                error = $"DenseIntJumpTables[{i}] is null.";
+                return false;
+            }
+
+            int count = tbl.RelTargets.Length;
+            if (count <= 0)
+            {
+                error = $"DenseIntJumpTables[{i}] must have at least 1 entry (got {count}).";
+                return false;
+            }
+
+            if (count > opts.MaxJumpTableEntryCount - totalEntries)
+            {
+                error = $"Total jump table entry count exceeds MaxJumpTableEntryCount ({opts.MaxJumpTableEntryCount}).";
+                return false;
+            }
+
+            totalEntries += count;
+            ulong maxSpanMinusOne = unchecked((ulong)long.MaxValue - (ulong)tbl.MinKey);
+            if ((ulong)(count - 1) > maxSpanMinusOne)
+            {
+                error = $"DenseIntJumpTables[{i}] key range (MinKey={tbl.MinKey}, Count={count}) overflows Int64.MaxValue.";
+                return false;
+            }
+        }
+
+        for (int i = 0; i < sparseTables.Length; i++)
+        {
+            SparseIntJumpTable tbl = sparseTables[i];
+            if (tbl is null)
+            {
+                error = $"SparseIntJumpTables[{i}] is null.";
+                return false;
+            }
+
+            int count = tbl.Keys.Length;
+            if (count != tbl.RelTargets.Length)
+            {
+                error = $"SparseIntJumpTables[{i}] Keys.Length ({count}) does not match RelTargets.Length ({tbl.RelTargets.Length}).";
+                return false;
+            }
+
+            if (count > opts.MaxJumpTableEntryCount - totalEntries)
+            {
+                error = $"Total jump table entry count exceeds MaxJumpTableEntryCount ({opts.MaxJumpTableEntryCount}).";
+                return false;
+            }
+
+            totalEntries += count;
+            for (int k = 1; k < count; k++)
+            {
+                if (tbl.Keys[k] <= tbl.Keys[k - 1])
+                {
+                    error = $"SparseIntJumpTables[{i}] keys must be strictly ascending (Keys[{k}]={tbl.Keys[k]} <= Keys[{k - 1}]={tbl.Keys[k - 1]}).";
+                    return false;
+                }
+            }
+        }
+
+        int strConstCount = strConsts.Length;
+        for (int i = 0; i < stringTables.Length; i++)
+        {
+            StringJumpTable tbl = stringTables[i];
+            if (tbl is null)
+            {
+                error = $"StringJumpTables[{i}] is null.";
+                return false;
+            }
+
+            int count = tbl.StringConstantIndices.Length;
+            if (count != tbl.RelTargets.Length)
+            {
+                error = $"StringJumpTables[{i}] StringConstantIndices.Length ({count}) does not match RelTargets.Length ({tbl.RelTargets.Length}).";
+                return false;
+            }
+
+            if (count > opts.MaxJumpTableEntryCount - totalEntries)
+            {
+                error = $"Total jump table entry count exceeds MaxJumpTableEntryCount ({opts.MaxJumpTableEntryCount}).";
+                return false;
+            }
+
+            totalEntries += count;
+            HashSet<string>? seenKeys = count > 1 ? new HashSet<string>(count, StringComparer.Ordinal) : null;
+            for (int k = 0; k < count; k++)
+            {
+                int strIdx = tbl.StringConstantIndices[k];
+                if ((uint)strIdx >= (uint)strConstCount)
+                {
+                    error = $"StringJumpTables[{i}] entry[{k}] references out-of-range StringConstants index {strIdx} (Length={strConstCount}).";
+                    return false;
+                }
+
+                if (seenKeys is not null)
+                {
+                    string key = strConsts[strIdx] ?? string.Empty;
+                    if (!seenKeys.Add(key))
+                    {
+                        error = $"StringJumpTables[{i}] contains duplicate Ordinal key '{key}' at entry[{k}].";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ValidateOptionalStaticSlot(
+        FunctionDescriptor fn,
+        int funcIndex,
+        int slotId,
+        string fieldName,
+        HashSet<int> staticSlotIds,
+        out string? error)
+    {
+        if (slotId == -1 || (slotId >= 0 && staticSlotIds.Contains(slotId)))
+        {
+            error = null;
+            return true;
+        }
+
+        error = $"Function '{fn.Name}' (#{funcIndex}) has invalid {fieldName} {slotId}.";
+        return false;
     }
 
     private static bool ValidateVariableSlot(
@@ -363,5 +757,71 @@ public static partial class BytecodeVerifier
         }
 
         return true;
+    }
+
+    private readonly record struct VerifiedBodySummary(int RequiredIntRegs, int RequiredStrRegs);
+
+    private readonly record struct BodyCacheKey(int EntryPc, int InstructionCount, FrameLocalSignature LocalSig);
+
+    /// <summary>
+    /// Canonical value-equality signature of a function's frame-local slots (<c>(SlotId, DimRank)</c> sorted by <c>SlotId</c>).
+    /// Captures all frame-local metadata inspected by <see cref="VerifyInstruction"/> so ICF cache hits remain 100% sound.
+    /// </summary>
+    private sealed class FrameLocalSignature : IEquatable<FrameLocalSignature>
+    {
+        private readonly long[] _entries; // packed ((long)slotId << 32) | (uint)dimRank
+        private readonly int _hashCode;
+
+        public static FrameLocalSignature Empty { get; } = new([], 0);
+
+        private FrameLocalSignature(long[] entries, int hashCode)
+        {
+            _entries = entries;
+            _hashCode = hashCode;
+        }
+
+        public static FrameLocalSignature Create(Dictionary<int, VariableSlotDescriptor>? frameLocalSlots)
+        {
+            if (frameLocalSlots is null || frameLocalSlots.Count == 0)
+            {
+                return Empty;
+            }
+
+            var entries = new long[frameLocalSlots.Count];
+            int idx = 0;
+            foreach ((int slotId, VariableSlotDescriptor desc) in frameLocalSlots)
+            {
+                int rank = desc.Dimensions.IsDefault ? 0 : desc.Dimensions.Length;
+                entries[idx++] = ((long)slotId << 32) | (uint)rank;
+            }
+
+            Array.Sort(entries);
+            var hc = new HashCode();
+            for (int i = 0; i < entries.Length; i++)
+            {
+                hc.Add(entries[i]);
+            }
+
+            return new FrameLocalSignature(entries, hc.ToHashCode());
+        }
+
+        public bool Equals(FrameLocalSignature? other)
+        {
+            if (ReferenceEquals(this, other))
+            {
+                return true;
+            }
+
+            if (other is null || _hashCode != other._hashCode || _entries.Length != other._entries.Length)
+            {
+                return false;
+            }
+
+            return _entries.AsSpan().SequenceEqual(other._entries);
+        }
+
+        public override bool Equals(object? obj) => obj is FrameLocalSignature other && Equals(other);
+
+        public override int GetHashCode() => _hashCode;
     }
 }

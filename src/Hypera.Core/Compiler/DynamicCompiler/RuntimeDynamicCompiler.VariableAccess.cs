@@ -342,14 +342,37 @@ public sealed partial class RuntimeDynamicCompiler
                     remCount >= 1 ? subs[1] : 0, remCount >= 2 ? subs[2] : 0, 0) ? 1L : 0L;
             }
 
-            VariableSlotStorage? slot = store.TryGetSlot(v.SlotId);
-            if (slot is null)
+            int cellSlotId = v.SlotId;
+            if (cellSlotId < 0)
+            {
+                if (v.Scope == VariableScopeKind.FunctionStatic
+                    && !string.IsNullOrEmpty(v.OwnerFunctionName))
+                {
+                    if (store.TryResolveExistingSlot($"{v.Name}@{v.OwnerFunctionName}", out int existingSlotId))
+                    {
+                        cellSlotId = existingSlotId;
+                    }
+                    else
+                    {
+                        int virtualDim0 = v.Dimensions.IsDefaultOrEmpty ? 0 : v.Dimensions[0];
+                        return virtualDim0 > 0 && DefaultRuntimeDynamicEvaluator.AreIndicesInBounds(
+                            v.ArrayRank, virtualDim0, 1, 1, subCount,
+                            subCount >= 1 ? subs[0] : 0, subCount >= 2 ? subs[1] : 0, subCount >= 3 ? subs[2] : 0) ? 1L : 0L;
+                    }
+                }
+                else
+                {
+                    return 0L;
+                }
+            }
+
+            if (!store.TryGetSlotShape(cellSlotId, out _, out int rank, out int dim0, out int dim1, out int dim2))
             {
                 return 0L;
             }
 
             return DefaultRuntimeDynamicEvaluator.AreIndicesInBounds(
-                slot.Rank, slot.Dim0, slot.Dim1, slot.Dim2, subCount,
+                rank, dim0, dim1, dim2, subCount,
                 subCount >= 1 ? subs[0] : 0, subCount >= 2 ? subs[1] : 0, subCount >= 3 ? subs[2] : 0) ? 1L : 0L;
         }
         catch
@@ -358,24 +381,303 @@ public sealed partial class RuntimeDynamicCompiler
         }
     }
 
+    private const int SharedDynamicVarCacheFunctionId = -1;
+    private const int NullFramePrivateCacheFunctionId = -2;
+    private readonly Dictionary<string, string[]> _sharedDynamicVarIdentifiers = new(256, StringComparer.Ordinal);
+
+    internal int DynamicVarCacheCount => _dynamicVarCache.Count;
+
+    internal bool HasSharedDynamicVarCacheEntry(string variableExpression) =>
+        _dynamicVarCache.ContainsKey(new DynamicVarCacheKey(SharedDynamicVarCacheFunctionId, variableExpression));
+
+    internal string? TryGetDynamicVarFastKindName(int functionId, string variableExpression) =>
+        _dynamicVarCache.TryGetValue(new DynamicVarCacheKey(functionId, variableExpression), out CachedDynamicVarAccess? cached)
+            ? cached.FastKind.ToString()
+            : null;
+
     private CachedDynamicVarAccess GetOrParseDynamicVariableAccess(string variableExpression, CallFrame? activeFrame)
     {
-        var key = new DynamicVarCacheKey(activeFrame?.FunctionId ?? -1, variableExpression);
-        if (_dynamicVarCache.TryGetValue(key, out CachedDynamicVarAccess? cached))
+        int fnId = activeFrame?.FunctionId ?? NullFramePrivateCacheFunctionId;
+        var fnKey = new DynamicVarCacheKey(fnId, variableExpression);
+        if (_dynamicVarCache.TryGetValue(fnKey, out CachedDynamicVarAccess? cached))
         {
             return cached;
         }
 
-        VariableAccessExpr va = ParseDynamicVariableAccess(variableExpression, activeFrame, requireWritable: false);
+        var sharedKey = new DynamicVarCacheKey(SharedDynamicVarCacheFunctionId, variableExpression);
+        if (_dynamicVarCache.TryGetValue(sharedKey, out CachedDynamicVarAccess? sharedCached))
+        {
+            if (activeFrame is null || !IsSharedEntryShadowedByFrame(variableExpression, activeFrame))
+            {
+                return sharedCached;
+            }
+        }
+
+        VariableAccessExpr va = ParseDynamicVariableAccess(variableExpression, activeFrame, requireWritable: false, out ImmutableArray<ErbToken> tokens);
         CachedDynamicVarAccess entry = BuildCachedDynamicVarAccess(va, activeFrame);
 
         if (_dynamicVarCache.Count >= MaxDynamicVarCacheEntries)
         {
             _dynamicVarCache.Clear();
+            _sharedDynamicVarIdentifiers.Clear();
         }
 
-        _dynamicVarCache[key] = entry;
+        if (TryExtractSharedIdentifiers(tokens, va, out string[] sharedIdentifiers))
+        {
+            _dynamicVarCache[sharedKey] = entry;
+            _sharedDynamicVarIdentifiers[variableExpression] = sharedIdentifiers;
+        }
+        else
+        {
+            _dynamicVarCache[fnKey] = entry;
+        }
+
         return entry;
+    }
+
+    private bool IsSharedEntryShadowedByFrame(string variableExpression, CallFrame activeFrame)
+    {
+        bool hasModuleDesc = _module.TryGetFunctionById(activeFrame.FunctionId, out FunctionDescriptor? fd) && fd is not null;
+        FrameLocalStorage[] locals = activeFrame.LocalSlots;
+
+        if (hasModuleDesc && fd!.LocalVariables.IsEmpty && locals.Length == 0)
+        {
+            return false;
+        }
+
+        if (!_sharedDynamicVarIdentifiers.TryGetValue(variableExpression, out string[]? identifiers))
+        {
+            return true;
+        }
+
+        if (identifiers.Length == 0)
+        {
+            return false;
+        }
+
+        StringComparison cmp = _options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        for (int i = 0; i < locals.Length; i++)
+        {
+            FrameLocalStorage? loc = locals[i];
+            if (loc is null)
+            {
+                continue;
+            }
+
+            for (int k = 0; k < identifiers.Length; k++)
+            {
+                if (string.Equals(loc.Name, identifiers[k], cmp))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (hasModuleDesc)
+        {
+            ImmutableArray<VariableSlotDescriptor> descLocals = fd!.LocalVariables;
+            for (int i = 0; i < descLocals.Length; i++)
+            {
+                string rawName = descLocals[i].Name;
+                int atIdx = rawName.IndexOf('@');
+                ReadOnlySpan<char> shortName = atIdx >= 0 ? rawName.AsSpan(0, atIdx) : rawName.AsSpan();
+                for (int k = 0; k < identifiers.Length; k++)
+                {
+                    if (shortName.Equals(identifiers[k].AsSpan(), cmp))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        UserFunctionSymbol? fnSym = ResolveActiveFunctionSymbol(activeFrame);
+        if (fnSym is not null && fnSym.PrivateVariables.Count > 0)
+        {
+            for (int k = 0; k < identifiers.Length; k++)
+            {
+                if (fnSym.PrivateVariables.ContainsKey(identifiers[k]))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryExtractSharedIdentifiers(ImmutableArray<ErbToken> tokens, VariableAccessExpr va, out string[] identifiers)
+    {
+        identifiers = [];
+        if (!IsFunctionIndependentExpr(va))
+        {
+            return false;
+        }
+
+        List<string>? collected = null;
+        StringComparison cmp = _options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            ErbToken tok = tokens[i];
+            if (tok.Kind is ErbTokenKind.FormStringLiteral or ErbTokenKind.InlineYenAtForm)
+            {
+                return false;
+            }
+
+            if (tok.Kind != ErbTokenKind.Identifier || string.IsNullOrEmpty(tok.Text))
+            {
+                continue;
+            }
+
+            if (i > 0 && tokens[i - 1].Kind == ErbTokenKind.At)
+            {
+                return false;
+            }
+
+            string text = tok.Text;
+            if (IsContextDependentIdentifier(text))
+            {
+                return false;
+            }
+
+            collected ??= new List<string>(2);
+            bool exists = false;
+            for (int j = 0; j < collected.Count; j++)
+            {
+                if (string.Equals(collected[j], text, cmp))
+                {
+                    exists = true;
+                    break;
+                }
+            }
+
+            if (!exists)
+            {
+                collected.Add(text);
+            }
+        }
+
+        identifiers = collected is not null ? collected.ToArray() : [];
+        return true;
+    }
+
+    private static bool IsContextDependentIdentifier(string name) =>
+        name.Equals("__FUNCTION__", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("__LINE__", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("__FILE__", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("LOCAL", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("LOCALS", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ARG", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ARGS", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("LOCALF", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ARGF", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("EXISTVAR", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("VARSIZE", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("STRFORM", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("GETVAR", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("GETVARS", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("SETVAR", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("EVALUATE", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("GETNUM", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ERDNAME", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFunctionIndependentExpr(ExprNode node)
+    {
+        switch (node)
+        {
+            case VariableAccessExpr va:
+            {
+                ResolvedVariable v = va.Variable;
+                if (v.Scope is VariableScopeKind.FunctionDynamic or VariableScopeKind.Reference or VariableScopeKind.FunctionStatic
+                    || v.OwnerFunctionName is not null
+                    || v.Name.Equals("__FUNCTION__", StringComparison.OrdinalIgnoreCase)
+                    || v.Name.Equals("__LINE__", StringComparison.OrdinalIgnoreCase)
+                    || v.Name.Equals("__FILE__", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                ImmutableArray<ExprNode> subs = va.Subscripts;
+                for (int i = 0; i < subs.Length; i++)
+                {
+                    if (!IsFunctionIndependentExpr(subs[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            case IntLiteralExpr il:
+                return il.ConstArraySource is null || IsFunctionIndependentExpr(il.ConstArraySource);
+
+            case RealLiteralExpr rl:
+                return rl.ConstArraySource is null || IsFunctionIndependentExpr(rl.ConstArraySource);
+
+            case StrLiteralExpr sl:
+                return sl.ConstArraySource is null || IsFunctionIndependentExpr(sl.ConstArraySource);
+
+            case CastExpr cast:
+                return IsFunctionIndependentExpr(cast.Operand);
+
+            case UnaryExpr unary:
+                return IsFunctionIndependentExpr(unary.Operand);
+
+            case IncDecExpr incDec:
+                return IsFunctionIndependentExpr(incDec.Target);
+
+            case BinaryExpr binary:
+                return IsFunctionIndependentExpr(binary.Left) && IsFunctionIndependentExpr(binary.Right);
+
+            case TernaryExpr ternary:
+                return IsFunctionIndependentExpr(ternary.Condition)
+                    && IsFunctionIndependentExpr(ternary.TrueExpr)
+                    && IsFunctionIndependentExpr(ternary.FalseExpr);
+
+            case KeywordSubscriptExpr kw:
+                return IsFunctionIndependentExpr(kw.KeyStringExpr);
+
+            case BuiltinMethodCallExpr builtin:
+            {
+                if (IsContextDependentIdentifier(builtin.Method.Name))
+                {
+                    return false;
+                }
+
+                ImmutableArray<ExprNode?> args = builtin.Arguments;
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] is { } arg && !IsFunctionIndependentExpr(arg))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            case UserMethodCallExpr userCall:
+            {
+                ImmutableArray<ExprNode?> args = userCall.Arguments;
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] is { } arg && !IsFunctionIndependentExpr(arg))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            case StrFormExpr:
+            default:
+                return false;
+        }
     }
 
     private CachedDynamicVarAccess BuildCachedDynamicVarAccess(VariableAccessExpr va, CallFrame? activeFrame)
@@ -407,18 +709,23 @@ public sealed partial class RuntimeDynamicCompiler
                     fastKind = isStr ? DynamicVarFastKind.Global1DConstStr : DynamicVarFastKind.Global1DConstInt;
                     constIndex0 = lit.Value;
                 }
-                else if (sub is VariableAccessExpr subVa && subVa.Subscripts.Length == 0 && subVa.ValueKind == VariableValueKind.Int)
+                else if (sub is VariableAccessExpr subVa
+                         && subVa.ValueKind == VariableValueKind.Int
+                         && (subVa.Subscripts.Length == 0
+                             || (subVa.Subscripts.Length == 1 && subVa.Subscripts[0] is IntLiteralExpr { Value: 0L })))
                 {
                     ResolvedVariable sv = subVa.Variable;
-                    if (sv.Scope == VariableScopeKind.FunctionDynamic && activeFrame is not null)
+                    if (sv.Scope == VariableScopeKind.FunctionDynamic && sv.ArrayRank <= 1 && activeFrame is not null)
                     {
                         StringComparison cmp = _options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                         FrameLocalStorage[] locals = activeFrame.LocalSlots;
                         for (int i = 0; i < locals.Length; i++)
                         {
-                            FrameLocalStorage loc = locals[i];
-                            if (loc.Scope == VariableScopeKind.FunctionDynamic
+                            FrameLocalStorage? loc = locals[i];
+                            if (loc is not null
+                                && loc.Scope == VariableScopeKind.FunctionDynamic
                                 && loc.ValueKind == VariableValueKind.Int
+                                && loc.Rank <= 1
                                 && loc.Offset == 0
                                 && loc.IntArray is { Length: > 0 }
                                 && string.Equals(loc.Name, sv.Name, cmp))
@@ -453,12 +760,19 @@ public sealed partial class RuntimeDynamicCompiler
         };
     }
 
-    private VariableAccessExpr ParseDynamicVariableAccess(string variableExpression, CallFrame? activeFrame, bool requireWritable)
+    private VariableAccessExpr ParseDynamicVariableAccess(string variableExpression, CallFrame? activeFrame, bool requireWritable) =>
+        ParseDynamicVariableAccess(variableExpression, activeFrame, requireWritable, out _);
+
+    private VariableAccessExpr ParseDynamicVariableAccess(
+        string variableExpression,
+        CallFrame? activeFrame,
+        bool requireWritable,
+        out ImmutableArray<ErbToken> tokens)
     {
         UserFunctionSymbol? fnSym = ResolveActiveFunctionSymbol(activeFrame);
         var diagnostics = new DiagnosticBag();
         var span = new SourceSpan(0, 1, 1, 1, Math.Max(1, variableExpression.Length));
-        ImmutableArray<ErbToken> tokens = _lexer.Tokenize(variableExpression, 0, "<dynamic-var>", 1, 1, diagnostics, LexModeFlags.None);
+        tokens = _lexer.Tokenize(variableExpression, 0, "<dynamic-var>", 1, 1, diagnostics, LexModeFlags.None);
         var stream = new TokenStream(tokens, span);
 
         VariableAccessExpr? va = _exprParser.ParseVariableLValue(stream, fnSym, "<dynamic-var>", diagnostics, requireWritable: requireWritable);

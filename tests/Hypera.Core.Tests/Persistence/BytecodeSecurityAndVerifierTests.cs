@@ -38,18 +38,38 @@ public sealed class BytecodeSecurityAndVerifierTests
         // Non-seekable stream (must ALSO not OOM!)
         using (var nonSeekable = new NonSeekableReadStream(bomb))
         {
-            Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(nonSeekable));
+            if (insns > (uint)BytecodeReadOptions.Default.MaxInstructionCount)
+            {
+                Assert.Throws<ResourceLimitExceededException>(() => BytecodeSerializer.Deserialize(nonSeekable));
+            }
+            else
+            {
+                Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(nonSeekable));
+            }
         }
     }
 
     [Fact]
     public void HebForgedStringLengthAndTrailingSectionCounts_RejectedWithoutOom()
     {
-        // Forged 16 MiB string inside CompilerOptions.ReplaceContinuationBR in a 64-byte file
+        static void WriteVarUInt32(Span<byte> dst, uint value)
+        {
+            int pos = 0;
+            while (value >= 0x80u)
+            {
+                dst[pos++] = (byte)(value | 0x80u);
+                value >>= 7;
+            }
+
+            dst[pos] = (byte)value;
+        }
+
+        // Forged 15 MiB string inside CompilerOptions.ReplaceContinuationBR in a 64-byte HEB v4 file:
+        // 28B header + 6x1B zero DefaultFunctionStaticSizes + 4B flags + 1B modeByte = offset 39 -> ULEB128 strLen.
+        const int StrLenOffset = BytecodeModuleHeader.SizeInBytes + 6 + 4 + 1;
         byte[] strBomb = new byte[64];
         BytecodeModuleHeader.Create(0, 0, 0, 0, 0).WriteTo(strBomb);
-        // After 28B header: 4B flags + 1B modeByte = offset 33 -> uint32 string byte length = 15_000_000 (within 16 MiB cap, > remaining!)
-        BitConverter.TryWriteBytes(strBomb.AsSpan(33, 4), 15_000_000u);
+        WriteVarUInt32(strBomb.AsSpan(StrLenOffset), 15_000_000u);
 
         using (var ms = new MemoryStream(strBomb, writable: false))
         {
@@ -61,8 +81,9 @@ public sealed class BytecodeSecurityAndVerifierTests
             Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(ns));
         }
 
-        // Forged > MaxStringByteLength (32 MiB)
-        BitConverter.TryWriteBytes(strBomb.AsSpan(33, 4), 32_000_000u);
+        // Forged > MaxStringByteLength (32 MiB) in truncated buffer -> hard truncation InvalidDataException
+        strBomb.AsSpan(StrLenOffset).Clear();
+        WriteVarUInt32(strBomb.AsSpan(StrLenOffset), 32_000_000u);
         Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(strBomb));
     }
 

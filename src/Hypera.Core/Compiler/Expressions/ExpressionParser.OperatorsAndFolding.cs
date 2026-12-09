@@ -2,7 +2,9 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
+using Hypera.Configuration;
 using Hypera.Diagnostics;
+using Hypera.Rendering;
 using Hypera.Runtime;
 
 namespace Hypera.Compiler;
@@ -268,6 +270,13 @@ public sealed partial class ExpressionParser
         out ExprNode? folded)
     {
         folded = null;
+        bool isOptimized = _symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized;
+
+        if (kind == BuiltinMethodKind.GETNUM)
+        {
+            return isOptimized && TryFoldGetNum(args, span, out folded);
+        }
+
         if (args.Any(static a => a is not (null or IntLiteralExpr or RealLiteralExpr or StrLiteralExpr)))
         {
             return false;
@@ -368,6 +377,22 @@ public sealed partial class ExpressionParser
 
                 return false;
 
+            case BuiltinMethodKind.COLOR_FROMRGB when isOptimized && args is [IntLiteralExpr r, IntLiteralExpr g, IntLiteralExpr b]:
+                if ((ulong)r.Value <= 255UL && (ulong)g.Value <= 255UL && (ulong)b.Value <= 255UL)
+                {
+                    folded = new IntLiteralExpr((r.Value << 16) | (g.Value << 8) | b.Value, span);
+                    return true;
+                }
+
+                // Out-of-range channel values must fall back to runtime BuiltinCallInt rather than erroring at compile time.
+                return false;
+
+            case BuiltinMethodKind.COLOR_FROMNAME when isOptimized && args is [StrLiteralExpr colorName]:
+                folded = new IntLiteralExpr(
+                    RenderingColor.TryColorFromName(colorName.Value, out long rgb24) ? rgb24 : -1L,
+                    span);
+                return true;
+
             case BuiltinMethodKind.VARSIZE when args.Length is 1 or 2
                 && args[0] is StrLiteralExpr varNameExpr
                 && (args.Length == 1 || args[1] is null or IntLiteralExpr):
@@ -439,6 +464,100 @@ public sealed partial class ExpressionParser
         }
 
         folded = new IntLiteralExpr(size, span);
+        return true;
+    }
+
+    private bool TryFoldGetNum(
+        ImmutableArray<ExprNode?> args,
+        SourceSpan span,
+        out ExprNode? folded)
+    {
+        folded = null;
+        KeywordIndexResolver? resolver = _symbols.External.KeywordResolver;
+        if (resolver is null)
+        {
+            return false;
+        }
+
+        if (!_symbols.Options.UseERD && _symbols.External.ErdIdentifiers is { Count: > 0 })
+        {
+            return false;
+        }
+
+        if (args.Length is not (2 or 3)
+            || args[0] is null
+            || args[1] is not StrLiteralExpr keyStr
+            || (args.Length == 3 && args[2] is not (null or IntLiteralExpr)))
+        {
+            return false;
+        }
+
+        VariableAccessExpr? varArg = args[0] switch
+        {
+            VariableAccessExpr va => va,
+            IntLiteralExpr { ConstArraySource: { } src } => src,
+            RealLiteralExpr { ConstArraySource: { } src } => src,
+            StrLiteralExpr { ConstArraySource: { } src } => src,
+            _ => null,
+        };
+        if (varArg is null)
+        {
+            return false;
+        }
+
+        ResolvedVariable targetVar = varArg.Variable;
+        if (targetVar.IsByRef
+            || targetVar.Scope is VariableScopeKind.Reference or VariableScopeKind.FunctionDynamic
+            || targetVar.OwnerFunctionName is not null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < varArg.Subscripts.Length; i++)
+        {
+            if (varArg.Subscripts[i] is not (IntLiteralExpr or RealLiteralExpr or StrLiteralExpr))
+            {
+                return false;
+            }
+        }
+
+        int dim1Based = 1;
+        if (args.Length == 3 && args[2] is IntLiteralExpr dimLit)
+        {
+            if (dimLit.Value < int.MinValue || dimLit.Value > int.MaxValue)
+            {
+                return false;
+            }
+
+            dim1Based = (int)dimLit.Value;
+        }
+
+        string varName = targetVar.Name;
+        if (string.IsNullOrEmpty(varName) || string.IsNullOrEmpty(keyStr.Value))
+        {
+            folded = new IntLiteralExpr(-1L, span);
+            return true;
+        }
+
+        bool hasBuiltin = BuiltinVariableCatalog.TryGet(varName, _symbols.Options.IgnoreCase, out BuiltinVariableSpec? spec) && spec is not null;
+        if (targetVar.IsCharaData && !hasBuiltin)
+        {
+            // User #DIM CHARADATA keyword tables are resolved against live VariableStore schema dimensions.
+            return false;
+        }
+
+        bool isBuiltinChara = hasBuiltin && spec!.IsCharaData;
+        int normalizedDim = dim1Based <= 0 ? 1 : dim1Based;
+        int resolverDim = isBuiltinChara ? normalizedDim : normalizedDim - 1;
+
+        if (!isBuiltinChara && normalizedDim >= 2 && resolver(varName, resolverDim - 1, keyStr.Value, out _))
+        {
+            // Avoid FromGameData's (dimIdx) fallback matching the previous dimension when querying dim >= 2.
+            return false;
+        }
+
+        long idx = resolver(varName, resolverDim, keyStr.Value, out long resolved) ? resolved : -1L;
+        folded = new IntLiteralExpr(idx, span);
         return true;
     }
 }

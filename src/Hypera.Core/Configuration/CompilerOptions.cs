@@ -15,6 +15,22 @@ public enum SifBlankLineBehavior : byte
 }
 
 /// <summary>
+/// 3-tier bytecode optimization profile controlling compile-time lowering, source-map fidelity,
+/// and release-only aggressive transformations.
+/// </summary>
+public enum BytecodeOptimizationProfile : byte
+{
+    /// <summary>Minimal lowering with full debug fidelity and uncompacted instruction encoding by default.</summary>
+    DebugUnoptimized = 0,
+
+    /// <summary>Lossless debug-preserving optimizations with full line-level source maps (default).</summary>
+    DebugOptimized = 1,
+
+    /// <summary>Aggressive release optimizations (function-header source maps, ICF, dead-code/arg pruning).</summary>
+    Release = 2,
+}
+
+/// <summary>
 /// Immutable compile-time options resolved from _default.config, emuera.config, _fixed.config, and setting.json.
 /// These constants are baked into compilation and recorded in the .heb module metadata.
 /// </summary>
@@ -84,4 +100,41 @@ public sealed record CompilerOptions
     /// and extended math/EXISTVAR overloads). Defaults to <see langword="false"/> for standard Int64 ERA semantics.
     /// </summary>
     public bool SkiaRealNumericProfile { get; init; }
+
+    // Bytecode optimization profile & opt-in aggressive switches
+    /// <summary>
+    /// 3-tier compile-time optimization profile (default: <see cref="BytecodeOptimizationProfile.DebugOptimized"/>).
+    /// </summary>
+    public BytecodeOptimizationProfile OptimizationProfile { get; init; } = BytecodeOptimizationProfile.DebugOptimized;
+
+    /// <summary>
+    /// Opt-in flag to strip <c>DEBUGPRINT*</c> / debug-only statements during compilation (default: <see langword="false"/>).
+    /// </summary>
+    public bool StripDebugStatements { get; init; }
+
+    /// <summary>
+    /// Opt-in flag allowing aggressive dead-code elimination to elide side-effect-free bounds checks
+    /// on discarded pure branches (default: <see langword="false"/>).
+    /// </summary>
+    public bool AdceElideBoundsChecks { get; init; }
+
+    /// <summary>
+    /// Opt-in flag forcing dead built-in <c>ARG</c>/<c>ARGS</c> parameter discard even when unconstrained
+    /// dynamic variable reads are present (default: <see langword="false"/>).
+    /// </summary>
+    public bool ForceDiscardDeadArgParams { get; init; }
+
+    /// <summary>
+    /// Controls compact instruction wire encoding. When <see langword="null"/> (auto, default), resolves to
+    /// <see langword="false"/> for <see cref="BytecodeOptimizationProfile.DebugUnoptimized"/> and
+    /// <see langword="true"/> for <see cref="BytecodeOptimizationProfile.DebugOptimized"/> and
+    /// <see cref="BytecodeOptimizationProfile.Release"/>.
+    /// </summary>
+    public bool? CompactInstructions { get; init; }
+
+    /// <summary>
+    /// Effective resolved value of <see cref="CompactInstructions"/> according to <see cref="OptimizationProfile"/>.
+    /// </summary>
+    public bool EffectiveCompactInstructions =>
+        CompactInstructions ?? (OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized);
 }

@@ -109,8 +109,16 @@ public sealed class ConfigVarExtAndErdTests
 
         Assert.Equal(original.CompilerOptions, loaded.CompilerOptions);
 
-        // Verify legacy .heb wire compatibility: the mode byte sits immediately after the 28-byte header + 4-byte flags.
-        const int modeByteOffset = BytecodeModuleHeader.SizeInBytes + sizeof(uint);
+        // Verify HEB v4 wire layout: the mode byte sits immediately after the 28-byte header + 6x ULEB128 DefaultFunctionStaticSizes + 4-byte flags.
+        int optsOffset = BytecodeModuleHeader.SizeInBytes;
+        for (int i = 0; i < 6; i++)
+        {
+            while ((serialized[optsOffset++] & 0x80) != 0)
+            {
+            }
+        }
+
+        int modeByteOffset = optsOffset + sizeof(uint);
         if (sif == SifBlankLineBehavior.EmueraStandard && reduceArg == ReduceArgumentOnLoadFlag.NO && !skiaReal)
         {
             Assert.Equal((byte)0x00, serialized[modeByteOffset]);

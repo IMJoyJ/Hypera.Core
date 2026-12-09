@@ -36,7 +36,12 @@ public sealed partial class VariableStore
                 bool isChara = desc.IsCharaData || desc.Scope == VariableScopeKind.CharacterDim;
                 if (isChara || desc.Scope == VariableScopeKind.BuiltinStatic)
                 {
-                    MaterializeDescriptorSlot(desc);
+                    MaterializeDescriptorSlot(desc, registerLocalName: true);
+                }
+                else if ((desc.Scope != VariableScopeKind.FunctionStatic || desc.Name.Length <= 6)
+                         && BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out _))
+                {
+                    _localNameToSlot.TryAdd(desc.Name, desc.SlotId);
                 }
 
                 if (slotProgressCallback is not null && ((i + 1) % reportStep == 0 || i + 1 == totalStatic))
@@ -49,6 +54,8 @@ public sealed partial class VariableStore
         cancellationToken.ThrowIfCancellationRequested();
 
         // 2. Ensure all 161 named built-in variables exist even when module is Empty or pruned
+        //    All built-in descriptors from module.StaticVariables were indexed into _localNameToSlot above,
+        //    so startup resolves them without constructing BytecodeModule's full static-variable name dictionary.
         int nextAutoSlotId = 0;
         foreach (BuiltinVariableSpec spec in BuiltinVariableCatalog.All)
         {
@@ -57,7 +64,7 @@ public sealed partial class VariableStore
                 continue;
             }
 
-            if (TryResolveExistingSlot(spec.Name, out int existingId))
+            if (_localNameToSlot.TryGetValue(spec.Name, out int existingId))
             {
                 // Ensure built-in specs that came from module as Constant/CharaData still get hot-ID cached & schema registered
                 if (TryGetMaterializedSlot(existingId) is null &&
@@ -87,7 +94,7 @@ public sealed partial class VariableStore
                     continue;
                 }
 
-                if (TryResolveExistingSlot(spec.Name, out int existingId))
+                if (_localNameToSlot.TryGetValue(spec.Name, out int existingId))
                 {
                     CacheHotSlotId(spec.Name, existingId);
                     continue;
@@ -107,7 +114,7 @@ public sealed partial class VariableStore
         TryGetMaterializedSlot(slotId) is not null ||
         (_module?.TryGetStaticDescriptor(slotId) is not null);
 
-    private VariableSlotStorage MaterializeDescriptorSlot(VariableSlotDescriptor desc)
+    private VariableSlotStorage MaterializeDescriptorSlot(VariableSlotDescriptor desc, bool registerLocalName = false)
     {
         if (TryGetMaterializedSlot(desc.SlotId) is { } existing)
         {
@@ -155,7 +162,7 @@ public sealed partial class VariableStore
             InitialStrValues = initialStrs,
         };
 
-        StoreSlotAt(desc.SlotId, storage, registerLocalName: false);
+        StoreSlotAt(desc.SlotId, storage, registerLocalName: registerLocalName);
 
         if (isChara)
         {

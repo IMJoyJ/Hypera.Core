@@ -34,6 +34,58 @@ public enum PrintModifierFlags : ushort
     HtmlIsland = 1 << 9,       // HTML_PRINT_ISLAND
     HtmlNoNewLine = 1 << 10,   // HTML_PRINT str, 1
     HtmlIslandDepthReg = 1 << 11, // HTML_PRINT_ISLAND str, depthExpr (stored in insn.B)
+    ConstString = 1 << 12,        // Read literal directly from StringConstants[insn.Immediate]
+    FromStrForm = 1 << 13,        // Consume formatted text directly from frame.FinishStrForm()
+}
+
+/// <summary>
+/// Signed 64-bit integer comparison predicate encoded in <see cref="Instruction.Aux"/>
+/// for <see cref="OpCode.CmpIntImm"/>, <see cref="OpCode.JumpIfCmpInt"/>, and <see cref="OpCode.JumpIfCmpImm"/>.
+/// </summary>
+public enum CmpPredicate : ushort
+{
+    Eq = 0,
+    Ne = 1,
+    Lt = 2,
+    Le = 3,
+    Gt = 4,
+    Ge = 5,
+}
+
+/// <summary>
+/// Character index source encoded in bits 2..4 of <see cref="Instruction.Aux"/> for character variable opcodes.
+/// </summary>
+public enum ImplicitCharaKind : ushort
+{
+    Reg = 0,
+    Target = 1,
+    Master = 2,
+    Player = 3,
+    Assi = 4,
+}
+
+/// <summary>
+/// Value register kind encoded in <see cref="Instruction.Aux"/> for <see cref="OpCode.FormatStr1"/>.
+/// </summary>
+public enum FormatStr1ValueKind : ushort
+{
+    Str = 0,
+    Int = 1,
+    Real = 2,
+}
+
+/// <summary>
+/// Direct console print target encoded in <see cref="Instruction.Aux"/> for <see cref="OpCode.FormatStr1"/>.
+/// </summary>
+public enum FormatStr1PrintKind : ushort
+{
+    Print = 0,
+    PrintLine = 1,
+    PrintWait = 2,
+    PrintSingle = 3,
+    PrintColumn = 4,
+    ReuseLastLine = 5,
+    HtmlPrint = 6,
 }
 
 /// <summary>
@@ -94,7 +146,7 @@ public enum AudioSubOp : ushort
 }
 
 /// <summary>
-/// Sub-operation codes encoded in <see cref="Instruction.Aux"/> for <see cref="OpCode.DataTableOp"/>.
+/// Sub-operation codes for <c>DT_*</c> built-in DataTable dispatch.
 /// </summary>
 public enum DataTableSubOp : ushort
 {
@@ -123,7 +175,7 @@ public enum DataTableSubOp : ushort
 }
 
 /// <summary>
-/// Sub-operation codes encoded in <see cref="Instruction.Aux"/> for <see cref="OpCode.XmlOp"/>.
+/// Sub-operation codes for <c>XML_*</c> built-in XML dispatch.
 /// </summary>
 public enum XmlSubOp : ushort
 {
@@ -148,7 +200,7 @@ public enum XmlSubOp : ushort
 }
 
 /// <summary>
-/// Sub-operation codes encoded in <see cref="Instruction.Aux"/> for <see cref="OpCode.MapOp"/>.
+/// Sub-operation codes for <c>MAP_*</c> built-in Map dispatch.
 /// </summary>
 public enum MapSubOp : ushort
 {
@@ -197,11 +249,58 @@ public enum InstructionTraitFlags : uint
 /// </summary>
 public static class BytecodeAbi
 {
+    public const ushort StrFormImplicitBeginBit = 1 << 14;
     public const ushort CallExpectsStringReturnBit = 0x4000;
     public const ushort CallIsMethodBit = 0x8000;
     public const ushort CallInlineTagMask = 0x3FFF;
     public const int MaxInlineBuiltinArgs = 8;
     public const int MaxInlineUserCallArgs = 7;
+
+    public static ushort PackCharaAux(ushort rankBits, ImplicitCharaKind chara) =>
+        (ushort)((rankBits & 0x3) | (((ushort)chara & 0x7) << 2));
+
+    public static ushort UnpackCharaRank(ushort aux) => (ushort)(aux & 0x3);
+
+    public static ImplicitCharaKind UnpackImplicitChara(ushort aux) =>
+        (ImplicitCharaKind)((aux >> 2) & 0x7);
+
+    public static ushort PackFormatStr1Aux(FormatStr1ValueKind valKind, bool directPrint, FormatStr1PrintKind printKind) =>
+        (ushort)(((ushort)valKind & 0x3) | (directPrint ? 0x4 : 0) | (((ushort)printKind & 0xF) << 3));
+
+    public static void UnpackFormatStr1Aux(
+        ushort aux,
+        out FormatStr1ValueKind valKind,
+        out bool directPrint,
+        out FormatStr1PrintKind printKind)
+    {
+        valKind = (FormatStr1ValueKind)(aux & 0x3);
+        directPrint = (aux & 0x4) != 0;
+        printKind = (FormatStr1PrintKind)((aux >> 3) & 0xF);
+    }
+
+    public static ushort PackAddStoreAux(VariableSlotOrigin origin, bool isPrefix, bool discardDst) =>
+        (ushort)(((ushort)origin & 0x3) | (isPrefix ? 0x4 : 0) | (discardDst ? 0x8 : 0));
+
+    public static void UnpackAddStoreAux(
+        ushort aux,
+        out VariableSlotOrigin origin,
+        out bool isPrefix,
+        out bool discardDst)
+    {
+        origin = (VariableSlotOrigin)(aux & 0x3);
+        isPrefix = (aux & 0x4) != 0;
+        discardDst = (aux & 0x8) != 0;
+    }
+
+    public static void PackInt32ToRegs(int value, out ushort lo, out ushort hi)
+    {
+        uint bits = unchecked((uint)value);
+        lo = (ushort)(bits & 0xFFFFu);
+        hi = (ushort)(bits >> 16);
+    }
+
+    public static int UnpackInt32FromRegs(ushort lo, ushort hi) =>
+        unchecked((int)((uint)lo | ((uint)hi << 16)));
 
     public static ushort PackBuiltinArgTags(ReadOnlySpan<CallArgTag> tags)
     {

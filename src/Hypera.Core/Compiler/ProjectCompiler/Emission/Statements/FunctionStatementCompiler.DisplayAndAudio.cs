@@ -72,50 +72,68 @@ public sealed partial class ErbProjectCompiler
                 static i => i == 0 ? VariableValueKind.Str : VariableValueKind.Int);
             if (args.Count == 0 || args[0] is null) return;
 
-            var mark = _emitter.MarkTempRegs();
-            ushort htmlReg = _emitter.EmitExprToStrReg(args[0]!);
             PrintModifierFlags baseFlags = isIsland ? PrintModifierFlags.HtmlIsland : PrintModifierFlags.None;
 
-            if (isIsland)
+            if (!isIsland)
             {
-                if (args.Count >= 2 && args[1] is not null)
+                if (args.Count < 2 || args[1] is null)
                 {
-                    if (args[1] is IntLiteralExpr depthLit)
-                    {
-                        int depthVal = unchecked((int)Math.Clamp(depthLit.Value, int.MinValue, int.MaxValue));
-                        _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, immediate: depthVal, aux: (ushort)baseFlags));
-                    }
-                    else
-                    {
-                        ushort depthReg = _emitter.EmitExprToIntReg(args[1]!);
-                        _module.Emit(Instruction.Reg2(OpCode.HtmlPrint, htmlReg, depthReg, aux: (ushort)(baseFlags | PrintModifierFlags.HtmlIslandDepthReg)));
-                    }
+                    _emitter.EmitPrintExpr(OpCode.HtmlPrint, args[0]!, baseFlags);
+                    return;
                 }
-                else
-                {
-                    _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, aux: (ushort)baseFlags));
-                }
-            }
-            else if (args.Count >= 2 && args[1] is not null)
-            {
+
                 if (args[1] is IntLiteralExpr lit)
                 {
                     if (lit.Value != 0) baseFlags |= PrintModifierFlags.HtmlNoNewLine;
-                    _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, aux: (ushort)baseFlags));
+                    _emitter.EmitPrintExpr(OpCode.HtmlPrint, args[0]!, baseFlags);
+                    return;
+                }
+
+                var dynMark = _emitter.MarkTempRegs();
+                ushort dynHtmlReg = _emitter.EmitExprToStrReg(args[0]!);
+                ushort optReg = _emitter.EmitExprToIntReg(args[1]!);
+                int jmpNormal = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, optReg, immediate: 0));
+                _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, dynHtmlReg, aux: (ushort)(baseFlags | PrintModifierFlags.HtmlNoNewLine)));
+                int jmpDone = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
+                _module.PatchImmediate(jmpNormal, _module.CurrentPc);
+                _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, dynHtmlReg, aux: (ushort)baseFlags));
+                _module.PatchImmediate(jmpDone, _module.CurrentPc);
+                _emitter.ReleaseTempRegs(dynMark);
+                return;
+            }
+
+            var mark = _emitter.MarkTempRegs();
+            if (args.Count >= 2 && args[1] is not null)
+            {
+                if (args[1] is IntLiteralExpr depthLit)
+                {
+                    // Literal depth occupies Instruction.Immediate; NEVER set ConstString here!
+                    ushort htmlReg = _emitter.EmitExprToStrReg(args[0]!);
+                    int depthVal = unchecked((int)Math.Clamp(depthLit.Value, int.MinValue, int.MaxValue));
+                    _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, immediate: depthVal, aux: (ushort)baseFlags));
+                }
+                else if (IsOptimizationEnabled && _emitter.TryGetStaticStrConst(args[0]!, out string constHtml))
+                {
+                    ushort depthReg = _emitter.EmitExprToIntReg(args[1]!);
+                    int strIdx = _module.InternString(constHtml);
+                    _module.Emit(Instruction.Reg2(
+                        OpCode.HtmlPrint,
+                        0,
+                        depthReg,
+                        immediate: strIdx,
+                        aux: (ushort)(baseFlags | PrintModifierFlags.HtmlIslandDepthReg | PrintModifierFlags.ConstString)));
                 }
                 else
                 {
-                    ushort optReg = _emitter.EmitExprToIntReg(args[1]!);
-                    int jmpNormal = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, optReg, immediate: 0));
-                    _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, aux: (ushort)(baseFlags | PrintModifierFlags.HtmlNoNewLine)));
-                    int jmpDone = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
-                    _module.PatchImmediate(jmpNormal, _module.CurrentPc);
-                    _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, aux: (ushort)baseFlags));
-                    _module.PatchImmediate(jmpDone, _module.CurrentPc);
+                    ushort htmlReg = _emitter.EmitExprToStrReg(args[0]!);
+                    ushort depthReg = _emitter.EmitExprToIntReg(args[1]!);
+                    _module.Emit(Instruction.Reg2(OpCode.HtmlPrint, htmlReg, depthReg, aux: (ushort)(baseFlags | PrintModifierFlags.HtmlIslandDepthReg)));
                 }
             }
             else
             {
+                // Default island depth (0) occupies Instruction.Immediate; NEVER set ConstString here!
+                ushort htmlReg = _emitter.EmitExprToStrReg(args[0]!);
                 _module.Emit(Instruction.Reg1(OpCode.HtmlPrint, htmlReg, aux: (ushort)baseFlags));
             }
 

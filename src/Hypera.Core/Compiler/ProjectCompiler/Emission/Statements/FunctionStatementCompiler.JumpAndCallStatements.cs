@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
 
@@ -296,6 +298,35 @@ public sealed partial class ErbProjectCompiler
             }
 
             StrFormExpr nameForm = ParseFormString(rawFormTarget, line, argCol, lineSpan, trimOuterSpaces: true);
+
+            if (TryStaticizeConstantCallForm(
+                    nameForm,
+                    line,
+                    rawArgs,
+                    argCol + argsOffset,
+                    lineSpan,
+                    isMethodCall: false,
+                    out UserFunctionSymbol? staticTarget,
+                    out ImmutableArray<ExprNode?> staticArgs))
+            {
+                if (isTryC)
+                {
+                    int catchGroup = _nextCatchGroupId++;
+                    int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
+                    _catchStack.Push(new CatchFrame(spec.Name, lineSpan, catchGroup, ce));
+                }
+
+                _emitter.EmitUserCall(
+                    staticTarget!.FunctionId,
+                    staticArgs,
+                    dstReturnReg: 0,
+                    expectsStr: false,
+                    isMethodCall: false,
+                    isTry: isTry,
+                    isJump: isJump);
+                return;
+            }
+
             ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
 
             if (isTryC)
@@ -313,6 +344,304 @@ public sealed partial class ErbProjectCompiler
                 isMethodCall: false,
                 isTry: isTry,
                 isJump: isJump);
+        }
+
+        private bool TryStaticizeConstantCallForm(
+            StrFormExpr nameForm,
+            PreprocessedLine line,
+            string rawArgs,
+            int argCol,
+            SourceSpan callSpan,
+            bool isMethodCall,
+            out UserFunctionSymbol? targetFn,
+            out ImmutableArray<ExprNode?> boundArgs)
+        {
+            targetFn = null;
+            boundArgs = default;
+
+            if (!IsOptimizationEnabled || !TryExtractConstantCallFormTarget(nameForm, out string targetName))
+            {
+                return false;
+            }
+
+            if (!_symbols.TryGetFunctionsByName(targetName, out IReadOnlyList<UserFunctionSymbol> defs) || defs.Count == 0)
+            {
+                return false;
+            }
+
+            // Leave #EVENT groups on CallDynamic so event dispatch and CompatiCallEvent behavior stay exact.
+            UserFunctionSymbol? primary = null;
+            for (int i = 0; i < defs.Count; i++)
+            {
+                UserFunctionSymbol candidate = defs[i];
+                if (candidate.IsEvent)
+                {
+                    return false;
+                }
+
+                if (primary is null && candidate.EventFlags == EventDirectiveFlags.None)
+                {
+                    primary = candidate;
+                }
+            }
+
+            primary ??= defs[0];
+
+            StringComparison fnCmp = (_options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!string.Equals(primary.Name, targetName, fnCmp))
+            {
+                return false;
+            }
+
+            if (primary.IsMethod != isMethodCall)
+            {
+                return false;
+            }
+
+            // CompileDynamicCallF passes expectsStr: false and writes RESULT:0; only staticize Int methods so
+            // #FUNCTIONS (Str) / #FUNCTIONF (Real) preserve exact unoptimized CALLFORMF behavior.
+            if (isMethodCall && primary.MethodReturnKind is not (null or VariableValueKind.Int))
+            {
+                return false;
+            }
+
+            // Dynamic calls never pass CallArgTag.ByRef; keep ByRef-parameter targets on CallDynamic for parity.
+            for (int i = 0; i < primary.Parameters.Count; i++)
+            {
+                if (primary.Parameters[i].TargetVariable.Variable.IsByRef)
+                {
+                    return false;
+                }
+            }
+
+            if (!TryParseAndBindConstantCallFormArgs(line, rawArgs, argCol, primary, callSpan, out boundArgs))
+            {
+                return false;
+            }
+
+            targetFn = primary;
+            return true;
+        }
+
+        private static bool TryExtractConstantCallFormTarget(StrFormExpr nameForm, out string targetName)
+        {
+            targetName = string.Empty;
+            if (nameForm.Segments.IsEmpty)
+            {
+                return false;
+            }
+
+            string raw;
+            if (nameForm.Segments.Length == 1)
+            {
+                if (nameForm.Segments[0] is not LiteralFormSegment singleLit)
+                {
+                    return false;
+                }
+
+                raw = singleLit.Text;
+            }
+            else
+            {
+                var sb = new StringBuilder();
+                for (int i = 0; i < nameForm.Segments.Length; i++)
+                {
+                    if (nameForm.Segments[i] is not LiteralFormSegment lit)
+                    {
+                        return false;
+                    }
+
+                    sb.Append(lit.Text);
+                }
+
+                raw = sb.ToString();
+            }
+
+            // Mirror EmueraEngine.InvokeDynamicCall: Trim() once, then strip at most one leading '@'.
+            string trimmed = raw.Length > 0 && (char.IsWhiteSpace(raw[0]) || char.IsWhiteSpace(raw[^1]))
+                ? raw.Trim()
+                : raw;
+            if (trimmed.Length > 0 && trimmed[0] == '@')
+            {
+                trimmed = trimmed[1..];
+            }
+
+            if (trimmed.Length == 0)
+            {
+                return false;
+            }
+
+            targetName = trimmed;
+            return true;
+        }
+
+        private bool TryParseAndBindConstantCallFormArgs(
+            PreprocessedLine line,
+            string rawArgs,
+            int argCol,
+            UserFunctionSymbol targetFn,
+            SourceSpan callSpan,
+            out ImmutableArray<ExprNode?> boundArgs)
+        {
+            boundArgs = default;
+            var scratchDiag = new DiagnosticBag();
+            List<(string Code, string Message, SourceSpan Span, ImmutableArray<string> Arguments)>? scratchMissing = null;
+            Action<string, string, SourceSpan, ImmutableArray<string>>? prevMissingHandler = _exprParser.MissingFunctionHandler;
+            _exprParser.MissingFunctionHandler = (code, msg, span, arguments) =>
+            {
+                scratchMissing ??= [];
+                scratchMissing.Add((code, msg, span, arguments));
+            };
+
+            ImmutableArray<ExprNode?> rawParsed;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(rawArgs))
+                {
+                    rawParsed = [];
+                }
+                else
+                {
+                    ImmutableArray<ErbToken> tokens = _lexer.Tokenize(rawArgs, line.FileId, _fn.FilePath, line.LineNo, argCol, scratchDiag);
+                    if (scratchDiag.ErrorCount > 0)
+                    {
+                        return false;
+                    }
+
+                    var ts = new TokenStream(tokens, callSpan);
+                    bool hasParens = ts.Match(ErbTokenKind.OpenParen);
+                    if (!hasParens)
+                    {
+                        ts.Match(ErbTokenKind.Comma);
+                    }
+
+                    var parsed = ImmutableArray.CreateBuilder<ExprNode?>();
+                    while (!ts.IsAtEnd)
+                    {
+                        if (hasParens && ts.Match(ErbTokenKind.CloseParen))
+                        {
+                            break;
+                        }
+
+                        if (ts.Current.Kind == ErbTokenKind.Comma)
+                        {
+                            parsed.Add(null);
+                            ts.Advance();
+                            continue;
+                        }
+
+                        // Parse with expectedValueKind: null to preserve exact unoptimized CALLFORM AST parsing.
+                        parsed.Add(_exprParser.ParseExpression(ts, _fn, _fn.FilePath, scratchDiag, stopAtComma: true, expectedValueKind: null));
+                        if (scratchDiag.ErrorCount > 0)
+                        {
+                            return false;
+                        }
+
+                        if (hasParens && ts.Match(ErbTokenKind.CloseParen))
+                        {
+                            break;
+                        }
+
+                        if (!ts.Match(ErbTokenKind.Comma))
+                        {
+                            break;
+                        }
+                    }
+
+                    if (!ts.IsAtEnd || scratchDiag.ErrorCount > 0)
+                    {
+                        return false;
+                    }
+
+                    rawParsed = parsed.ToImmutable();
+                }
+            }
+            finally
+            {
+                _exprParser.MissingFunctionHandler = prevMissingHandler;
+            }
+
+            ImmutableArray<ExprNode?> finalArgs = rawParsed;
+            if (targetFn.Parameters.Count > 0)
+            {
+                if (rawParsed.Length > targetFn.Parameters.Count)
+                {
+                    return false;
+                }
+
+                ImmutableArray<ExprNode?>.Builder? rewritten = null;
+                for (int i = 0; i < targetFn.Parameters.Count; i++)
+                {
+                    ParsedFunctionParameter formal = targetFn.Parameters[i];
+                    ResolvedVariable fv = formal.TargetVariable.Variable;
+                    ExprNode? actual = i < rawParsed.Length ? rawParsed[i] : null;
+
+                    if (actual is null)
+                    {
+                        if (fv.IsByRef || (!formal.HasExplicitDefault && !_options.CompatiFuncArgOptional))
+                        {
+                            return false;
+                        }
+
+                        // Keep omitted default args as null (CallArgTag.Omitted) without materializing defaults.
+                        continue;
+                    }
+
+                    if (actual.ValueKind != fv.ValueKind)
+                    {
+                        if (fv.ValueKind == VariableValueKind.Str
+                            && actual.ValueKind == VariableValueKind.Int
+                            && _options.CompatiFuncArgAutoConvert)
+                        {
+                            ExprNode convertedArg;
+                            if (actual is IntLiteralExpr constInt)
+                            {
+                                convertedArg = new StrLiteralExpr(constInt.Value.ToString(CultureInfo.InvariantCulture), actual.Span);
+                            }
+                            else if (BuiltinMethodCatalog.TryGet("TOSTR", ignoreCase: true, out BuiltinMethodSpec? toStrSpec) && toStrSpec is not null)
+                            {
+                                convertedArg = new BuiltinMethodCallExpr(toStrSpec, [actual], actual.Span);
+                            }
+                            else
+                            {
+                                return false;
+                            }
+
+                            rewritten ??= rawParsed.ToBuilder();
+                            rewritten[i] = convertedArg;
+                            continue;
+                        }
+
+                        return false;
+                    }
+                }
+
+                if (rewritten is not null)
+                {
+                    finalArgs = rewritten.MoveToImmutable();
+                }
+            }
+
+            if (scratchDiag.Count > 0)
+            {
+                foreach (Diagnostic d in scratchDiag.ToImmutableArray())
+                {
+                    _diagnostics.Add(d);
+                }
+            }
+
+            if (scratchMissing is not null && prevMissingHandler is not null)
+            {
+                foreach (var m in scratchMissing)
+                {
+                    prevMissingHandler(m.Code, m.Message, m.Span, m.Arguments);
+                }
+            }
+
+            boundArgs = finalArgs;
+            return true;
         }
 
         private void CompileCatch(SourceSpan lineSpan)

@@ -30,9 +30,7 @@ public enum OpCode : ushort
     BitNot = 0x002B,
     ShiftLeft = 0x002C,
     ShiftRight = 0x002D,
-    UnsignedShiftRight = 0x002E,
     LogicalAnd = 0x0030,
-    LogicalOr = 0x0031,
     LogicalNot = 0x0032,
     CmpEqInt = 0x0033,
     CmpNeInt = 0x0034,
@@ -40,7 +38,6 @@ public enum OpCode : ushort
     CmpLeInt = 0x0036,
     CmpGtInt = 0x0037,
     CmpGeInt = 0x0038,
-    SelectInt = 0x0039,
 
     // String & StrForm Building
     ConcatStr = 0x0040,
@@ -50,7 +47,6 @@ public enum OpCode : ushort
     CmpLeStr = 0x0044,
     CmpGtStr = 0x0045,
     CmpGeStr = 0x0046,
-    SelectStr = 0x0047,
     ToStr = 0x0048,
     ToInt = 0x0049,
     StrFormBegin = 0x004A,
@@ -59,6 +55,19 @@ public enum OpCode : ushort
     StrFormAppendStr = 0x004D,
     StrFormAppendFormatted = 0x004E,
     StrFormBuild = 0x004F,
+
+    // Immediate Arithmetic, Character 1D Immediate & Hot Superinstructions
+    AddIntImm = 0x0050,
+    SubIntImm = 0x0051,
+    MulIntImm = 0x0052,
+    CmpIntImm = 0x0053,
+    LoadCharaInt1DImm = 0x0054,
+    StoreCharaInt1DImm = 0x0055,
+    LoadCharaStr1DImm = 0x0056,
+    StoreCharaStr1DImm = 0x0057,
+    FormatStr1 = 0x0058,
+    AddStoreStaticInt1DImm = 0x0059,
+    StoreCharaInt1DImmVal = 0x005A,
 
     // Static, Character & Ref Variable Slot Load/Store
     LoadStaticInt = 0x0060,
@@ -88,12 +97,19 @@ public enum OpCode : ushort
     StoreRefInt = 0x0078,
     LoadRefStr = 0x0079,
     StoreRefStr = 0x007A,
+    LoadStaticInt1DImm = 0x007B,
+    StoreStaticInt1DImm = 0x007C,
+    LoadStaticStr1DImm = 0x007D,
+    StoreStaticStr1DImm = 0x007E,
 
-    // Register Loop Superinstructions
+    // Register Loop, Compare-Branch & String Jump-Table Superinstructions
     ForInit = 0x0080,
     ForStep = 0x0081,
     RepeatInit = 0x0082,
     RepeatStep = 0x0083,
+    JumpIfCmpInt = 0x0084,
+    JumpIfCmpImm = 0x0085,
+    JumpTableStr = 0x0086,
 
     // Control Flow, Calls & Event Dispatch
     Jump = 0x0090,
@@ -156,9 +172,6 @@ public enum OpCode : ushort
     CbgClear = 0x00EC,
 
     // Extended Subsystems & Built-in Dispatch
-    DataTableOp = 0x0100,
-    XmlOp = 0x0101,
-    MapOp = 0x0102,
     AudioOp = 0x0103,
     BuiltinCallInt = 0x0104,
     BuiltinCallStr = 0x0105,

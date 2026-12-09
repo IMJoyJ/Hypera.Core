@@ -16,8 +16,69 @@ public sealed class SourceMap
 
     public SourceMap(IEnumerable<SourceFileEntry> files, IEnumerable<SourceMapRun> runs)
     {
-        _files = files.OrderBy(static f => f.FileId).ToArray();
-        _runs = runs.OrderBy(static r => r.StartPc).ToArray();
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(runs);
+
+        SourceFileEntry[] fileArray = files.ToArray();
+        if (!IsFilesSorted(fileArray))
+        {
+            fileArray = [.. fileArray.OrderBy(static f => f.FileId)];
+        }
+
+        SourceMapRun[] runArray = runs.ToArray();
+        if (!IsRunsSorted(runArray))
+        {
+            runArray = [.. runArray.OrderBy(static r => r.StartPc)];
+        }
+
+        _files = fileArray;
+        _runs = runArray;
+    }
+
+    private SourceMap(SourceFileEntry[] ownedSortedFiles, SourceMapRun[] ownedSortedRuns)
+    {
+        _files = ownedSortedFiles;
+        _runs = ownedSortedRuns;
+    }
+
+    internal static SourceMap CreateFromOwnedArrays(SourceFileEntry[] files, SourceMapRun[] runs)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(runs);
+
+        SourceFileEntry[] sortedFiles = IsFilesSorted(files)
+            ? files
+            : [.. files.OrderBy(static f => f.FileId)];
+        SourceMapRun[] sortedRuns = IsRunsSorted(runs)
+            ? runs
+            : [.. runs.OrderBy(static r => r.StartPc)];
+        return new SourceMap(sortedFiles, sortedRuns);
+    }
+
+    private static bool IsFilesSorted(ReadOnlySpan<SourceFileEntry> files)
+    {
+        for (int i = 1; i < files.Length; i++)
+        {
+            if (files[i].FileId < files[i - 1].FileId)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsRunsSorted(ReadOnlySpan<SourceMapRun> runs)
+    {
+        for (int i = 1; i < runs.Length; i++)
+        {
+            if (runs[i].StartPc < runs[i - 1].StartPc)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static SourceMap Empty { get; } = new([], []);

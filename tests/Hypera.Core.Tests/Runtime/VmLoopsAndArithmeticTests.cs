@@ -86,7 +86,7 @@ public sealed class VmLoopsAndArithmeticTests
             b.Emit(Instruction.Reg3(OpCode.ModInt, a: 9, b: 6, c: 7));  // -2
             b.Emit(Instruction.Reg3(OpCode.AddInt, a: 10, b: 8, c: 9)); // -5
             b.Emit(Instruction.Reg2(OpCode.NegInt, a: 10, b: 10));      // +5
-            b.Emit(Instruction.Reg4(OpCode.SelectInt, a: 11, b: 5, c: 10, d: 1)); // cond=1 ? 5 : 3 => 5
+            b.Emit(Instruction.Reg3(OpCode.MulInt, a: 11, b: 5, c: 10)); // 1 * 5 => 5
             b.Emit(Instruction.Reg1(OpCode.ReturnInt, a: 11));
         }, intRegs: 16);
 

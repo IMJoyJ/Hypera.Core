@@ -5,6 +5,10 @@ namespace Hypera.Bytecode;
 
 public static partial class BytecodeVerifier
 {
+    private const ushort KnownPrintModifierMask = 0x3FFF; // PrintModifierFlags bits 0..13
+    private const ushort KnownCharaAuxMask = 0x001F;      // rankBits(0..1) | implicitChara(2..4)
+    private const ushort KnownAddStoreAuxMask = 0x000F;   // origin(0..1) | isPrefix(2) | discardDst(3)
+
     private static bool VerifyInstruction(
         FunctionDescriptor fn,
         int pc,
@@ -13,18 +17,28 @@ public static partial class BytecodeVerifier
         Instruction insn,
         int funcCount,
         ImmutableArray<long> intConsts,
-        int strConstCount,
+        ImmutableArray<string> strConsts,
+        ImmutableArray<DenseIntJumpTable> denseJumpTables,
+        ImmutableArray<SparseIntJumpTable> sparseJumpTables,
+        ImmutableArray<StringJumpTable> strJumpTables,
         HashSet<int> staticSlotIds,
-        Dictionary<int, VariableSlotDescriptor> frameLocalSlots,
+        Dictionary<int, VariableSlotDescriptor>? frameLocalSlots,
+        ref int requiredIntRegs,
+        ref int requiredStrRegs,
         out string? error)
     {
         string? localError = null;
         int intRegs = fn.IntRegisterCount;
         int strRegs = fn.StrRegisterCount;
         int intConstCount = intConsts.Length;
+        int strConstCount = strConsts.Length;
+        int maxInt = requiredIntRegs;
+        int maxStr = requiredStrRegs;
 
         bool CheckInt(ushort reg, string op)
         {
+            int needed = reg + 1;
+            if (needed > maxInt) maxInt = needed;
             if (reg < intRegs) return true;
             localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): int register {op}={reg} out of bounds (IntRegisterCount={intRegs}).";
             return false;
@@ -32,6 +46,8 @@ public static partial class BytecodeVerifier
 
         bool CheckStr(ushort reg, string op)
         {
+            int needed = reg + 1;
+            if (needed > maxStr) maxStr = needed;
             if (reg < strRegs) return true;
             localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): str register {op}={reg} out of bounds (StrRegisterCount={strRegs}).";
             return false;
@@ -41,6 +57,14 @@ public static partial class BytecodeVerifier
         {
             if (target >= fnStart && target < fnEnd) return true;
             localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): {label} target PC {target} outside function range [{fnStart}..{fnEnd}).";
+            return false;
+        }
+
+        bool CheckRelPc(int relPc, string label)
+        {
+            long target = (long)pc + relPc;
+            if (target >= fnStart && target < fnEnd) return true;
+            localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): {label} target PC {target} (rel={relPc}) outside function range [{fnStart}..{fnEnd}).";
             return false;
         }
 
@@ -70,7 +94,7 @@ public static partial class BytecodeVerifier
             var origin = (VariableSlotOrigin)aux;
             if (origin == VariableSlotOrigin.FrameLocal)
             {
-                if (frameLocalSlots.ContainsKey(slotId)) return true;
+                if (frameLocalSlots is not null && frameLocalSlots.ContainsKey(slotId)) return true;
                 localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): invalid frame-local SlotId {slotId}.";
                 return false;
             }
@@ -86,12 +110,46 @@ public static partial class BytecodeVerifier
 
         bool CheckFrameLocalSlot(int slotId, out VariableSlotDescriptor? localDesc)
         {
-            if (frameLocalSlots.TryGetValue(slotId, out localDesc)) return true;
+            if (frameLocalSlots is not null && frameLocalSlots.TryGetValue(slotId, out localDesc)) return true;
+            localDesc = null;
             localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): invalid frame-local SlotId {slotId}.";
             return false;
         }
 
+        bool CheckCmpPredicate(ushort aux)
+        {
+            if (aux <= (ushort)CmpPredicate.Ge) return true;
+            localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): invalid CmpPredicate {aux} (allowed: 0..5).";
+            return false;
+        }
+
+        bool CheckCharaAux(ushort aux, out ImplicitCharaKind chara)
+        {
+            chara = BytecodeAbi.UnpackImplicitChara(aux);
+            if ((aux & ~KnownCharaAuxMask) == 0 && (ushort)chara <= (ushort)ImplicitCharaKind.Assi)
+            {
+                return true;
+            }
+
+            localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): invalid character access Aux 0x{aux:X4} (ImplicitCharaKind={(ushort)chara}).";
+            return false;
+        }
+
+        bool CheckNonNegativeStatic1DIndex(ushort lo, ushort hi)
+        {
+            int idx0 = BytecodeAbi.UnpackInt32FromRegs(lo, hi);
+            if (idx0 >= 0) return true;
+            localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): negative immediate static 1D index {idx0}.";
+            return false;
+        }
+
         bool ok = VerifyOp();
+        if (ok)
+        {
+            requiredIntRegs = maxInt;
+            requiredStrRegs = maxStr;
+        }
+
         error = localError;
         return ok;
 
@@ -133,7 +191,21 @@ public static partial class BytecodeVerifier
                 case OpCode.NegReal:
                 case OpCode.LogicalNotReal:
                 case OpCode.GraphicsDispose:
+                case OpCode.AddIntImm:
+                case OpCode.MulIntImm:
                     return CheckInt(insn.A, "A") && CheckInt(insn.B, "B");
+
+                case OpCode.SubIntImm:
+                    if (insn.Aux > 1)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (SubIntImm): invalid Aux {insn.Aux} (expected 0 or 1).";
+                        return false;
+                    }
+
+                    return CheckInt(insn.A, "A") && CheckInt(insn.B, "B");
+
+                case OpCode.CmpIntImm:
+                    return CheckCmpPredicate(insn.Aux) && CheckInt(insn.A, "A") && CheckInt(insn.B, "B");
 
                 case OpCode.MoveStr:
                     return CheckStr(insn.A, "A") && CheckStr(insn.B, "B");
@@ -149,9 +221,7 @@ public static partial class BytecodeVerifier
                 case OpCode.BitXor:
                 case OpCode.ShiftLeft:
                 case OpCode.ShiftRight:
-                case OpCode.UnsignedShiftRight:
                 case OpCode.LogicalAnd:
-                case OpCode.LogicalOr:
                 case OpCode.CmpEqInt:
                 case OpCode.CmpNeInt:
                 case OpCode.CmpLtInt:
@@ -179,7 +249,6 @@ public static partial class BytecodeVerifier
                         && CheckInt(insn.B, "B")
                         && (insn.Aux != 1 || CheckInt(insn.C, "C"));
 
-                case OpCode.SelectInt:
                 case OpCode.GraphicsCreate:
                     return CheckInt(insn.A, "A") && CheckInt(insn.B, "B") && CheckInt(insn.C, "C") && CheckInt(insn.D, "D");
 
@@ -193,9 +262,6 @@ public static partial class BytecodeVerifier
                 case OpCode.CmpGtStr:
                 case OpCode.CmpGeStr:
                     return CheckInt(insn.A, "A") && CheckStr(insn.B, "B") && CheckStr(insn.C, "C");
-
-                case OpCode.SelectStr:
-                    return CheckStr(insn.A, "A") && CheckInt(insn.B, "B") && CheckStr(insn.C, "C") && CheckStr(insn.D, "D");
 
                 case OpCode.ToStr:
                 case OpCode.RealToStr:
@@ -239,13 +305,107 @@ public static partial class BytecodeVerifier
                     return aOk && CheckInt(insn.B, "B");
                 }
 
+                case OpCode.FormatStr1:
+                {
+                    BytecodeAbi.UnpackFormatStr1Aux(
+                        insn.Aux,
+                        out FormatStr1ValueKind valKind,
+                        out bool directPrint,
+                        out FormatStr1PrintKind printKind);
+                    if ((ushort)valKind > (ushort)FormatStr1ValueKind.Real)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): invalid FormatStr1ValueKind {(ushort)valKind}.";
+                        return false;
+                    }
+
+                    if ((ushort)printKind > (ushort)FormatStr1PrintKind.HtmlPrint)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): invalid FormatStr1PrintKind {(ushort)printKind}.";
+                        return false;
+                    }
+
+                    if (BytecodeAbi.PackFormatStr1Aux(valKind, directPrint, printKind) != insn.Aux)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): invalid reserved bits in Aux 0x{insn.Aux:X4}.";
+                        return false;
+                    }
+
+                    if (!CheckStrConst(insn.Immediate))
+                    {
+                        return false;
+                    }
+
+                    int combinedLen = strConsts[insn.Immediate]?.Length ?? 0;
+                    if (insn.C > combinedLen)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): prefix length C={insn.C} exceeds StringConstants[{insn.Immediate}].Length ({combinedLen}).";
+                        return false;
+                    }
+
+                    if ((insn.D & ~KnownPrintModifierMask) != 0)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): unknown PrintModifierFlags bits in D=0x{insn.D:X4}.";
+                        return false;
+                    }
+
+                    var printFlags = (PrintModifierFlags)insn.D;
+                    if (directPrint)
+                    {
+                        if ((printFlags & (PrintModifierFlags.ConstString | PrintModifierFlags.FromStrForm)) != 0)
+                        {
+                            localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): PrintModifierFlags ConstString/FromStrForm are not valid on FormatStr1 (D=0x{insn.D:X4}).";
+                            return false;
+                        }
+
+                        if (printKind == FormatStr1PrintKind.HtmlPrint && (printFlags & PrintModifierFlags.HtmlIsland) != 0)
+                        {
+                            localError = $"Function '{fn.Name}' PC {pc} (FormatStr1): HtmlIsland is not supported on FormatStr1 direct HtmlPrint.";
+                            return false;
+                        }
+                    }
+                    else if (!CheckStr(insn.A, "A"))
+                    {
+                        return false;
+                    }
+
+                    return valKind == FormatStr1ValueKind.Str
+                        ? CheckStr(insn.B, "B")
+                        : CheckInt(insn.B, "B");
+                }
+
                 case OpCode.StrFormBuild:
-                case OpCode.ReturnStr:
                 case OpCode.BuiltinCallStr:
                 case OpCode.PrintImg:
                     return CheckStr(insn.A, "A");
 
                 case OpCode.ReturnInt:
+                    if (insn.Aux == 0)
+                    {
+                        return CheckInt(insn.A, "A");
+                    }
+
+                    if (insn.Aux == 1)
+                    {
+                        return true;
+                    }
+
+                    localError = $"Function '{fn.Name}' PC {pc} (ReturnInt): invalid Aux {insn.Aux} (expected 0 or 1).";
+                    return false;
+
+                case OpCode.ReturnStr:
+                    if (insn.Aux == 0)
+                    {
+                        return CheckStr(insn.A, "A");
+                    }
+
+                    if (insn.Aux == 1)
+                    {
+                        return CheckStrConst(insn.Immediate);
+                    }
+
+                    localError = $"Function '{fn.Name}' PC {pc} (ReturnStr): invalid Aux {insn.Aux} (expected 0 or 1).";
+                    return false;
+
                 case OpCode.BuiltinCallInt:
                     return CheckInt(insn.A, "A");
 
@@ -261,6 +421,26 @@ public static partial class BytecodeVerifier
                 case OpCode.StoreStaticInt1D:
                     return CheckInt(insn.A, "A") && CheckInt(insn.B, "B") && CheckStaticOrLocalSlot(insn.Aux, insn.Immediate);
 
+                case OpCode.LoadStaticInt1DImm:
+                case OpCode.StoreStaticInt1DImm:
+                    return CheckInt(insn.A, "A")
+                        && CheckNonNegativeStatic1DIndex(insn.C, insn.D)
+                        && CheckStaticOrLocalSlot(insn.Aux, insn.Immediate);
+
+                case OpCode.AddStoreStaticInt1DImm:
+                {
+                    if ((insn.Aux & ~KnownAddStoreAuxMask) != 0)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (AddStoreStaticInt1DImm): invalid reserved bits in Aux 0x{insn.Aux:X4}.";
+                        return false;
+                    }
+
+                    BytecodeAbi.UnpackAddStoreAux(insn.Aux, out VariableSlotOrigin origin, out _, out bool discardDst);
+                    return (discardDst || CheckInt(insn.A, "A"))
+                        && CheckNonNegativeStatic1DIndex(insn.C, insn.D)
+                        && CheckStaticOrLocalSlot((ushort)origin, insn.Immediate);
+                }
+
                 case OpCode.LoadStaticInt2D:
                 case OpCode.StoreStaticInt2D:
                     return CheckInt(insn.A, "A") && CheckInt(insn.B, "B") && CheckInt(insn.C, "C") && CheckStaticOrLocalSlot(insn.Aux, insn.Immediate);
@@ -273,6 +453,12 @@ public static partial class BytecodeVerifier
                 case OpCode.StoreStaticStr1D:
                     return CheckStr(insn.A, "A") && CheckInt(insn.B, "B") && CheckStaticOrLocalSlot(insn.Aux, insn.Immediate);
 
+                case OpCode.LoadStaticStr1DImm:
+                case OpCode.StoreStaticStr1DImm:
+                    return CheckStr(insn.A, "A")
+                        && CheckNonNegativeStatic1DIndex(insn.C, insn.D)
+                        && CheckStaticOrLocalSlot(insn.Aux, insn.Immediate);
+
                 case OpCode.LoadStaticStr2D:
                 case OpCode.StoreStaticStr2D:
                     return CheckStr(insn.A, "A") && CheckInt(insn.B, "B") && CheckInt(insn.C, "C") && CheckStaticOrLocalSlot(insn.Aux, insn.Immediate);
@@ -283,26 +469,62 @@ public static partial class BytecodeVerifier
 
                 case OpCode.LoadCharaInt1D:
                 case OpCode.StoreCharaInt1D:
+                {
+                    if (!CheckCharaAux(insn.Aux, out ImplicitCharaKind chara)) return false;
+                    ushort rank = BytecodeAbi.UnpackCharaRank(insn.Aux);
                     return CheckInt(insn.A, "A")
-                        && CheckInt(insn.B, "B")
-                        && (insn.Aux == 1 || CheckInt(insn.C, "C"))
+                        && (chara != ImplicitCharaKind.Reg || CheckInt(insn.B, "B"))
+                        && (rank == 1 || CheckInt(insn.C, "C"))
                         && CheckStaticSlot(insn.Immediate);
+                }
+
+                case OpCode.LoadCharaInt1DImm:
+                case OpCode.StoreCharaInt1DImm:
+                {
+                    if (!CheckCharaAux(insn.Aux, out ImplicitCharaKind chara)) return false;
+                    return CheckInt(insn.A, "A")
+                        && (chara != ImplicitCharaKind.Reg || CheckInt(insn.B, "B"))
+                        && CheckStaticSlot(insn.Immediate);
+                }
+
+                case OpCode.StoreCharaInt1DImmVal:
+                {
+                    if (!CheckCharaAux(insn.Aux, out ImplicitCharaKind chara)) return false;
+                    return (chara != ImplicitCharaKind.Reg || CheckInt(insn.A, "A"))
+                        && CheckStaticSlot(insn.Immediate);
+                }
 
                 case OpCode.LoadCharaInt2D:
                 case OpCode.StoreCharaInt2D:
+                {
+                    if (!CheckCharaAux(insn.Aux, out ImplicitCharaKind chara)) return false;
                     return CheckInt(insn.A, "A")
-                        && CheckInt(insn.B, "B")
+                        && (chara != ImplicitCharaKind.Reg || CheckInt(insn.B, "B"))
                         && CheckInt(insn.C, "C")
                         && CheckInt(insn.D, "D")
                         && CheckStaticSlot(insn.Immediate);
+                }
 
                 case OpCode.LoadCharaStr1D:
                 case OpCode.StoreCharaStr1D:
+                {
+                    if (!CheckCharaAux(insn.Aux, out ImplicitCharaKind chara)) return false;
+                    ushort rank = BytecodeAbi.UnpackCharaRank(insn.Aux);
                     return CheckStr(insn.A, "A")
-                        && CheckInt(insn.B, "B")
-                        && (insn.Aux == 1 || CheckInt(insn.C, "C"))
-                        && (insn.Aux != 2 || CheckInt(insn.D, "D"))
+                        && (chara != ImplicitCharaKind.Reg || CheckInt(insn.B, "B"))
+                        && (rank == 1 || CheckInt(insn.C, "C"))
+                        && (rank != 2 || CheckInt(insn.D, "D"))
                         && CheckStaticSlot(insn.Immediate);
+                }
+
+                case OpCode.LoadCharaStr1DImm:
+                case OpCode.StoreCharaStr1DImm:
+                {
+                    if (!CheckCharaAux(insn.Aux, out ImplicitCharaKind chara)) return false;
+                    return CheckStr(insn.A, "A")
+                        && (chara != ImplicitCharaKind.Reg || CheckInt(insn.B, "B"))
+                        && CheckStaticSlot(insn.Immediate);
+                }
 
                 case OpCode.BindRefSlot:
                 {
@@ -379,30 +601,112 @@ public static partial class BytecodeVerifier
                 case OpCode.JumpIfFalse:
                     return CheckInt(insn.A, "A") && CheckPc(insn.Immediate, insn.Op.ToString());
 
+                case OpCode.JumpIfCmpInt:
+                    return CheckCmpPredicate(insn.Aux)
+                        && CheckInt(insn.A, "A")
+                        && CheckInt(insn.B, "B")
+                        && CheckPc(insn.Immediate, "JumpIfCmpInt");
+
+                case OpCode.JumpIfCmpImm:
+                    return CheckCmpPredicate(insn.Aux)
+                        && CheckInt(insn.A, "A")
+                        && CheckPc(insn.Immediate, "JumpIfCmpImm");
+
                 case OpCode.JumpTable:
                 {
                     if (!CheckInt(insn.A, "A")) return false;
-                    int tableBase = insn.Immediate;
-                    int count = insn.Aux;
-                    if (tableBase < 0 || tableBase > intConstCount || count > intConstCount - tableBase)
+                    if (insn.B != 0)
                     {
-                        localError = $"Function '{fn.Name}' PC {pc} (JumpTable): table slice [{tableBase}..+{count}) exceeds IntConstants.Length ({intConstCount}).";
+                        localError = $"Function '{fn.Name}' PC {pc} (JumpTable): unused operand B must be 0 (got {insn.B}).";
                         return false;
                     }
 
-                    for (int k = 0; k < count; k++)
+                    int tableIdx = insn.Immediate;
+                    if (insn.Aux == 0)
                     {
-                        long rawTarget = intConsts[tableBase + k];
-                        if (rawTarget < fnStart || rawTarget >= fnEnd)
+                        if ((uint)tableIdx >= (uint)denseJumpTables.Length)
                         {
-                            localError = $"Function '{fn.Name}' PC {pc} (JumpTable): entry[{k}] target PC {rawTarget} outside function range [{fnStart}..{fnEnd}).";
+                            localError = $"Function '{fn.Name}' PC {pc} (JumpTable): dense table index {tableIdx} out of bounds (Length={denseJumpTables.Length}).";
                             return false;
                         }
+
+                        DenseIntJumpTable tbl = denseJumpTables[tableIdx];
+                        if (!CheckRelPc(tbl.DefaultRelPc, "JumpTable(Dense) default"))
+                        {
+                            return false;
+                        }
+
+                        ImmutableArray<int> relTargets = tbl.RelTargets;
+                        for (int k = 0; k < relTargets.Length; k++)
+                        {
+                            if (!CheckRelPc(relTargets[k], "JumpTable(Dense) entry"))
+                            {
+                                return false;
+                            }
+                        }
+
+                        return true;
                     }
 
-                    if (insn.B > 0 && !CheckPc(insn.B, "JumpTable default"))
+                    if (insn.Aux == 1)
+                    {
+                        if ((uint)tableIdx >= (uint)sparseJumpTables.Length)
+                        {
+                            localError = $"Function '{fn.Name}' PC {pc} (JumpTable): sparse table index {tableIdx} out of bounds (Length={sparseJumpTables.Length}).";
+                            return false;
+                        }
+
+                        SparseIntJumpTable tbl = sparseJumpTables[tableIdx];
+                        if (!CheckRelPc(tbl.DefaultRelPc, "JumpTable(Sparse) default"))
+                        {
+                            return false;
+                        }
+
+                        ImmutableArray<int> relTargets = tbl.RelTargets;
+                        for (int k = 0; k < relTargets.Length; k++)
+                        {
+                            if (!CheckRelPc(relTargets[k], "JumpTable(Sparse) entry"))
+                            {
+                                return false;
+                            }
+                        }
+
+                        return true;
+                    }
+
+                    localError = $"Function '{fn.Name}' PC {pc} (JumpTable): invalid Aux {insn.Aux} (expected 0=Dense or 1=Sparse).";
+                    return false;
+                }
+
+                case OpCode.JumpTableStr:
+                {
+                    if (insn.Aux != 0)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (JumpTableStr): invalid Aux {insn.Aux} (expected 0).";
+                        return false;
+                    }
+
+                    if (!CheckStr(insn.A, "A")) return false;
+                    int tableIdx = insn.Immediate;
+                    if ((uint)tableIdx >= (uint)strJumpTables.Length)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (JumpTableStr): string table index {tableIdx} out of bounds (Length={strJumpTables.Length}).";
+                        return false;
+                    }
+
+                    StringJumpTable tbl = strJumpTables[tableIdx];
+                    if (!CheckRelPc(tbl.DefaultRelPc, "JumpTableStr default"))
                     {
                         return false;
+                    }
+
+                    ImmutableArray<int> relTargets = tbl.RelTargets;
+                    for (int k = 0; k < relTargets.Length; k++)
+                    {
+                        if (!CheckRelPc(relTargets[k], "JumpTableStr entry"))
+                        {
+                            return false;
+                        }
                     }
 
                     return true;
@@ -417,7 +721,7 @@ public static partial class BytecodeVerifier
                         return false;
                     }
 
-                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, out localError);
+                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
                 }
 
                 case OpCode.TryCall:
@@ -429,7 +733,7 @@ public static partial class BytecodeVerifier
                         return false;
                     }
 
-                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, out localError);
+                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
                 }
 
                 case OpCode.CallDynamic:
@@ -437,12 +741,51 @@ public static partial class BytecodeVerifier
                 {
                     ushort nameStrReg = (ushort)(insn.Immediate & 0xFFFF);
                     if (!CheckStr(nameStrReg, "Immediate(nameStrReg)")) return false;
-                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, out localError);
+                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
                 }
 
                 case OpCode.CallEventGroup:
                 case OpCode.CallSharpPlugin:
                     return (uint)insn.Immediate < (uint)strConstCount || CheckStr(insn.A, "A");
+
+                case OpCode.Print:
+                case OpCode.PrintLine:
+                case OpCode.PrintWait:
+                case OpCode.PrintSingle:
+                case OpCode.PrintColumn:
+                case OpCode.ReuseLastLine:
+                case OpCode.HtmlPrint:
+                {
+                    if ((insn.Aux & ~KnownPrintModifierMask) != 0)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): unknown PrintModifierFlags bits in Aux=0x{insn.Aux:X4}.";
+                        return false;
+                    }
+
+                    var flags = (PrintModifierFlags)insn.Aux;
+                    bool isConst = (flags & PrintModifierFlags.ConstString) != 0;
+                    bool isFromStrForm = (flags & PrintModifierFlags.FromStrForm) != 0;
+                    if (isConst && isFromStrForm)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): ConstString and FromStrForm flags are mutually exclusive.";
+                        return false;
+                    }
+
+                    if (isConst)
+                    {
+                        if (insn.Op == OpCode.HtmlPrint
+                            && (flags & PrintModifierFlags.HtmlIsland) != 0
+                            && (flags & PrintModifierFlags.HtmlIslandDepthReg) == 0)
+                        {
+                            localError = $"Function '{fn.Name}' PC {pc} (HtmlPrint): ConstString cannot be combined with literal-depth HtmlIsland (requires HtmlIslandDepthReg).";
+                            return false;
+                        }
+
+                        return CheckStrConst(insn.Immediate);
+                    }
+
+                    return true;
+                }
 
                 case OpCode.PrintButton:
                     return CheckStr(insn.A, "A")
@@ -466,15 +809,8 @@ public static partial class BytecodeVerifier
                     return (insn.Aux & 1) == 0 || CheckInt(insn.A, "A");
 
                 case OpCode.WaitInput:
-                case OpCode.Print:
-                case OpCode.PrintLine:
-                case OpCode.PrintWait:
-                case OpCode.PrintSingle:
-                case OpCode.PrintColumn:
                 case OpCode.DrawLine:
                 case OpCode.ClearLine:
-                case OpCode.ReuseLastLine:
-                case OpCode.HtmlPrint:
                 case OpCode.PrintShape:
                 case OpCode.SetAlignment:
                 case OpCode.SetFont:
@@ -483,9 +819,6 @@ public static partial class BytecodeVerifier
                 case OpCode.GraphicsDrawRect:
                 case OpCode.GraphicsCompose:
                 case OpCode.SpriteCreate:
-                case OpCode.DataTableOp:
-                case OpCode.XmlOp:
-                case OpCode.MapOp:
                 case OpCode.AudioOp:
                 case OpCode.BuiltinInstruction:
                     return true;
@@ -503,6 +836,8 @@ public static partial class BytecodeVerifier
         Instruction insn,
         int intRegs,
         int strRegs,
+        ref int maxInt,
+        ref int maxStr,
         out string? error)
     {
         error = null;
@@ -511,16 +846,23 @@ public static partial class BytecodeVerifier
 
         if (isMethod)
         {
-            if (expectsStr && insn.A >= strRegs)
+            if (expectsStr)
             {
-                error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): method str return register A={insn.A} out of bounds (StrRegisterCount={strRegs}).";
-                return false;
+                if (insn.A + 1 > maxStr) maxStr = insn.A + 1;
+                if (insn.A >= strRegs)
+                {
+                    error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): method str return register A={insn.A} out of bounds (StrRegisterCount={strRegs}).";
+                    return false;
+                }
             }
-
-            if (!expectsStr && insn.A >= intRegs)
+            else
             {
-                error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): method int return register A={insn.A} out of bounds (IntRegisterCount={intRegs}).";
-                return false;
+                if (insn.A + 1 > maxInt) maxInt = insn.A + 1;
+                if (insn.A >= intRegs)
+                {
+                    error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): method int return register A={insn.A} out of bounds (IntRegisterCount={intRegs}).";
+                    return false;
+                }
             }
         }
 
@@ -532,6 +874,7 @@ public static partial class BytecodeVerifier
             if (tag is CallArgTag.Int or CallArgTag.ByRef)
             {
                 int r = insn.B + i;
+                if (r + 1 > maxInt) maxInt = r + 1;
                 if (r >= intRegs)
                 {
                     error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): call int arg register {r} out of bounds (IntRegisterCount={intRegs}).";
@@ -541,6 +884,7 @@ public static partial class BytecodeVerifier
             else if (tag == CallArgTag.Str)
             {
                 int r = insn.C + i;
+                if (r + 1 > maxStr) maxStr = r + 1;
                 if (r >= strRegs)
                 {
                     error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): call str arg register {r} out of bounds (StrRegisterCount={strRegs}).";

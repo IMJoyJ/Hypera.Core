@@ -131,7 +131,7 @@ public sealed class SubsystemsAndStringOpsTests
             b.Emit(Instruction.Reg1(OpCode.LoadStrConst, a: 1, immediate: xpathConst));
             b.Emit(Instruction.Reg1(OpCode.LoadStrConst, a: 2, immediate: newValConst));
             ushort tags = BytecodeAbi.PackBuiltinArgTags([CallArgTag.ByRef, CallArgTag.Str, CallArgTag.Str]);
-            b.Emit(Instruction.Reg4(OpCode.XmlOp, a: 3, b: 0, c: 0, d: 3, immediate: (int)XmlSubOp.Set, aux: tags));
+            b.Emit(Instruction.Reg4(OpCode.BuiltinCallInt, a: 3, b: 0, c: 0, d: 3, immediate: (int)BuiltinMethodKind.XML_SET, aux: tags));
             b.Emit(Instruction.Reg1(OpCode.ReturnInt, a: 3));
         });
 

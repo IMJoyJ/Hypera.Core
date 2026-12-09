@@ -213,21 +213,52 @@ public sealed partial class RuntimeDynamicCompiler
         string baseName,
         VariableValueKind valKind)
     {
-        if (!module.TryResolveStaticSlotId($"{baseName}@{fnName}", out int slotId) ||
-            module.TryGetStaticDescriptor(slotId) is not { } desc)
+        if (module.TryResolveStaticSlotId($"{baseName}@{fnName}", out int slotId) &&
+            module.TryGetStaticDescriptor(slotId) is { } desc)
+        {
+            return new ResolvedVariable
+            {
+                SlotId = desc.SlotId,
+                Name = baseName,
+                OwnerFunctionName = fnName,
+                ValueKind = valKind,
+                Scope = VariableScopeKind.FunctionStatic,
+                ArrayRank = 1,
+                Dimensions = desc.Dimensions,
+            };
+        }
+
+        int defaultSize = GetDefaultFunctionStaticSize(module, baseName);
+        if (defaultSize <= 0)
         {
             return null;
         }
 
         return new ResolvedVariable
         {
-            SlotId = desc.SlotId,
+            SlotId = -1,
             Name = baseName,
             OwnerFunctionName = fnName,
             ValueKind = valKind,
             Scope = VariableScopeKind.FunctionStatic,
             ArrayRank = 1,
-            Dimensions = desc.Dimensions,
+            Dimensions = [defaultSize],
         };
+    }
+
+    private static int GetDefaultFunctionStaticSize(BytecodeModule module, string baseName)
+    {
+        StringComparison cmp = module.CompilerOptions.IgnoreCase
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        FunctionStaticDefaultSizes defaults = module.DefaultFunctionStaticSizes;
+
+        if (baseName.Equals("LOCAL", cmp)) return defaults.Local;
+        if (baseName.Equals("LOCALS", cmp)) return defaults.Locals;
+        if (baseName.Equals("ARG", cmp)) return defaults.Arg;
+        if (baseName.Equals("ARGS", cmp)) return defaults.Args;
+        if (module.CompilerOptions.SkiaRealNumericProfile && baseName.Equals("LOCALF", cmp)) return defaults.Localf;
+        if (module.CompilerOptions.SkiaRealNumericProfile && baseName.Equals("ARGF", cmp)) return defaults.Argf;
+        return 0;
     }
 }

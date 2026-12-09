@@ -95,11 +95,23 @@ public sealed class ExpressionsAndStrFormTests
 
         ExecutedRun run = CompilerTestHarness.CompileAndRunVfs(vfs, options: options, external: ext, gameData: gd);
 
-        // Verify emitted bytecode uses StrFormBegin .. StrFormBuild opcodes!
-        var ops = run.Compilation.Module.Instructions.Select(i => i.Op).ToList();
-        Assert.Contains(OpCode.StrFormBegin, ops);
-        Assert.Contains(OpCode.StrFormAppendFormatted, ops);
-        Assert.Contains(OpCode.StrFormBuild, ops);
+        // Under default DebugOptimized (HEB v4), StrFormBegin/StrFormBuild fold into implicit-begin StrFormAppend* + FromStrForm.
+        var insns = run.Compilation.Module.Instructions;
+        Assert.Contains(insns, static i => i.Op == OpCode.StrFormAppendFormatted);
+        Assert.Contains(insns, static i => i.Op is OpCode.StrFormAppendLiteral or OpCode.StrFormAppendInt or OpCode.StrFormAppendStr or OpCode.StrFormAppendFormatted
+            && i.Aux != 0xFFFE
+            && (i.Aux & BytecodeAbi.StrFormImplicitBeginBit) != 0);
+        Assert.Contains(insns, static i => i.Op == OpCode.PrintLine && ((PrintModifierFlags)i.Aux & PrintModifierFlags.FromStrForm) != 0);
+
+        // Under DebugUnoptimized, explicit StrFormBegin .. StrFormBuild opcodes are preserved verbatim.
+        CompilationResult unopt = CompilerTestHarness.Compile(
+            vfs,
+            options: options with { OptimizationProfile = BytecodeOptimizationProfile.DebugUnoptimized },
+            external: ext);
+        var unoptOps = unopt.Module.Instructions.Select(static i => i.Op).ToList();
+        Assert.Contains(OpCode.StrFormBegin, unoptOps);
+        Assert.Contains(OpCode.StrFormAppendFormatted, unoptOps);
+        Assert.Contains(OpCode.StrFormBuild, unoptOps);
 
         Assert.Equal("[Hi   |   42]", run.PrintedLines[0]);
         Assert.Equal("Big(42)", run.PrintedLines[1]);

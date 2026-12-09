@@ -581,10 +581,15 @@ public sealed partial class EmueraEngine : IDisposable
         var locations = new List<SourceLocation>(_callStack.Count);
         for (int i = _callStack.Count - 1; i >= 0; i--)
         {
-            int pc = Math.Max(0, _callStack[i].ProgramCounter - 1);
+            CallFrame frame = _callStack[i];
+            int pc = Math.Max(0, frame.ProgramCounter - 1);
             if (Module.SourceMap.TryLookup(pc, out SourceLocation loc))
             {
                 locations.Add(loc);
+            }
+            else if (TryResolveFunctionHeaderLocation(frame, out SourceLocation headerLoc))
+            {
+                locations.Add(headerLoc);
             }
         }
 
@@ -594,15 +599,54 @@ public sealed partial class EmueraEngine : IDisposable
     private string ResolveCurrentSourceFile()
     {
         if (_callStack.Count == 0) return string.Empty;
-        int pc = Math.Max(0, _callStack[^1].ProgramCounter - 1);
-        return Module.SourceMap.TryLookup(pc, out SourceLocation loc) ? loc.DisplayName : string.Empty;
+        CallFrame frame = _callStack[^1];
+        int pc = Math.Max(0, frame.ProgramCounter - 1);
+        if (Module.SourceMap.TryLookup(pc, out SourceLocation loc))
+        {
+            return loc.DisplayName;
+        }
+
+        return TryResolveFunctionHeaderLocation(frame, out SourceLocation headerLoc)
+            ? headerLoc.DisplayName
+            : string.Empty;
     }
 
     private long ResolveCurrentSourceLine()
     {
         if (_callStack.Count == 0) return 0L;
-        int pc = Math.Max(0, _callStack[^1].ProgramCounter - 1);
-        return Module.SourceMap.TryLookup(pc, out SourceLocation loc) ? loc.LineNo : 0L;
+        CallFrame frame = _callStack[^1];
+        int pc = Math.Max(0, frame.ProgramCounter - 1);
+        if (Module.SourceMap.TryLookup(pc, out SourceLocation loc))
+        {
+            return loc.LineNo;
+        }
+
+        return TryResolveFunctionHeaderLocation(frame, out SourceLocation headerLoc)
+            ? headerLoc.LineNo
+            : 0L;
+    }
+
+    private bool TryResolveFunctionHeaderLocation(CallFrame frame, out SourceLocation location)
+    {
+        if (Module.TryGetFunctionById(frame.FunctionId, out FunctionDescriptor? fd)
+            && fd is not null
+            && (fd.HeaderFileId >= 0 || fd.HeaderLineNo > 0))
+        {
+            if (fd.HeaderFileId >= 0 && Module.SourceMap.TryGetFile(fd.HeaderFileId, out SourceFileEntry file))
+            {
+                location = new SourceLocation(file.FileId, file.VirtualPath, file.DisplayName, fd.HeaderLineNo);
+                return true;
+            }
+
+            if (fd.HeaderLineNo > 0)
+            {
+                location = new SourceLocation(fd.HeaderFileId, string.Empty, string.Empty, fd.HeaderLineNo);
+                return true;
+            }
+        }
+
+        location = default;
+        return false;
     }
 
     internal void EmitSnapshotInternal(DisplayFrameReason reason = DisplayFrameReason.Manual)

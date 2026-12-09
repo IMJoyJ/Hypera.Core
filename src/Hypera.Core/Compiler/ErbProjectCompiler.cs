@@ -23,22 +23,24 @@ public sealed record CompilationResult(
     public void ApplyStaticInitializers(VariableStore store)
     {
         ArgumentNullException.ThrowIfNull(store);
-        foreach (ResolvedVariable rv in Symbols.StaticVariables)
+        foreach (VariableSlotDescriptor desc in Module.StaticVariables)
         {
-            if (rv.IsCharaData || rv.SlotId < 0)
+            if (desc.IsCharaData || desc.SlotId < 0)
             {
                 continue;
             }
 
-            if (rv.ValueKind is VariableValueKind.Int or VariableValueKind.Real && !rv.DefaultIntValues.IsEmpty)
+            if (desc.ValueKind is VariableValueKind.Int or VariableValueKind.Real
+                && !desc.DefaultIntValues.IsDefaultOrEmpty)
             {
-                VariableSlotStorage slot = store.GetSlotOrThrow(rv.SlotId);
-                slot.ApplyInitialIntValues([.. rv.DefaultIntValues]);
+                VariableSlotStorage slot = store.GetSlotOrThrow(desc.SlotId);
+                slot.ApplyInitialIntValues([.. desc.DefaultIntValues]);
             }
-            else if (rv.ValueKind == VariableValueKind.Str && !rv.DefaultStrValues.IsEmpty)
+            else if (desc.ValueKind == VariableValueKind.Str
+                && !desc.DefaultStrValues.IsDefaultOrEmpty)
             {
-                VariableSlotStorage slot = store.GetSlotOrThrow(rv.SlotId);
-                slot.ApplyInitialStrValues([.. rv.DefaultStrValues]);
+                VariableSlotStorage slot = store.GetSlotOrThrow(desc.SlotId);
+                slot.ApplyInitialStrValues([.. desc.DefaultStrValues]);
             }
         }
     }
@@ -264,30 +266,30 @@ public sealed partial class ErbProjectCompiler
         ImmutableArray<Instruction> instructions = moduleBuilder.ToInstructionArray();
         ImmutableArray<long> intConsts = moduleBuilder.ToIntConstantArray();
         ImmutableArray<string> strConsts = moduleBuilder.ToStringConstantArray();
+        ImmutableArray<DenseIntJumpTable> denseJumpTables = moduleBuilder.ToDenseIntJumpTableArray();
+        ImmutableArray<SparseIntJumpTable> sparseJumpTables = moduleBuilder.ToSparseIntJumpTableArray();
+        ImmutableArray<StringJumpTable> strJumpTables = moduleBuilder.ToStringJumpTableArray();
         ImmutableArray<FunctionDescriptor> functions = [.. descriptorsById];
         ImmutableArray<EventFunctionGroup> eventGroups = symbols.BuildEventGroups();
         ImmutableArray<VariableSlotDescriptor> staticVars = [.. symbols.StaticVariables.Select(static v => v.ToDescriptor())];
         ImmutableArray<string> definedMacros = [.. symbols.Macros.Keys];
 
-        var module = new BytecodeModule
-        {
-            Header = BytecodeModuleHeader.Create(
-                (uint)instructions.Length,
-                (uint)functions.Length,
-                (uint)intConsts.Length,
-                (uint)strConsts.Length,
-                (uint)staticVars.Length),
-            CompilerOptions = _options,
-            ReplaceConfig = external.ReplaceConfig,
-            Instructions = instructions,
-            IntConstants = intConsts,
-            StringConstants = strConsts,
-            Functions = functions,
-            EventGroups = eventGroups,
-            StaticVariables = staticVars,
-            DefinedMacros = definedMacros,
-            SourceMap = moduleBuilder.SourceMap.Build(),
-        };
+        BytecodeModule module = BytecodePostLinkOptimizer.BuildOptimizedModule(
+            _options,
+            external,
+            symbols,
+            diagnostics,
+            instructions,
+            intConsts,
+            strConsts,
+            functions,
+            eventGroups,
+            staticVars,
+            definedMacros,
+            moduleBuilder.SourceMap.Build(),
+            denseJumpTables,
+            sparseJumpTables,
+            strJumpTables);
 
         return new CompilationResult(module, symbols, diagnostics.ToImmutableArray());
     }

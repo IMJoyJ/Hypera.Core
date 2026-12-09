@@ -10,102 +10,6 @@ public sealed partial class ErbProjectCompiler
     {
         private void CompileStandardPrintInstruction(BuiltinInstructionSpec spec, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
-            var mark = _emitter.MarkTempRegs();
-            ushort strReg;
-
-            switch (spec.ArgPattern)
-            {
-                case InstructionArgumentPattern.RawStringNullable:
-                    strReg = _emitter.AllocateStrReg();
-                    _emitter.EmitLoadStrLiteral(strReg, argSpan.ToString());
-                    break;
-
-                case InstructionArgumentPattern.FormStringNullable:
-                {
-                    StrFormExpr form = ParseFormString(argSpan.ToString(), line, argCol, lineSpan);
-                    strReg = _emitter.EmitExprToStrReg(form);
-                    break;
-                }
-
-                case InstructionArgumentPattern.StrExpr:
-                {
-                    ReadOnlySpan<char> strippedStrArg = StripComment(argSpan);
-                    if (strippedStrArg.IsEmpty)
-                    {
-                        strReg = _emitter.AllocateStrReg();
-                        _emitter.EmitLoadStrLiteral(strReg, string.Empty);
-                    }
-                    else
-                    {
-                        ExprNode expr = ParseSingleStrArg(spec.Name, line, strippedStrArg, argCol, lineSpan);
-                        ushort rawReg = _emitter.EmitExprToStrReg(expr);
-                        if (spec.Name.Contains("FORMS", StringComparison.OrdinalIgnoreCase))
-                        {
-                            strReg = _emitter.AllocateStrReg();
-                            _module.Emit(Instruction.Reg2(OpCode.DynamicEvalStrForm, strReg, rawReg));
-                        }
-                        else
-                        {
-                            strReg = rawReg;
-                        }
-                    }
-
-                    break;
-                }
-
-                case InstructionArgumentPattern.PrintV:
-                {
-                    strReg = _emitter.AllocateStrReg();
-                    if (argSpan.IsEmpty)
-                    {
-                        _emitter.EmitLoadStrLiteral(strReg, string.Empty);
-                    }
-                    else
-                    {
-                        TokenStream stream = MakeStream(argSpan.ToString(), line, argCol, lineSpan, LexModeFlags.AnalyzePrintV);
-                        _module.Emit(Instruction.Reg1(OpCode.StrFormBegin, strReg));
-                        while (!stream.IsAtEnd)
-                        {
-                            if (stream.Match(ErbTokenKind.Comma))
-                            {
-                                continue;
-                            }
-
-                            ExprNode item = _exprParser.ParseExpression(stream, _fn, _fn.FilePath, _diagnostics, stopAtComma: true);
-                            if (item.ValueKind == VariableValueKind.Str)
-                            {
-                                ushort r = _emitter.EmitExprToStrReg(item);
-                                _module.Emit(Instruction.Reg1(OpCode.StrFormAppendStr, r));
-                            }
-                            else if (item.ValueKind == VariableValueKind.Real)
-                            {
-                                ushort r = _emitter.EmitExprToIntReg(item);
-                                _module.Emit(Instruction.Reg1(OpCode.StrFormAppendReal, r));
-                            }
-                            else
-                            {
-                                ushort r = _emitter.EmitExprToIntReg(item);
-                                _module.Emit(Instruction.Reg1(OpCode.StrFormAppendInt, r));
-                            }
-
-                            if (!stream.Match(ErbTokenKind.Comma))
-                            {
-                                break;
-                            }
-                        }
-
-                        _module.Emit(Instruction.Reg1(OpCode.StrFormBuild, strReg));
-                    }
-
-                    break;
-                }
-
-                default:
-                    strReg = _emitter.AllocateStrReg();
-                    _emitter.EmitLoadStrLiteral(strReg, argSpan.ToString());
-                    break;
-            }
-
             PrintModifierFlags flags = spec.PrintFlags;
             OpCode op;
             if ((flags & PrintModifierFlags.SingleLine) != 0)
@@ -132,8 +36,121 @@ public sealed partial class ErbProjectCompiler
                 op = OpCode.Print;
             }
 
-            _module.Emit(Instruction.Reg1(op, strReg, aux: (ushort)flags));
-            _emitter.ReleaseTempRegs(mark);
+            switch (spec.ArgPattern)
+            {
+                case InstructionArgumentPattern.RawStringNullable:
+                    _emitter.EmitPrintExpr(op, new StrLiteralExpr(argSpan.ToString(), lineSpan), flags);
+                    return;
+
+                case InstructionArgumentPattern.FormStringNullable:
+                {
+                    StrFormExpr form = ParseFormString(argSpan.ToString(), line, argCol, lineSpan);
+                    _emitter.EmitPrintExpr(op, form, flags);
+                    return;
+                }
+
+                case InstructionArgumentPattern.StrExpr:
+                {
+                    ReadOnlySpan<char> strippedStrArg = StripComment(argSpan);
+                    if (strippedStrArg.IsEmpty)
+                    {
+                        _emitter.EmitPrintExpr(op, new StrLiteralExpr(string.Empty, lineSpan), flags);
+                        return;
+                    }
+
+                    ExprNode expr = ParseSingleStrArg(spec.Name, line, strippedStrArg, argCol, lineSpan);
+                    if (spec.Name.Contains("FORMS", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var mark = _emitter.MarkTempRegs();
+                        ushort rawReg = _emitter.EmitExprToStrReg(expr);
+                        ushort strReg = _emitter.AllocateStrReg();
+                        _module.Emit(Instruction.Reg2(OpCode.DynamicEvalStrForm, strReg, rawReg));
+                        _module.Emit(Instruction.Reg1(op, strReg, aux: (ushort)flags));
+                        _emitter.ReleaseTempRegs(mark);
+                    }
+                    else
+                    {
+                        _emitter.EmitPrintExpr(op, expr, flags);
+                    }
+
+                    return;
+                }
+
+                case InstructionArgumentPattern.PrintV:
+                {
+                    if (argSpan.IsEmpty)
+                    {
+                        _emitter.EmitPrintExpr(op, new StrLiteralExpr(string.Empty, lineSpan), flags);
+                        return;
+                    }
+
+                    TokenStream stream = MakeStream(argSpan.ToString(), line, argCol, lineSpan, LexModeFlags.AnalyzePrintV);
+                    var items = new List<ExprNode>(4);
+                    while (!stream.IsAtEnd)
+                    {
+                        if (stream.Match(ErbTokenKind.Comma))
+                        {
+                            continue;
+                        }
+
+                        items.Add(_exprParser.ParseExpression(stream, _fn, _fn.FilePath, _diagnostics, stopAtComma: true));
+                        if (!stream.Match(ErbTokenKind.Comma))
+                        {
+                            break;
+                        }
+                    }
+
+                    if (IsOptimizationEnabled)
+                    {
+                        if (items.Count == 0)
+                        {
+                            _emitter.EmitPrintExpr(op, new StrLiteralExpr(string.Empty, lineSpan), flags);
+                            return;
+                        }
+
+                        var segments = new CompiledFormSegment[items.Count];
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            segments[i] = new ValueFormSegment(items[i], Width: null, LeftAlign: false, items[i].Span);
+                        }
+
+                        var printVForm = new StrFormExpr([.. segments], lineSpan);
+                        _emitter.EmitPrintExpr(op, printVForm, flags);
+                        return;
+                    }
+
+                    var unoptMark = _emitter.MarkTempRegs();
+                    ushort unoptReg = _emitter.AllocateStrReg();
+                    _module.Emit(Instruction.Reg1(OpCode.StrFormBegin, unoptReg));
+                    foreach (ExprNode item in items)
+                    {
+                        if (item.ValueKind == VariableValueKind.Str)
+                        {
+                            ushort r = _emitter.EmitExprToStrReg(item);
+                            _module.Emit(Instruction.Reg1(OpCode.StrFormAppendStr, r));
+                        }
+                        else if (item.ValueKind == VariableValueKind.Real)
+                        {
+                            ushort r = _emitter.EmitExprToIntReg(item);
+                            _module.Emit(Instruction.Reg1(OpCode.StrFormAppendReal, r));
+                        }
+                        else
+                        {
+                            ushort r = _emitter.EmitExprToIntReg(item);
+                            _module.Emit(Instruction.Reg1(OpCode.StrFormAppendInt, r));
+                        }
+                    }
+
+                    _module.Emit(Instruction.Reg1(OpCode.StrFormBuild, unoptReg));
+                    _module.Emit(Instruction.Reg1(op, unoptReg, aux: (ushort)flags));
+                    _emitter.ReleaseTempRegs(unoptMark);
+                    return;
+                }
+
+                default:
+                    _emitter.EmitPrintExpr(op, new StrLiteralExpr(argSpan.ToString(), lineSpan), flags);
+                    return;
+            }
         }
 
         private void CompilePrintOrStrDataBlock(
@@ -321,15 +338,30 @@ public sealed partial class ErbProjectCompiler
                 _emitter.EmitVariableStoreInt(targetVar, choiceReg);
             }
 
-            int tableBase = _module.ReserveJumpTable(entries.Count);
-            _module.Emit(Instruction.Reg1(OpCode.JumpTable, choiceReg, immediate: tableBase, aux: (ushort)entries.Count));
+            bool optimize = IsOptimizationEnabled;
+            bool emitJumpTable = !optimize || entries.Count > 1;
+            int jumpTableInsnPc = -1;
+            int[]? branchRelTargets = null;
+            if (emitJumpTable)
+            {
+                branchRelTargets = new int[entries.Count];
+                jumpTableInsnPc = _module.Emit(Instruction.Reg1(OpCode.JumpTable, choiceReg, immediate: 0, aux: 0));
+            }
 
-            var endJumps = new List<int>(entries.Count);
+            var endJumps = new List<int>(optimize ? Math.Max(0, entries.Count - 1) : entries.Count);
             PrintModifierFlags itemPrintFlags = openSpec.PrintFlags & (PrintModifierFlags.DefaultColor | PrintModifierFlags.ForceKana);
+            bool hasTailWait = (openSpec.PrintFlags & (PrintModifierFlags.WaitInput | PrintModifierFlags.NoNewLineWait)) != 0;
+            bool hasTailNewLine = (openSpec.PrintFlags & PrintModifierFlags.NewLine) != 0;
+            PrintModifierFlags tailWaitFlags = openSpec.PrintFlags & (PrintModifierFlags.NewLine | PrintModifierFlags.WaitInput | PrintModifierFlags.NoNewLineWait);
+            bool mergeTailPrint = optimize && !isStrData && (hasTailWait || hasTailNewLine);
 
             for (int eIdx = 0; eIdx < entries.Count; eIdx++)
             {
-                _module.PatchJumpTableEntry(tableBase, eIdx, _module.CurrentPc);
+                if (emitJumpTable)
+                {
+                    branchRelTargets![eIdx] = _module.CurrentPc - jumpTableInsnPc;
+                }
+
                 var linesInEntry = entries[eIdx];
 
                 if (isStrData)
@@ -355,18 +387,36 @@ public sealed partial class ErbProjectCompiler
                     else
                     {
                         ushort outReg = _emitter.AllocateStrReg();
-                        if (linesInEntry.Count == 1)
+                        if (linesInEntry.Count == 0)
+                        {
+                            _emitter.EmitLoadStrLiteral(outReg, string.Empty);
+                        }
+                        else if (linesInEntry.Count == 1)
                         {
                             _emitter.EmitStrExprInto(linesInEntry[0].Expr, outReg);
                         }
                         else
                         {
-                            _module.Emit(Instruction.Reg1(OpCode.StrFormBegin, outReg));
+                            if (!optimize)
+                            {
+                                _module.Emit(Instruction.Reg1(OpCode.StrFormBegin, outReg));
+                            }
+
                             int nlIdx = _module.InternString("\n");
                             for (int k = 0; k < linesInEntry.Count; k++)
                             {
-                                ushort lr = _emitter.EmitExprToStrReg(linesInEntry[k].Expr);
-                                _module.Emit(Instruction.Reg1(OpCode.StrFormAppendStr, lr));
+                                ushort appendAux = (optimize && k == 0) ? BytecodeAbi.StrFormImplicitBeginBit : (ushort)0;
+                                if (optimize && _emitter.TryGetStaticStrConst(linesInEntry[k].Expr, out string lineConst))
+                                {
+                                    int lineIdx = _module.InternString(lineConst);
+                                    _module.Emit(Instruction.Reg1(OpCode.StrFormAppendLiteral, outReg, lineIdx, aux: appendAux));
+                                }
+                                else
+                                {
+                                    ushort lr = _emitter.EmitExprToStrReg(linesInEntry[k].Expr);
+                                    _module.Emit(Instruction.Reg1(OpCode.StrFormAppendStr, lr, aux: appendAux));
+                                }
+
                                 if (k + 1 < linesInEntry.Count)
                                 {
                                     _module.Emit(Instruction.Reg1(OpCode.StrFormAppendLiteral, outReg, nlIdx));
@@ -382,6 +432,21 @@ public sealed partial class ErbProjectCompiler
                         }
                     }
                 }
+                else if (linesInEntry.Count == 0)
+                {
+                    if (mergeTailPrint)
+                    {
+                        int emptyIdx = _module.InternString(string.Empty);
+                        if (hasTailWait)
+                        {
+                            _module.Emit(Instruction.Simple(OpCode.PrintWait, emptyIdx, aux: (ushort)(tailWaitFlags | PrintModifierFlags.ConstString)));
+                        }
+                        else
+                        {
+                            _module.Emit(Instruction.Simple(OpCode.PrintLine, emptyIdx, aux: (ushort)(PrintModifierFlags.NewLine | PrintModifierFlags.ConstString)));
+                        }
+                    }
+                }
                 else
                 {
                     for (int k = 0; k < linesInEntry.Count; k++)
@@ -394,32 +459,64 @@ public sealed partial class ErbProjectCompiler
                             break;
                         }
 
-                        ushort lr = _emitter.EmitExprToStrReg(linesInEntry[k].Expr);
                         bool hasIntermediateNewLine = k + 1 < linesInEntry.Count;
-                        OpCode pOp = hasIntermediateNewLine ? OpCode.PrintLine : OpCode.Print;
-                        PrintModifierFlags pf = hasIntermediateNewLine ? (itemPrintFlags | PrintModifierFlags.NewLine) : itemPrintFlags;
-                        _module.Emit(Instruction.Reg1(pOp, lr, aux: (ushort)pf));
+                        OpCode pOp;
+                        PrintModifierFlags pf;
+                        if (hasIntermediateNewLine)
+                        {
+                            pOp = OpCode.PrintLine;
+                            pf = itemPrintFlags | PrintModifierFlags.NewLine;
+                        }
+                        else if (mergeTailPrint && hasTailWait)
+                        {
+                            pOp = OpCode.PrintWait;
+                            pf = itemPrintFlags | tailWaitFlags;
+                        }
+                        else if (mergeTailPrint && hasTailNewLine)
+                        {
+                            pOp = OpCode.PrintLine;
+                            pf = itemPrintFlags | PrintModifierFlags.NewLine;
+                        }
+                        else
+                        {
+                            pOp = OpCode.Print;
+                            pf = itemPrintFlags;
+                        }
+
+                        _emitter.EmitPrintExpr(pOp, linesInEntry[k].Expr, pf);
                     }
                 }
 
-                endJumps.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));
+                if (!optimize || eIdx + 1 < entries.Count)
+                {
+                    endJumps.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));
+                }
             }
 
             int afterBranchesPc = _module.CurrentPc;
+            if (emitJumpTable)
+            {
+                int denseIdx = _module.AddDenseIntJumpTable(new DenseIntJumpTable(
+                    minKey: 0L,
+                    defaultRelPc: afterBranchesPc - jumpTableInsnPc,
+                    relTargets: [.. branchRelTargets!]));
+                _module.PatchImmediate(jumpTableInsnPc, denseIdx);
+            }
+
             foreach (int j in endJumps)
             {
                 _module.PatchImmediate(j, afterBranchesPc);
             }
 
-            if (!isStrData)
+            if (!isStrData && !mergeTailPrint)
             {
-                if ((openSpec.PrintFlags & PrintModifierFlags.WaitInput) != 0)
+                if (hasTailWait)
                 {
                     ushort emptyReg = _emitter.AllocateStrReg();
                     _emitter.EmitLoadStrLiteral(emptyReg, string.Empty);
-                    _module.Emit(Instruction.Reg1(OpCode.PrintWait, emptyReg, aux: (ushort)(openSpec.PrintFlags & (PrintModifierFlags.NewLine | PrintModifierFlags.WaitInput))));
+                    _module.Emit(Instruction.Reg1(OpCode.PrintWait, emptyReg, aux: (ushort)tailWaitFlags));
                 }
-                else if ((openSpec.PrintFlags & PrintModifierFlags.NewLine) != 0)
+                else if (hasTailNewLine)
                 {
                     ushort emptyReg = _emitter.AllocateStrReg();
                     _emitter.EmitLoadStrLiteral(emptyReg, string.Empty);

@@ -1,4 +1,5 @@
 using Hypera.Bytecode;
+using Hypera.Configuration;
 using Hypera.Diagnostics;
 
 namespace Hypera.Compiler;
@@ -14,6 +15,7 @@ internal sealed partial class FunctionBytecodeEmitter
     private readonly ErbLexer _lexer;
     private readonly ExpressionParser _exprParser;
     private readonly DiagnosticBag _diagnostics;
+    private readonly int _initialErrorCount;
     private readonly Action<UserFunctionSymbol>? _onUserFuncReferenced;
 
     private readonly Dictionary<ResolvedVariable, int> _localSlotMap = [];
@@ -41,6 +43,7 @@ internal sealed partial class FunctionBytecodeEmitter
         _lexer = lexer;
         _exprParser = exprParser;
         _diagnostics = diagnostics;
+        _initialErrorCount = diagnostics.ErrorCount;
         _onUserFuncReferenced = onUserFuncReferenced;
         _resolvedLabelPcs = new Dictionary<string, int>(module.Symbols.IdentifierComparer);
     }
@@ -236,15 +239,36 @@ internal sealed partial class FunctionBytecodeEmitter
         {
             if (_fn.MethodReturnKind == VariableValueKind.Str)
             {
-                ushort r = AllocateStrReg();
-                EmitLoadStrLiteral(r, string.Empty);
-                _module.Emit(Instruction.Reg1(OpCode.ReturnStr, r));
+                if (IsOptimized)
+                {
+                    int emptyIdx = _module.InternString(string.Empty);
+                    _module.Emit(Instruction.Simple(OpCode.ReturnStr, emptyIdx, aux: 1));
+                }
+                else
+                {
+                    ushort r = AllocateStrReg();
+                    EmitLoadStrLiteral(r, string.Empty);
+                    _module.Emit(Instruction.Reg1(OpCode.ReturnStr, r));
+                }
+            }
+            else if (_fn.MethodReturnKind == VariableValueKind.Real)
+            {
+                ushort r = AllocateIntReg();
+                EmitLoadRealLiteral(r, 0.0);
+                _module.Emit(Instruction.Reg1(OpCode.ReturnInt, r));
             }
             else
             {
-                ushort r = AllocateIntReg();
-                EmitLoadIntLiteral(r, 0);
-                _module.Emit(Instruction.Reg1(OpCode.ReturnInt, r));
+                if (IsOptimized)
+                {
+                    _module.Emit(Instruction.Simple(OpCode.ReturnInt, immediate: 0, aux: 1));
+                }
+                else
+                {
+                    ushort r = AllocateIntReg();
+                    EmitLoadIntLiteral(r, 0);
+                    _module.Emit(Instruction.Reg1(OpCode.ReturnInt, r));
+                }
             }
         }
         else
@@ -252,9 +276,31 @@ internal sealed partial class FunctionBytecodeEmitter
             _module.Emit(Instruction.Simple(OpCode.ReturnVoid));
         }
 
-        _fn.InstructionCount = _module.CurrentPc - _fn.EntryPc;
         _fn.IntRegisterCount = Math.Max((ushort)1, _maxIntReg);
         _fn.StrRegisterCount = Math.Max((ushort)1, _maxStrReg);
+
+        bool shouldOptimize = _module.Symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized
+            && _diagnostics.ErrorCount <= _initialErrorCount;
+        if (shouldOptimize)
+        {
+            int elidedBoundsChecks = BytecodeCfgOptimizer.OptimizeFunction(
+                _module,
+                _fn,
+                _localDescriptors,
+                _resolvedLabelPcs,
+                _fn.IntRegisterCount,
+                _fn.StrRegisterCount);
+            if (elidedBoundsChecks > 0)
+            {
+                _module.RecordAdceElidedBoundsChecks(elidedBoundsChecks, _diagnostics);
+            }
+        }
+        else
+        {
+            _module.FlushPendingSourceMapRuns();
+        }
+
+        _fn.InstructionCount = _module.CurrentPc - _fn.EntryPc;
 
         var paramDescriptors = new List<FunctionParameterDescriptor>(_fn.Parameters.Count);
         foreach (ParsedFunctionParameter p in _fn.Parameters)
@@ -294,6 +340,11 @@ internal sealed partial class FunctionBytecodeEmitter
                 DefaultStrValue: v.ValueKind == VariableValueKind.Str ? p.DefaultStrValue : null));
         }
 
+        int headerFileId = !string.IsNullOrEmpty(_fn.FilePath)
+            ? _module.SourceMap.GetOrAddFile(_fn.FilePath)
+            : -1;
+        int headerLineNo = _fn.HeaderSpan.StartLine > 0 ? _fn.HeaderSpan.StartLine : 0;
+
         return new FunctionDescriptor(
             FunctionId: _fn.FunctionId,
             Name: _fn.Name,
@@ -305,7 +356,14 @@ internal sealed partial class FunctionBytecodeEmitter
             MethodReturnKind: _fn.MethodReturnKind,
             EventFlags: _fn.EventFlags,
             Parameters: [.. paramDescriptors],
-            LocalVariables: [.. _localDescriptors]);
+            LocalVariables: [.. _localDescriptors])
+        {
+            HeaderFileId = headerFileId,
+            HeaderLineNo = headerLineNo,
+            ArgSlotId = _fn.ArgArray?.SlotId ?? -1,
+            ArgsSlotId = _fn.ArgsArray?.SlotId ?? -1,
+            ArgfSlotId = _fn.ArgfArray?.SlotId ?? -1,
+        };
     }
 
     private readonly record struct PendingLabelJump(

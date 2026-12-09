@@ -407,9 +407,22 @@ public sealed class PersistenceSerializerTests
             SourceMap = new SourceMapBuilder().Build(),
         };
 
+        static int SkipVarUInt32Count(ReadOnlySpan<byte> data, int offset, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                while ((data[offset++] & 0x80) != 0)
+                {
+                }
+            }
+
+            return offset;
+        }
+
         byte[] defaultBytes = BytecodeSerializer.Serialize(CreateModule(CompilerOptions.Default));
-        uint defaultFlags = BinaryPrimitives.ReadUInt32LittleEndian(defaultBytes.AsSpan(BytecodeModuleHeader.SizeInBytes, 4));
-        // Bits 29..31 must be zero for default options to preserve 100% wire compatibility with existing .heb binaries.
+        int compilerOptsOffset = SkipVarUInt32Count(defaultBytes, BytecodeModuleHeader.SizeInBytes, 6);
+        uint defaultFlags = BinaryPrimitives.ReadUInt32LittleEndian(defaultBytes.AsSpan(compilerOptsOffset, 4));
+        // Bits 29..31 must be zero for default options to preserve compact wire compatibility in HEB v4 binaries.
         Assert.Equal(0u, defaultFlags & 0xE000_0000u);
 
         foreach (bool includeDotDirs in new[] { false, true })

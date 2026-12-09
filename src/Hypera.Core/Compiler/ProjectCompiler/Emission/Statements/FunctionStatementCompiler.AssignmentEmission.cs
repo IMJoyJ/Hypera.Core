@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
 
@@ -58,6 +59,11 @@ public sealed partial class ErbProjectCompiler
 
             if (assignOp == OperatorKind.Assign)
             {
+                if (_emitter.TryEmitStoreCharaInt1DImmVal(lhs, firstRhs))
+                {
+                    return;
+                }
+
                 var mark = _emitter.MarkTempRegs();
                 ushort rhsReg = _emitter.EmitExprToIntReg(firstRhs);
                 _emitter.EmitVariableStoreInt(lhs, rhsReg);
@@ -277,6 +283,28 @@ public sealed partial class ErbProjectCompiler
             return expr;
         }
 
+        private static bool TryGetConstantBulkBaseIndex(ImmutableArray<ExprNode> subscripts, int valueCount, out long baseIdx)
+        {
+            baseIdx = 0;
+            if (valueCount <= 0 || subscripts.Length > 3)
+            {
+                return false;
+            }
+
+            if (subscripts.Length == 0)
+            {
+                return true;
+            }
+
+            if (subscripts[^1] is IntLiteralExpr lit && lit.Value >= 0 && lit.Value <= int.MaxValue - valueCount)
+            {
+                baseIdx = lit.Value;
+                return true;
+            }
+
+            return false;
+        }
+
         private void EmitIntBulkArrayAssignment(VariableAccessExpr lhs, List<ExprNode> values)
         {
             var mark = _emitter.MarkTempRegs();
@@ -286,8 +314,63 @@ public sealed partial class ErbProjectCompiler
                 _emitter.EmitIntExprInto(values[i], (ushort)(valBase + i));
             }
 
-            _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort s0, out ushort s1, out ushort s2);
             int subCount = Math.Max(1, lhs.Subscripts.Length);
+            if (IsOptimizationEnabled && TryGetConstantBulkBaseIndex(lhs.Subscripts, values.Count, out long baseIdx))
+            {
+                if (subCount == 1)
+                {
+                    for (int i = 0; i < values.Count; i++)
+                    {
+                        var elemAccess = new VariableAccessExpr(
+                            lhs.Variable,
+                            [new IntLiteralExpr(baseIdx + i, lhs.Span)],
+                            IsBareArrayReference: false,
+                            lhs.Span);
+                        _emitter.EmitVariableStoreInt(elemAccess, (ushort)(valBase + i));
+                    }
+                }
+                else if (subCount == 2
+                    && lhs.Variable is { IsCharaData: true, IsByRef: false, IsCalc: false, ArrayRank: 1 }
+                    && baseIdx + values.Count - 1 <= ushort.MaxValue)
+                {
+                    bool isImplicit = _emitter.TryGetImplicitCharaKind(lhs.Subscripts[0], out ImplicitCharaKind imp);
+                    ushort lead0 = isImplicit ? (ushort)0 : _emitter.EmitExprToIntReg(lhs.Subscripts[0]);
+                    ushort aux = BytecodeAbi.PackCharaAux(0, imp);
+                    for (int i = 0; i < values.Count; i++)
+                    {
+                        _module.Emit(Instruction.Reg3(
+                            OpCode.StoreCharaInt1DImm,
+                            (ushort)(valBase + i),
+                            lead0,
+                            (ushort)(baseIdx + i),
+                            lhs.Variable.SlotId,
+                            aux));
+                    }
+                }
+                else
+                {
+                    // Evaluate leading dynamic subscripts once, preserving exact order after RHS evaluation.
+                    ushort lead0 = _emitter.EmitExprToIntReg(lhs.Subscripts[0]);
+                    ushort lead1 = subCount == 3 ? _emitter.EmitExprToIntReg(lhs.Subscripts[1]) : (ushort)0;
+                    ushort idxReg = _emitter.AllocateIntReg();
+                    for (int i = 0; i < values.Count; i++)
+                    {
+                        _emitter.EmitLoadIntLiteral(idxReg, baseIdx + i);
+                        _emitter.EmitResolvedStoreInt(
+                            lhs.Variable,
+                            (ushort)(valBase + i),
+                            subCount,
+                            lead0,
+                            subCount == 2 ? idxReg : lead1,
+                            subCount == 3 ? idxReg : (ushort)0);
+                    }
+                }
+
+                _emitter.ReleaseTempRegs(mark);
+                return;
+            }
+
+            _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort s0, out ushort s1, out ushort s2);
             ushort lastSubReg = _emitter.AllocateIntReg();
             ushort baseLastSub = subCount switch
             {
@@ -331,8 +414,63 @@ public sealed partial class ErbProjectCompiler
                 _emitter.EmitStrExprInto(values[i], (ushort)(valBase + i));
             }
 
-            _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort s0, out ushort s1, out ushort s2);
             int subCount = Math.Max(1, lhs.Subscripts.Length);
+            if (IsOptimizationEnabled && TryGetConstantBulkBaseIndex(lhs.Subscripts, values.Count, out long baseIdx))
+            {
+                if (subCount == 1)
+                {
+                    for (int i = 0; i < values.Count; i++)
+                    {
+                        var elemAccess = new VariableAccessExpr(
+                            lhs.Variable,
+                            [new IntLiteralExpr(baseIdx + i, lhs.Span)],
+                            IsBareArrayReference: false,
+                            lhs.Span);
+                        _emitter.EmitVariableStoreStr(elemAccess, (ushort)(valBase + i));
+                    }
+                }
+                else if (subCount == 2
+                    && lhs.Variable is { IsCharaData: true, IsByRef: false, IsCalc: false, ArrayRank: 1 }
+                    && baseIdx + values.Count - 1 <= ushort.MaxValue)
+                {
+                    bool isImplicit = _emitter.TryGetImplicitCharaKind(lhs.Subscripts[0], out ImplicitCharaKind imp);
+                    ushort lead0 = isImplicit ? (ushort)0 : _emitter.EmitExprToIntReg(lhs.Subscripts[0]);
+                    ushort aux = BytecodeAbi.PackCharaAux(0, imp);
+                    for (int i = 0; i < values.Count; i++)
+                    {
+                        _module.Emit(Instruction.Reg3(
+                            OpCode.StoreCharaStr1DImm,
+                            (ushort)(valBase + i),
+                            lead0,
+                            (ushort)(baseIdx + i),
+                            lhs.Variable.SlotId,
+                            aux));
+                    }
+                }
+                else
+                {
+                    // Evaluate leading dynamic subscripts once, preserving exact order after RHS evaluation.
+                    ushort lead0 = _emitter.EmitExprToIntReg(lhs.Subscripts[0]);
+                    ushort lead1 = subCount == 3 ? _emitter.EmitExprToIntReg(lhs.Subscripts[1]) : (ushort)0;
+                    ushort idxReg = _emitter.AllocateIntReg();
+                    for (int i = 0; i < values.Count; i++)
+                    {
+                        _emitter.EmitLoadIntLiteral(idxReg, baseIdx + i);
+                        _emitter.EmitResolvedStoreStr(
+                            lhs.Variable,
+                            (ushort)(valBase + i),
+                            subCount,
+                            lead0,
+                            subCount == 2 ? idxReg : lead1,
+                            subCount == 3 ? idxReg : (ushort)0);
+                    }
+                }
+
+                _emitter.ReleaseTempRegs(mark);
+                return;
+            }
+
+            _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort s0, out ushort s1, out ushort s2);
             ushort lastSubReg = _emitter.AllocateIntReg();
             ushort baseLastSub = subCount switch
             {
@@ -427,29 +565,133 @@ public sealed partial class ErbProjectCompiler
                 rhs = ExpressionParser.TruncateToInt(rhs);
             }
 
-            var mark = _emitter.MarkTempRegs();
-            _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort s0, out ushort s1, out ushort s2);
-            ushort curReg = _emitter.AllocateIntReg();
-            _emitter.EmitResolvedLoadInt(lhs.Variable, curReg, lhs.Subscripts.Length, s0, s1, s2);
-            ushort rhsReg = _emitter.EmitExprToIntReg(rhs);
-
-            OpCode op = assignOp switch
+            if (IsOptimizationEnabled
+                && assignOp is OperatorKind.AddAssign or OperatorKind.SubAssign
+                && _emitter.TryGetInt32Literal(rhs, out int compoundDelta32))
             {
-                OperatorKind.AddAssign => OpCode.AddInt,
-                OperatorKind.SubAssign => OpCode.SubInt,
-                OperatorKind.MulAssign => OpCode.MulInt,
-                OperatorKind.DivAssign => OpCode.DivInt,
-                OperatorKind.ModAssign => OpCode.ModInt,
-                OperatorKind.BitAndAssign => OpCode.BitAnd,
-                OperatorKind.BitOrAssign => OpCode.BitOr,
-                OperatorKind.BitXorAssign => OpCode.BitXor,
-                OperatorKind.ShiftLeftAssign => OpCode.ShiftLeft,
-                OperatorKind.ShiftRightAssign => OpCode.ShiftRight,
-                _ => OpCode.AddInt,
-            };
+                // Widen to long BEFORE negating so `-= (-32768)` (+32768) properly falls back instead of overflowing short!
+                long signedDelta = assignOp == OperatorKind.SubAssign ? -(long)compoundDelta32 : compoundDelta32;
+                if (signedDelta is >= short.MinValue and <= short.MaxValue
+                    && _emitter.TryEmitAddStoreStaticInt1DImm(lhs, (short)signedDelta, isPrefix: true, discardDst: true, dstReg: 0))
+                {
+                    return;
+                }
+            }
 
-            _module.Emit(Instruction.Reg3(op, curReg, curReg, rhsReg));
-            _emitter.EmitResolvedStoreInt(lhs.Variable, curReg, lhs.Subscripts.Length, s0, s1, s2);
+            var mark = _emitter.MarkTempRegs();
+            ushort curReg;
+            bool rhsIsPureForChara = FunctionBytecodeEmitter.IsPureCannotMutateImplicitChara(rhs);
+
+            // Optimized character 0D / 1D constant-element compound assignment:
+            // Snapshot chara subscript when RHS can mutate TARGET/MASTER/PLAYER/ASSI!
+            bool usedChara1DImm = false;
+            ushort charaImmReg = 0;
+            ushort charaImmElem = 0;
+            ushort charaImmAux = 0;
+            bool usedPureStatic1DImm = false;
+
+            if (IsOptimizationEnabled
+                && lhs.Variable is { IsCharaData: true, IsByRef: false, IsCalc: false } cv)
+            {
+                if (cv.ArrayRank == 0 && lhs.Subscripts.Length == 1)
+                {
+                    ImplicitCharaKind imp = ImplicitCharaKind.Reg;
+                    bool useImplicit = rhsIsPureForChara && _emitter.TryGetImplicitCharaKind(lhs.Subscripts[0], out imp);
+                    charaImmReg = useImplicit ? (ushort)0 : _emitter.EmitExprToIntReg(lhs.Subscripts[0]);
+                    charaImmElem = 0;
+                    charaImmAux = BytecodeAbi.PackCharaAux(1, useImplicit ? imp : ImplicitCharaKind.Reg);
+                    curReg = _emitter.AllocateIntReg();
+                    _module.Emit(Instruction.Reg3(OpCode.LoadCharaInt1DImm, curReg, charaImmReg, charaImmElem, cv.SlotId, charaImmAux));
+                    usedChara1DImm = true;
+                }
+                else if (cv.ArrayRank == 1
+                    && lhs.Subscripts.Length == 2
+                    && _emitter.TryGetInt32Literal(lhs.Subscripts[1], out int elemIdx)
+                    && elemIdx is >= 0 and <= ushort.MaxValue)
+                {
+                    ImplicitCharaKind imp = ImplicitCharaKind.Reg;
+                    bool useImplicit = rhsIsPureForChara && _emitter.TryGetImplicitCharaKind(lhs.Subscripts[0], out imp);
+                    charaImmReg = useImplicit ? (ushort)0 : _emitter.EmitExprToIntReg(lhs.Subscripts[0]);
+                    charaImmElem = (ushort)elemIdx;
+                    charaImmAux = BytecodeAbi.PackCharaAux(0, useImplicit ? imp : ImplicitCharaKind.Reg);
+                    curReg = _emitter.AllocateIntReg();
+                    _module.Emit(Instruction.Reg3(OpCode.LoadCharaInt1DImm, curReg, charaImmReg, charaImmElem, cv.SlotId, charaImmAux));
+                    usedChara1DImm = true;
+                }
+                else
+                {
+                    curReg = 0;
+                }
+            }
+            else if (IsOptimizationEnabled
+                && lhs.Variable is { IsCharaData: false, IsByRef: false, IsCalc: false, ArrayRank: 1 }
+                && lhs.Variable.Scope != VariableScopeKind.Reference
+                && lhs.Subscripts.Length == 1
+                && _emitter.TryGetInt32Literal(lhs.Subscripts[0], out int staticIdx)
+                && staticIdx >= 0)
+            {
+                curReg = _emitter.AllocateIntReg();
+                _emitter.EmitVariableLoadInt(lhs, curReg);
+                usedPureStatic1DImm = true;
+            }
+            else
+            {
+                curReg = 0;
+            }
+
+            ushort s0 = 0, s1 = 0, s2 = 0;
+            if (!usedChara1DImm && !usedPureStatic1DImm)
+            {
+                _emitter.EmitSubscriptRegs(lhs.Subscripts, out s0, out s1, out s2);
+                curReg = _emitter.AllocateIntReg();
+                _emitter.EmitResolvedLoadInt(lhs.Variable, curReg, lhs.Subscripts.Length, s0, s1, s2);
+            }
+
+            if (IsOptimizationEnabled
+                && assignOp is OperatorKind.AddAssign or OperatorKind.SubAssign or OperatorKind.MulAssign
+                && _emitter.TryGetInt32Literal(rhs, out int rhsImm))
+            {
+                OpCode immOp = assignOp switch
+                {
+                    OperatorKind.AddAssign => OpCode.AddIntImm,
+                    OperatorKind.SubAssign => OpCode.SubIntImm,
+                    _ => OpCode.MulIntImm,
+                };
+                _module.Emit(Instruction.Reg2(immOp, curReg, curReg, rhsImm, aux: 0));
+            }
+            else
+            {
+                ushort rhsReg = _emitter.EmitExprToIntReg(rhs);
+                OpCode op = assignOp switch
+                {
+                    OperatorKind.AddAssign => OpCode.AddInt,
+                    OperatorKind.SubAssign => OpCode.SubInt,
+                    OperatorKind.MulAssign => OpCode.MulInt,
+                    OperatorKind.DivAssign => OpCode.DivInt,
+                    OperatorKind.ModAssign => OpCode.ModInt,
+                    OperatorKind.BitAndAssign => OpCode.BitAnd,
+                    OperatorKind.BitOrAssign => OpCode.BitOr,
+                    OperatorKind.BitXorAssign => OpCode.BitXor,
+                    OperatorKind.ShiftLeftAssign => OpCode.ShiftLeft,
+                    OperatorKind.ShiftRightAssign => OpCode.ShiftRight,
+                    _ => OpCode.AddInt,
+                };
+                _module.Emit(Instruction.Reg3(op, curReg, curReg, rhsReg));
+            }
+
+            if (usedChara1DImm)
+            {
+                _module.Emit(Instruction.Reg3(OpCode.StoreCharaInt1DImm, curReg, charaImmReg, charaImmElem, lhs.Variable.SlotId, charaImmAux));
+            }
+            else if (usedPureStatic1DImm)
+            {
+                _emitter.EmitVariableStoreInt(lhs, curReg);
+            }
+            else
+            {
+                _emitter.EmitResolvedStoreInt(lhs.Variable, curReg, lhs.Subscripts.Length, s0, s1, s2);
+            }
+
             _emitter.ReleaseTempRegs(mark);
         }
     }

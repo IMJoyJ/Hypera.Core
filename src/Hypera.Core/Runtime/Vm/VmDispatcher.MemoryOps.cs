@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -267,22 +269,89 @@ internal static partial class VmDispatcher
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static long LoadCharaInt1D(EmueraEngine engine, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    private static bool EvaluateCmp(long lhs, long rhs, CmpPredicate predicate) => predicate switch
     {
-        int charaIdx = checked((int)intRegs[insn.B]);
+        CmpPredicate.Eq => lhs == rhs,
+        CmpPredicate.Ne => lhs != rhs,
+        CmpPredicate.Lt => lhs < rhs,
+        CmpPredicate.Le => lhs <= rhs,
+        CmpPredicate.Gt => lhs > rhs,
+        CmpPredicate.Ge => lhs >= rhs,
+        _ => ThrowInvalidCmpPredicate(predicate),
+    };
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ThrowInvalidCmpPredicate(CmpPredicate predicate) =>
+        throw new InvalidOperationException($"Invalid comparison predicate '{(ushort)predicate}'.");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ResolveCharaIndex(
+        VariableStore? fastVars,
+        EmueraEngine engine,
+        long[] intRegs,
+        ushort reg,
+        ImplicitCharaKind kind)
+    {
+        if (kind == ImplicitCharaKind.Reg)
+        {
+            return checked((int)intRegs[reg]);
+        }
+
+        if (fastVars is not null)
+        {
+            return kind switch
+            {
+                ImplicitCharaKind.Target => checked((int)fastVars.Target),
+                ImplicitCharaKind.Master => checked((int)fastVars.Master),
+                ImplicitCharaKind.Player => checked((int)fastVars.Player),
+                ImplicitCharaKind.Assi => checked((int)fastVars.Assi),
+                _ => ThrowInvalidImplicitChara(kind),
+            };
+        }
+
+        return ResolveImplicitCharaViaInterface(engine, kind);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ResolveImplicitCharaViaInterface(EmueraEngine engine, ImplicitCharaKind kind)
+    {
+        string varName = kind switch
+        {
+            ImplicitCharaKind.Target => "TARGET",
+            ImplicitCharaKind.Master => "MASTER",
+            ImplicitCharaKind.Player => "PLAYER",
+            ImplicitCharaKind.Assi => "ASSI",
+            _ => throw new InvalidOperationException($"Invalid implicit character kind '{(ushort)kind}'."),
+        };
+        IVariableStore vars = engine.RequireVariablesInterface();
+        return vars.TryResolveSlot(varName, out int slotId)
+            ? checked((int)vars.GetInt(slotId, [0]))
+            : 0;
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int ThrowInvalidImplicitChara(ImplicitCharaKind kind) =>
+        throw new InvalidOperationException($"Invalid implicit character kind '{(ushort)kind}'.");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long LoadCharaInt1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    {
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
         if (fastChars is not null)
         {
             return fastChars.GetInt1DOrScalar(charaIdx, insn.Immediate, intRegs[insn.C]);
         }
 
-        bool isScalar0D = insn.Aux == 1;
+        bool isScalar0D = BytecodeAbi.UnpackCharaRank(insn.Aux) == 1;
         return engine.RequireCharactersInterface().GetInt(charaIdx, insn.Immediate, isScalar0D ? default : [intRegs[insn.C]]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreCharaInt1D(EmueraEngine engine, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    private static void StoreCharaInt1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
-        int charaIdx = checked((int)intRegs[insn.B]);
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
         long val = intRegs[insn.A];
         if (fastChars is not null)
         {
@@ -290,14 +359,14 @@ internal static partial class VmDispatcher
             return;
         }
 
-        bool isScalar0D = insn.Aux == 1;
+        bool isScalar0D = BytecodeAbi.UnpackCharaRank(insn.Aux) == 1;
         engine.RequireCharactersInterface().SetInt(charaIdx, insn.Immediate, val, isScalar0D ? default : [intRegs[insn.C]]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static long LoadCharaInt2D(EmueraEngine engine, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    private static long LoadCharaInt2D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
-        int charaIdx = checked((int)intRegs[insn.B]);
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
         long i0 = intRegs[insn.C];
         long i1 = intRegs[insn.D];
         return fastChars is not null
@@ -306,9 +375,9 @@ internal static partial class VmDispatcher
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreCharaInt2D(EmueraEngine engine, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    private static void StoreCharaInt2D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
-        int charaIdx = checked((int)intRegs[insn.B]);
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
         long i0 = intRegs[insn.C];
         long i1 = intRegs[insn.D];
         long val = intRegs[insn.A];
@@ -323,17 +392,20 @@ internal static partial class VmDispatcher
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string LoadCharaStr1D(EmueraEngine engine, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    private static string LoadCharaStr1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
-        int charaIdx = checked((int)intRegs[insn.B]);
-        if (insn.Aux == 2 && fastChars is not null)
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        ushort rankBits = BytecodeAbi.UnpackCharaRank(insn.Aux);
+        if (rankBits == 2)
         {
-            return fastChars.GetStr2D(charaIdx, insn.Immediate, intRegs[insn.C], intRegs[insn.D]);
+            return fastChars is not null
+                ? fastChars.GetStr2D(charaIdx, insn.Immediate, intRegs[insn.C], intRegs[insn.D])
+                : engine.RequireCharactersInterface().GetStr(charaIdx, insn.Immediate, [intRegs[insn.C], intRegs[insn.D]]);
         }
 
         bool isScalar0D = fastChars is not null
             ? (fastChars.TryGetSchema(insn.Immediate, out CharacterSlotSchema? s) && s is { SubRank: 0 })
-            : insn.Aux == 1;
+            : rankBits == 1;
         long subIdx = isScalar0D ? 0L : intRegs[insn.C];
         return fastChars is not null
             ? fastChars.GetStr1D(charaIdx, insn.Immediate, subIdx)
@@ -341,27 +413,286 @@ internal static partial class VmDispatcher
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreCharaStr1D(EmueraEngine engine, CharacterStore? fastChars, Instruction insn, long[] intRegs, string val)
+    private static void StoreCharaStr1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs, string val)
     {
-        int charaIdx = checked((int)intRegs[insn.B]);
-        if (insn.Aux == 2 && fastChars is not null)
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        ushort rankBits = BytecodeAbi.UnpackCharaRank(insn.Aux);
+        string safeVal = val ?? string.Empty;
+        if (rankBits == 2)
         {
-            fastChars.SetStr2D(charaIdx, insn.Immediate, intRegs[insn.C], intRegs[insn.D], val);
+            if (fastChars is not null)
+            {
+                fastChars.SetStr2D(charaIdx, insn.Immediate, intRegs[insn.C], intRegs[insn.D], safeVal);
+            }
+            else
+            {
+                engine.RequireCharactersInterface().SetStr(charaIdx, insn.Immediate, safeVal, [intRegs[insn.C], intRegs[insn.D]]);
+            }
+
             return;
         }
 
         bool isScalar0D = fastChars is not null
             ? (fastChars.TryGetSchema(insn.Immediate, out CharacterSlotSchema? s) && s is { SubRank: 0 })
-            : insn.Aux == 1;
+            : rankBits == 1;
         long subIdx = isScalar0D ? 0L : intRegs[insn.C];
         if (fastChars is not null)
         {
-            fastChars.SetStr1D(charaIdx, insn.Immediate, subIdx, val);
+            fastChars.SetStr1D(charaIdx, insn.Immediate, subIdx, safeVal);
         }
         else
         {
-            engine.RequireCharactersInterface().SetStr(charaIdx, insn.Immediate, val, isScalar0D ? default : [subIdx]);
+            engine.RequireCharactersInterface().SetStr(charaIdx, insn.Immediate, safeVal, isScalar0D ? default : [subIdx]);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long LoadCharaInt1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    {
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        long elem = insn.C;
+        if (fastChars is not null)
+        {
+            return fastChars.GetInt1DOrScalar(charaIdx, insn.Immediate, elem);
+        }
+
+        bool isScalar0D = BytecodeAbi.UnpackCharaRank(insn.Aux) == 1;
+        return engine.RequireCharactersInterface().GetInt(charaIdx, insn.Immediate, isScalar0D ? default : [elem]);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreCharaInt1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    {
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        long elem = insn.C;
+        long val = intRegs[insn.A];
+        if (fastChars is not null)
+        {
+            fastChars.SetInt1DOrScalar(charaIdx, insn.Immediate, elem, val);
+            return;
+        }
+
+        bool isScalar0D = BytecodeAbi.UnpackCharaRank(insn.Aux) == 1;
+        engine.RequireCharactersInterface().SetInt(charaIdx, insn.Immediate, val, isScalar0D ? default : [elem]);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string LoadCharaStr1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    {
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        ushort rankBits = BytecodeAbi.UnpackCharaRank(insn.Aux);
+        bool isScalar0D = fastChars is not null
+            ? (fastChars.TryGetSchema(insn.Immediate, out CharacterSlotSchema? s) && s is { SubRank: 0 })
+            : rankBits == 1;
+        long subIdx = isScalar0D ? 0L : insn.C;
+        return fastChars is not null
+            ? fastChars.GetStr1D(charaIdx, insn.Immediate, subIdx)
+            : engine.RequireCharactersInterface().GetStr(charaIdx, insn.Immediate, isScalar0D ? default : [subIdx]);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreCharaStr1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs, string val)
+    {
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        ushort rankBits = BytecodeAbi.UnpackCharaRank(insn.Aux);
+        string safeVal = val ?? string.Empty;
+        bool isScalar0D = fastChars is not null
+            ? (fastChars.TryGetSchema(insn.Immediate, out CharacterSlotSchema? s) && s is { SubRank: 0 })
+            : rankBits == 1;
+        long subIdx = isScalar0D ? 0L : insn.C;
+        if (fastChars is not null)
+        {
+            fastChars.SetStr1D(charaIdx, insn.Immediate, subIdx, safeVal);
+        }
+        else
+        {
+            engine.RequireCharactersInterface().SetStr(charaIdx, insn.Immediate, safeVal, isScalar0D ? default : [subIdx]);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void StoreCharaInt1DImmVal(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
+    {
+        int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.A, BytecodeAbi.UnpackImplicitChara(insn.Aux));
+        long val = (short)insn.B;
+        long elem = insn.C;
+        if (fastChars is not null)
+        {
+            fastChars.SetInt1DOrScalar(charaIdx, insn.Immediate, elem, val);
+            return;
+        }
+
+        bool isScalar0D = BytecodeAbi.UnpackCharaRank(insn.Aux) == 1;
+        engine.RequireCharactersInterface().SetInt(charaIdx, insn.Immediate, val, isScalar0D ? default : [elem]);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ExecuteAddStoreStaticInt1DImmSlow(
+        EmueraEngine engine,
+        VariableStore? fastVars,
+        CallFrame frame,
+        Instruction insn,
+        long[] intRegs,
+        VariableSlotOrigin origin,
+        bool isPrefix,
+        bool discardDst,
+        long delta,
+        int idx0)
+    {
+        if (origin == VariableSlotOrigin.FrameLocal)
+        {
+            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
+            if (local.ValueKind != VariableValueKind.Int)
+            {
+                throw new InvalidOperationException($"Variable '{local.Name}' is not an integer variable.");
+            }
+
+            int flat = local.ComputeFlatIndex1D(idx0);
+            long oldLocal = local.IntArray![flat];
+            long newLocal = unchecked(oldLocal + delta);
+            local.IntArray![flat] = newLocal;
+            if (!discardDst)
+            {
+                intRegs[insn.A] = isPrefix ? newLocal : oldLocal;
+            }
+
+            return;
+        }
+
+        if (origin != VariableSlotOrigin.ModuleStatic)
+        {
+            throw new InvalidOperationException($"Unsupported slot origin '{origin}' for AddStoreStaticInt1DImm.");
+        }
+
+        if (fastVars is not null
+            && fastVars.TryGetSlotValueKind(insn.Immediate, out VariableValueKind valueKind)
+            && valueKind != VariableValueKind.Int)
+        {
+            throw new InvalidOperationException($"Variable slot {insn.Immediate} is not an integer variable.");
+        }
+
+        long oldVal = fastVars is not null
+            ? fastVars.GetInt1D(insn.Immediate, idx0)
+            : engine.RequireVariablesInterface().GetInt(insn.Immediate, [idx0]);
+        long newVal = unchecked(oldVal + delta);
+        if (fastVars is not null)
+        {
+            fastVars.SetInt1D(insn.Immediate, idx0, newVal);
+        }
+        else
+        {
+            engine.RequireVariablesInterface().SetInt(insn.Immediate, newVal, [idx0]);
+        }
+
+        if (!discardDst)
+        {
+            intRegs[insn.A] = isPrefix ? newVal : oldVal;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ExecuteFormatStr1(
+        EmueraEngine engine,
+        CallFrame frame,
+        Instruction insn,
+        long[] intRegs,
+        string[] strRegs,
+        ReadOnlySpan<string> strConsts)
+    {
+        BytecodeAbi.UnpackFormatStr1Aux(
+            insn.Aux,
+            out FormatStr1ValueKind valKind,
+            out bool directPrint,
+            out FormatStr1PrintKind printKind);
+
+        PrintModifierFlags flags = (PrintModifierFlags)insn.D;
+        if (directPrint)
+        {
+            bool isPrintKind = printKind is FormatStr1PrintKind.Print
+                or FormatStr1PrintKind.PrintLine
+                or FormatStr1PrintKind.PrintWait
+                or FormatStr1PrintKind.PrintSingle
+                or FormatStr1PrintKind.PrintColumn;
+            if (isPrintKind && (flags & PrintModifierFlags.DebugOnly) != 0)
+            {
+                frame.PassiveDebugGuardEndPc = -1;
+                if (!(engine.Options.UseDebugCommand || engine.AlwaysCaptureDebugPrint)
+                    || printKind is not (FormatStr1PrintKind.Print or FormatStr1PrintKind.PrintLine))
+                {
+                    return false;
+                }
+            }
+            else if (engine.IsSkipDisplay)
+            {
+                return false;
+            }
+        }
+
+        string combined = strConsts[insn.Immediate];
+        int prefixLen = insn.C;
+        if ((uint)prefixLen > (uint)combined.Length)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(insn),
+                $"FormatStr1 prefix length {prefixLen} exceeds literal length {combined.Length}.");
+        }
+
+        ReadOnlySpan<char> prefix = combined.AsSpan(0, prefixLen);
+        ReadOnlySpan<char> suffix = combined.AsSpan(prefixLen);
+        string formatted;
+        switch (valKind)
+        {
+            case FormatStr1ValueKind.Str:
+            {
+                string valStr = strRegs[insn.B] ?? string.Empty;
+                formatted = combined.Length == 0
+                    ? valStr
+                    : string.Concat(prefix, valStr.AsSpan(), suffix);
+                break;
+            }
+
+            case FormatStr1ValueKind.Int:
+            {
+                Span<char> numBuf = stackalloc char[24];
+                if (intRegs[insn.B].TryFormat(numBuf, out int written, provider: CultureInfo.InvariantCulture))
+                {
+                    formatted = string.Concat(prefix, numBuf[..written], suffix);
+                }
+                else
+                {
+                    formatted = string.Concat(prefix, intRegs[insn.B].ToString(CultureInfo.InvariantCulture).AsSpan(), suffix);
+                }
+
+                break;
+            }
+
+            case FormatStr1ValueKind.Real:
+            {
+                double dval = BitConverter.Int64BitsToDouble(intRegs[insn.B]);
+                Span<char> realBuf = stackalloc char[32];
+                if (dval.TryFormat(realBuf, out int written, provider: CultureInfo.InvariantCulture))
+                {
+                    formatted = string.Concat(prefix, realBuf[..written], suffix);
+                }
+                else
+                {
+                    formatted = string.Concat(prefix, dval.ToString(CultureInfo.InvariantCulture).AsSpan(), suffix);
+                }
+
+                break;
+            }
+
+            default:
+                throw new InvalidOperationException($"Invalid FormatStr1 value kind '{(ushort)valKind}'.");
+        }
+
+        if (!directPrint)
+        {
+            strRegs[insn.A] = formatted;
+            return false;
+        }
+
+        return VmBuiltinExecutor.ExecuteFormatStr1DirectPrint(engine, frame, printKind, flags, formatted);
     }
 
     private static void ExecuteBindRefSlot(EmueraEngine engine, CallFrame frame, Instruction insn, long[] intRegs, string[] strRegs)

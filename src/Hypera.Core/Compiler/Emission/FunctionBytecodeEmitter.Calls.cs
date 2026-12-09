@@ -134,6 +134,30 @@ internal sealed partial class FunctionBytecodeEmitter
                     ReleaseTempRegs(m);
                     return;
                 }
+
+            case BuiltinMethodKind.GETBIT when IsOptimized
+                && bm.Arguments is [ExprNode valArg, IntLiteralExpr { Value: >= 0L and <= 63L } bitLit]
+                && valArg.ValueKind == VariableValueKind.Int:
+                {
+                    var m = MarkTempRegs();
+                    EmitIntExprInto(valArg, dstReg);
+                    ushort tmpReg = AllocateIntReg();
+                    if (tmpReg == dstReg)
+                    {
+                        tmpReg = AllocateIntReg();
+                    }
+
+                    if (bitLit.Value != 0L)
+                    {
+                        EmitLoadIntLiteral(tmpReg, bitLit.Value);
+                        _module.Emit(Instruction.Reg3(OpCode.ShiftRight, dstReg, dstReg, tmpReg));
+                    }
+
+                    EmitLoadIntLiteral(tmpReg, 1L);
+                    _module.Emit(Instruction.Reg3(OpCode.BitAnd, dstReg, dstReg, tmpReg));
+                    ReleaseTempRegs(m);
+                    return;
+                }
         }
 
         // Determine matching overload so ByRef arguments are tagged as CallArgTag.ByRef
@@ -200,6 +224,11 @@ internal sealed partial class FunctionBytecodeEmitter
         bool isTry,
         bool isJump)
     {
+        if (IsOptimized)
+        {
+            args = TrimTrailingNullArgs(args);
+        }
+
         UserFunctionSymbol? targetSym = targetFunctionId >= 0 && targetFunctionId < _module.Symbols.AllFunctions.Count
             ? _module.Symbols.AllFunctions[targetFunctionId]
             : null;
@@ -231,6 +260,11 @@ internal sealed partial class FunctionBytecodeEmitter
         bool isTry,
         bool isJump)
     {
+        if (IsOptimized)
+        {
+            args = TrimTrailingNullArgs(args);
+        }
+
         var mark = MarkTempRegs();
         ushort nameStrReg = EmitExprToStrReg(funcNameExpr);
         PrepareCallArgumentWindow(
@@ -246,6 +280,22 @@ internal sealed partial class FunctionBytecodeEmitter
         OpCode op = isJump ? OpCode.JumpFuncDynamic : OpCode.CallDynamic;
         _module.Emit(Instruction.Reg4(op, dstReturnReg, intBase, strBase, (ushort)args.Length, imm, aux));
         ReleaseTempRegs(mark);
+    }
+
+    private static ImmutableArray<ExprNode?> TrimTrailingNullArgs(ImmutableArray<ExprNode?> args)
+    {
+        int len = args.Length;
+        while (len > 0 && args[len - 1] is null)
+        {
+            len--;
+        }
+
+        if (len == args.Length)
+        {
+            return args;
+        }
+
+        return len == 0 ? [] : args.RemoveRange(len, args.Length - len);
     }
 
     public void PrepareCallArgumentWindow(

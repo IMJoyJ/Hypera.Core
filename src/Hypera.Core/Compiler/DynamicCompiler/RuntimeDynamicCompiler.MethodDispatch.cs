@@ -304,7 +304,28 @@ public sealed partial class RuntimeDynamicCompiler
             return BytecodeAbi.PackByRefTarget(loc.LocalSlotIndex, origin, fixedIdx0);
         }
 
-        return BytecodeAbi.PackByRefTarget(va.Variable.SlotId, VariableSlotOrigin.ModuleStatic, fixedIdx0);
+        int targetSlotId = va.Variable.SlotId;
+        if (targetSlotId < 0)
+        {
+            if (va.Variable.Scope == VariableScopeKind.FunctionStatic
+                && !string.IsNullOrEmpty(va.Variable.OwnerFunctionName))
+            {
+                string qualifiedName = $"{va.Variable.Name}@{va.Variable.OwnerFunctionName}";
+                bool resolved = engine.FastVariables is VariableStore fv
+                    ? fv.TryResolveSlot(qualifiedName, out targetSlotId)
+                    : engine.RequireVariablesInterface().TryResolveSlot(qualifiedName, out targetSlotId);
+                if (!resolved)
+                {
+                    throw new KeyNotFoundException($"Unknown variable '{qualifiedName}'.");
+                }
+            }
+            else
+            {
+                throw new KeyNotFoundException($"Unknown variable '{va.Variable.Name}'.");
+            }
+        }
+
+        return BytecodeAbi.PackByRefTarget(targetSlotId, VariableSlotOrigin.ModuleStatic, fixedIdx0);
     }
 
     private static bool IsRefParamAt(MethodOverloadSpec ov, int idx)

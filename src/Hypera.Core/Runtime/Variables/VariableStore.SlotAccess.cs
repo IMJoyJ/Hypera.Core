@@ -31,6 +31,89 @@ public sealed partial class VariableStore
         return false;
     }
 
+    internal bool TryResolveLocalSlot(string name, out int slotId)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            slotId = -1;
+            return false;
+        }
+
+        return _localNameToSlot.TryGetValue(name, out slotId);
+    }
+
+    internal bool TryMatchDefaultFunctionStatic(string name, out VariableValueKind valueKind, out int defaultSize)
+    {
+        valueKind = default;
+        defaultSize = 0;
+
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        int atIdx = name.IndexOf('@');
+        if (atIdx <= 0 || atIdx + 1 >= name.Length)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> prefix = name.AsSpan(0, atIdx);
+        StringComparison prefixCmp = _compilerOptions.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        FunctionStaticDefaultSizes defaults = _module?.DefaultFunctionStaticSizes ?? FunctionStaticDefaultSizes.Default;
+
+        if (prefix.Equals("LOCAL", prefixCmp))
+        {
+            valueKind = VariableValueKind.Int;
+            defaultSize = defaults.Local;
+        }
+        else if (prefix.Equals("ARG", prefixCmp))
+        {
+            valueKind = VariableValueKind.Int;
+            defaultSize = defaults.Arg;
+        }
+        else if (prefix.Equals("LOCALS", prefixCmp))
+        {
+            valueKind = VariableValueKind.Str;
+            defaultSize = defaults.Locals;
+        }
+        else if (prefix.Equals("ARGS", prefixCmp))
+        {
+            valueKind = VariableValueKind.Str;
+            defaultSize = defaults.Args;
+        }
+        else if (_compilerOptions.SkiaRealNumericProfile && prefix.Equals("LOCALF", prefixCmp))
+        {
+            valueKind = VariableValueKind.Real;
+            defaultSize = defaults.Localf;
+        }
+        else if (_compilerOptions.SkiaRealNumericProfile && prefix.Equals("ARGF", prefixCmp))
+        {
+            valueKind = VariableValueKind.Real;
+            defaultSize = defaults.Argf;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (defaultSize <= 0)
+        {
+            return false;
+        }
+
+        if (_module is not null)
+        {
+            string funcName = name[(atIdx + 1)..];
+            if (!_module.FunctionExists(funcName))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public bool TryResolveSlot(string name, out int slotId)
     {
         if (string.IsNullOrEmpty(name))
@@ -44,35 +127,68 @@ public sealed partial class VariableStore
             return true;
         }
 
-        // Dynamic LOCAL@FUNC / LOCALS@FUNC / ARG@FUNC / ARGS@FUNC auto-provisioning
-        int atIdx = name.IndexOf('@');
-        if (atIdx > 0)
+        // Dynamic LOCAL@FUNC / LOCALS@FUNC / ARG@FUNC / ARGS@FUNC (/ LOCALF@FUNC / ARGF@FUNC) auto-provisioning
+        if (TryMatchDefaultFunctionStatic(name, out VariableValueKind kind, out int defaultSize))
         {
-            string prefix = name[..atIdx];
-            if (prefix.Equals("LOCAL", StringComparison.OrdinalIgnoreCase) ||
-                prefix.Equals("ARG", StringComparison.OrdinalIgnoreCase))
-            {
-                slotId = RegisterDynamicFunctionStaticSlot(name, VariableValueKind.Int, 1000);
-                return true;
-            }
-
-            if (prefix.Equals("LOCALS", StringComparison.OrdinalIgnoreCase) ||
-                prefix.Equals("ARGS", StringComparison.OrdinalIgnoreCase))
-            {
-                slotId = RegisterDynamicFunctionStaticSlot(name, VariableValueKind.Str, 100);
-                return true;
-            }
-
-            if (_compilerOptions.SkiaRealNumericProfile
-                && (prefix.Equals("LOCALF", StringComparison.OrdinalIgnoreCase)
-                    || prefix.Equals("ARGF", StringComparison.OrdinalIgnoreCase)))
-            {
-                slotId = RegisterDynamicFunctionStaticSlot(name, VariableValueKind.Real, 1000);
-                return true;
-            }
+            slotId = RegisterDynamicFunctionStaticSlot(name, kind, defaultSize);
+            return true;
         }
 
         slotId = -1;
+        return false;
+    }
+
+    internal bool TryGetSlotValueKind(int slotId, out VariableValueKind valueKind)
+    {
+        if (TryGetMaterializedSlot(slotId) is { } existing)
+        {
+            valueKind = existing.ValueKind;
+            return true;
+        }
+
+        if (_module?.TryGetStaticDescriptor(slotId) is { } desc)
+        {
+            valueKind = desc.ValueKind;
+            return true;
+        }
+
+        valueKind = default;
+        return false;
+    }
+
+    internal bool TryGetSlotShape(
+        int slotId,
+        out bool isCharaData,
+        out int rank,
+        out int dim0,
+        out int dim1,
+        out int dim2)
+    {
+        if (TryGetMaterializedSlot(slotId) is { } existing)
+        {
+            isCharaData = existing.IsCharaData;
+            rank = existing.Rank;
+            dim0 = existing.Dim0;
+            dim1 = existing.Dim1;
+            dim2 = existing.Dim2;
+            return true;
+        }
+
+        if (_module?.TryGetStaticDescriptor(slotId) is { } desc)
+        {
+            isCharaData = desc.IsCharaData || desc.Scope == VariableScopeKind.CharacterDim;
+            rank = desc.Dimensions.Length;
+            dim0 = rank >= 1 ? Math.Max(1, desc.Dimensions[0]) : 1;
+            dim1 = rank >= 2 ? Math.Max(1, desc.Dimensions[1]) : 1;
+            dim2 = rank >= 3 ? Math.Max(1, desc.Dimensions[2]) : 1;
+            return true;
+        }
+
+        isCharaData = false;
+        rank = 0;
+        dim0 = 0;
+        dim1 = 0;
+        dim2 = 0;
         return false;
     }
 

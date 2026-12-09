@@ -4,47 +4,60 @@ using Hypera.Compiler;
 
 namespace Hypera.Runtime;
 
+internal enum ParamBindKind : byte
+{
+    ByRef = 0,
+    FrameLocalInt = 1,
+    FrameLocalIntSub = 2,
+    FrameLocalStr = 3,
+    FrameLocalStrSub = 4,
+    GlobalInt0D = 5,
+    GlobalInt1D = 6,
+    GlobalInt2D = 7,
+    GlobalInt3D = 8,
+    GlobalStr0D = 9,
+    GlobalStr1D = 10,
+    GlobalStr2D = 11,
+    GlobalStr3D = 12,
+    Discard = 13,
+}
+
+internal readonly record struct CompiledParamBinding(
+    ParamBindKind Kind,
+    int TargetIndex,
+    long Sub0,
+    long Sub1,
+    long Sub2,
+    byte SubRank,
+    bool HasDefaultValue,
+    long DefaultIntValue,
+    string DefaultStrValue);
+
+/// <summary>
+/// Immutable, thread-safe per-function frame-binding plan cached on <see cref="BytecodeModule"/>
+/// and shared across all concurrent <see cref="EmueraEngine"/> sessions.
+/// </summary>
+internal sealed class SharedFunctionBindingPlan
+{
+    public required FunctionDescriptor Descriptor { get; init; }
+    public required int IntRegCount { get; init; }
+    public required int StrRegCount { get; init; }
+    public required int FrameLocalCount { get; init; }
+    public required VariableSlotDescriptor[] DynamicLocals { get; init; }
+    public required VariableSlotDescriptor[] RefLocals { get; init; }
+    public required CompiledParamBinding[] ParamBindings { get; init; }
+    public required int ModuleArgSlotId { get; init; }
+    public required int ModuleArgsSlotId { get; init; }
+    public required int ModuleArgfSlotId { get; init; }
+}
+
 public sealed partial class EmueraEngine
 {
-    private enum ParamBindKind : byte
-    {
-        ByRef = 0,
-        FrameLocalInt = 1,
-        FrameLocalIntSub = 2,
-        FrameLocalStr = 3,
-        FrameLocalStrSub = 4,
-        GlobalInt0D = 5,
-        GlobalInt1D = 6,
-        GlobalInt2D = 7,
-        GlobalInt3D = 8,
-        GlobalStr0D = 9,
-        GlobalStr1D = 10,
-        GlobalStr2D = 11,
-        GlobalStr3D = 12,
-    }
-
-    private readonly record struct CompiledParamBinding(
-        ParamBindKind Kind,
-        int TargetIndex,
-        long Sub0,
-        long Sub1,
-        long Sub2,
-        byte SubRank,
-        bool HasDefaultValue,
-        long DefaultIntValue,
-        string DefaultStrValue);
-
     private sealed class FunctionRuntimePlan
     {
         private const int MaxOverflowPool = 3;
 
-        public required FunctionDescriptor Descriptor { get; init; }
-        public required int IntRegCount { get; init; }
-        public required int StrRegCount { get; init; }
-        public required int FrameLocalCount { get; init; }
-        public required VariableSlotDescriptor[] DynamicLocals { get; init; }
-        public required VariableSlotDescriptor[] RefLocals { get; init; }
-        public required CompiledParamBinding[] ParamBindings { get; init; }
+        public required SharedFunctionBindingPlan Shared { get; init; }
         public int ArgSlotId;
         public int ArgsSlotId;
         public int ArgfSlotId;
@@ -97,7 +110,7 @@ public sealed partial class EmueraEngine
         if ((uint)fnId < (uint)_functionPlans.Length)
         {
             FunctionRuntimePlan? existing = _functionPlans[fnId];
-            if (existing is not null)
+            if (existing is not null && ReferenceEquals(existing.Shared.Descriptor, desc))
             {
                 if (FastVariables is not null && existing.ResolvedDynamicSlotVersion != FastVariables.DynamicSlotVersion)
                 {
@@ -108,6 +121,32 @@ public sealed partial class EmueraEngine
             }
         }
 
+        SharedFunctionBindingPlan shared = Module.GetOrCreateSharedFunctionPlan(desc, static (d, m) => BuildSharedFunctionPlan(d, m));
+        bool hasFastVars = FastVariables is not null;
+        var plan = new FunctionRuntimePlan
+        {
+            Shared = shared,
+            ArgSlotId = hasFastVars ? shared.ModuleArgSlotId : -1,
+            ArgsSlotId = hasFastVars ? shared.ModuleArgsSlotId : -1,
+            ArgfSlotId = hasFastVars ? shared.ModuleArgfSlotId : -1,
+            ResolvedDynamicSlotVersion = hasFastVars && FastVariables!.DynamicSlotVersion == 0 ? 0 : -1,
+        };
+
+        if (hasFastVars && plan.ResolvedDynamicSlotVersion != FastVariables!.DynamicSlotVersion)
+        {
+            RefreshPlanArgSlots(plan);
+        }
+
+        if ((uint)fnId < (uint)_functionPlans.Length && ReferenceEquals(Module.Functions[fnId], desc))
+        {
+            _functionPlans[fnId] = plan;
+        }
+
+        return plan;
+    }
+
+    private static SharedFunctionBindingPlan BuildSharedFunctionPlan(FunctionDescriptor desc, BytecodeModule module)
+    {
         int frameLocalCount = 0;
         int dynCount = 0;
         int refCount = 0;
@@ -143,7 +182,7 @@ public sealed partial class EmueraEngine
             }
         }
 
-        StringComparison varCmp = Module.CompilerOptions.IgnoreCase
+        StringComparison varCmp = module.CompilerOptions.IgnoreCase
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
@@ -156,6 +195,12 @@ public sealed partial class EmueraEngine
             if (p.IsByRef)
             {
                 paramBindings[i] = new CompiledParamBinding(ParamBindKind.ByRef, p.RegisterOrSlotIndex, 0L, 0L, 0L, 0, false, 0L, string.Empty);
+                continue;
+            }
+
+            if (p.RegisterOrSlotIndex == -1)
+            {
+                paramBindings[i] = new CompiledParamBinding(ParamBindKind.Discard, -1, 0L, 0L, 0L, 0, false, 0L, string.Empty);
                 continue;
             }
 
@@ -214,7 +259,20 @@ public sealed partial class EmueraEngine
                 p.DefaultStrValue ?? string.Empty);
         }
 
-        var plan = new FunctionRuntimePlan
+        bool prunedDefaultFuncStatics = (module.ModuleFlags & BytecodeModuleFlags.PrunedDefaultFunctionStatics) != 0;
+        int moduleArgSlotId = desc.ArgSlotId >= 0
+            ? desc.ArgSlotId
+            : !prunedDefaultFuncStatics && module.TryResolveStaticSlotId($"ARG@{desc.Name}", out int argId) ? argId : -1;
+        int moduleArgsSlotId = desc.ArgsSlotId >= 0
+            ? desc.ArgsSlotId
+            : !prunedDefaultFuncStatics && module.TryResolveStaticSlotId($"ARGS@{desc.Name}", out int argsId) ? argsId : -1;
+        int moduleArgfSlotId = !module.CompilerOptions.SkiaRealNumericProfile
+            ? -1
+            : desc.ArgfSlotId >= 0
+                ? desc.ArgfSlotId
+                : !prunedDefaultFuncStatics && module.TryResolveStaticSlotId($"ARGF@{desc.Name}", out int argfId) ? argfId : -1;
+
+        return new SharedFunctionBindingPlan
         {
             Descriptor = desc,
             IntRegCount = Math.Max((int)desc.IntRegisterCount, 1),
@@ -223,20 +281,10 @@ public sealed partial class EmueraEngine
             DynamicLocals = dynLocals,
             RefLocals = refLocals,
             ParamBindings = paramBindings,
-            ArgSlotId = -1,
-            ArgsSlotId = -1,
-            ArgfSlotId = -1,
-            ResolvedDynamicSlotVersion = -1,
+            ModuleArgSlotId = moduleArgSlotId,
+            ModuleArgsSlotId = moduleArgsSlotId,
+            ModuleArgfSlotId = moduleArgfSlotId,
         };
-
-        RefreshPlanArgSlots(plan);
-
-        if ((uint)fnId < (uint)_functionPlans.Length)
-        {
-            _functionPlans[fnId] = plan;
-        }
-
-        return plan;
     }
 
     private void RefreshPlanArgSlots(FunctionRuntimePlan plan)
@@ -250,15 +298,34 @@ public sealed partial class EmueraEngine
             return;
         }
 
-        string name = plan.Descriptor.Name;
-        plan.ArgSlotId = FastVariables.TryResolveExistingSlot($"ARG@{name}", out int argId) ? argId : -1;
-        plan.ArgsSlotId = FastVariables.TryResolveExistingSlot($"ARGS@{name}", out int argsId) ? argsId : -1;
-        plan.ArgfSlotId = Module.CompilerOptions.SkiaRealNumericProfile
-            && FastVariables.TryResolveExistingSlot($"ARGF@{name}", out int argfId)
-            ? argfId
-            : -1;
+        SharedFunctionBindingPlan shared = plan.Shared;
+        string name = shared.Descriptor.Name;
+        if (plan.ArgSlotId < 0)
+        {
+            plan.ArgSlotId = shared.ModuleArgSlotId >= 0
+                ? shared.ModuleArgSlotId
+                : FastVariables.TryResolveLocalSlot($"ARG@{name}", out int argId) ? argId : -1;
+        }
+
+        if (plan.ArgsSlotId < 0)
+        {
+            plan.ArgsSlotId = shared.ModuleArgsSlotId >= 0
+                ? shared.ModuleArgsSlotId
+                : FastVariables.TryResolveLocalSlot($"ARGS@{name}", out int argsId) ? argsId : -1;
+        }
+
+        if (plan.ArgfSlotId < 0 && Module.CompilerOptions.SkiaRealNumericProfile)
+        {
+            plan.ArgfSlotId = shared.ModuleArgfSlotId >= 0
+                ? shared.ModuleArgfSlotId
+                : FastVariables.TryResolveLocalSlot($"ARGF@{name}", out int argfId) ? argfId : -1;
+        }
+
         plan.ResolvedDynamicSlotVersion = FastVariables.DynamicSlotVersion;
     }
+
+    internal SharedFunctionBindingPlan? TryGetCachedSharedPlanForTest(int functionId) =>
+        (uint)functionId < (uint)_functionPlans.Length ? _functionPlans[functionId]?.Shared : null;
 
     private static CallFrame AcquireActivationFrame(
         FunctionRuntimePlan plan,
@@ -266,7 +333,8 @@ public sealed partial class EmueraEngine
         bool expectsStrReturn,
         bool discardReturnReg)
     {
-        FunctionDescriptor desc = plan.Descriptor;
+        SharedFunctionBindingPlan shared = plan.Shared;
+        FunctionDescriptor desc = shared.Descriptor;
         CallFrame? pooled = plan.TryPopPooled();
         if (pooled is not null)
         {
@@ -274,16 +342,16 @@ public sealed partial class EmueraEngine
             return pooled;
         }
 
-        FrameLocalStorage[] localSlots = plan.FrameLocalCount > 0 ? new FrameLocalStorage[plan.FrameLocalCount] : [];
-        for (int i = 0; i < plan.DynamicLocals.Length; i++)
+        FrameLocalStorage[] localSlots = shared.FrameLocalCount > 0 ? new FrameLocalStorage[shared.FrameLocalCount] : [];
+        for (int i = 0; i < shared.DynamicLocals.Length; i++)
         {
-            VariableSlotDescriptor lv = plan.DynamicLocals[i];
+            VariableSlotDescriptor lv = shared.DynamicLocals[i];
             localSlots[lv.SlotId] = FrameLocalStorage.CreateDynamic(lv.SlotId, lv);
         }
 
-        for (int i = 0; i < plan.RefLocals.Length; i++)
+        for (int i = 0; i < shared.RefLocals.Length; i++)
         {
-            VariableSlotDescriptor lv = plan.RefLocals[i];
+            VariableSlotDescriptor lv = shared.RefLocals[i];
             localSlots[lv.SlotId] = FrameLocalStorage.CreateUnboundRef(lv.SlotId, lv.Name, lv.ValueKind, Math.Max(1, lv.Dimensions.Length));
         }
 
@@ -291,8 +359,8 @@ public sealed partial class EmueraEngine
             desc.FunctionId,
             desc.Name,
             desc.EntryPc,
-            plan.IntRegCount,
-            plan.StrRegCount,
+            shared.IntRegCount,
+            shared.StrRegCount,
             callerReturnReg,
             expectsStrReturn)
         {
@@ -313,7 +381,8 @@ public sealed partial class EmueraEngine
 
     private void BindCallArguments(CallFrame caller, CallFrame callee, FunctionRuntimePlan plan, Instruction insn)
     {
-        FunctionDescriptor target = plan.Descriptor;
+        SharedFunctionBindingPlan shared = plan.Shared;
+        FunctionDescriptor target = shared.Descriptor;
         // Clear ARG@FUNC / ARGS@FUNC before binding arguments (O(1) pre-resolved slot IDs, zero string allocations!)
         ResetFunctionArgStatics(plan);
 
@@ -339,7 +408,7 @@ public sealed partial class EmueraEngine
         }
 
         // Bind declared formal parameters via pre-compiled binding descriptors
-        CompiledParamBinding[] bindings = plan.ParamBindings;
+        CompiledParamBinding[] bindings = shared.ParamBindings;
         for (int i = 0; i < bindings.Length; i++)
         {
             CompiledParamBinding b = bindings[i];
@@ -347,6 +416,9 @@ public sealed partial class EmueraEngine
 
             switch (b.Kind)
             {
+                case ParamBindKind.Discard:
+                    break;
+
                 case ParamBindKind.ByRef:
                 {
                     if (tag != CallArgTag.ByRef)

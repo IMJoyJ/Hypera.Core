@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Rendering;
@@ -6,6 +7,31 @@ namespace Hypera.Runtime;
 
 internal static partial class VmBuiltinExecutor
 {
+    private const PrintModifierFlags TextSourceModifierMask =
+        PrintModifierFlags.ConstString | PrintModifierFlags.FromStrForm;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string ResolveConsolePrintText(
+        EmueraEngine engine,
+        CallFrame frame,
+        Instruction insn,
+        PrintModifierFlags flags,
+        bool allowConstString = true)
+    {
+        if ((flags & PrintModifierFlags.FromStrForm) != 0)
+        {
+            return frame.FinishStrForm();
+        }
+
+        if (allowConstString && (flags & PrintModifierFlags.ConstString) != 0)
+        {
+            return engine.Module.StringConstants[insn.Immediate];
+        }
+
+        string[] strRegs = frame.StrRegisters;
+        return insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
+    }
+
     // -------------------------------------------------------------------------
     // Console & Rich Layout Opcodes (0x00C0..0x00D1)
     // -------------------------------------------------------------------------
@@ -13,17 +39,23 @@ internal static partial class VmBuiltinExecutor
     public static bool ExecuteConsoleOp(EmueraEngine engine, CallFrame frame, Instruction insn)
     {
         var flags = (PrintModifierFlags)insn.Aux;
+        PrintModifierFlags styleFlags = flags & ~TextSourceModifierMask;
         bool isPrintOpcode = insn.Op is OpCode.Print or OpCode.PrintLine or OpCode.PrintWait or OpCode.PrintSingle or OpCode.PrintColumn;
-        if (isPrintOpcode && (flags & PrintModifierFlags.DebugOnly) != 0)
+        bool isTextPrintOpcode = isPrintOpcode || insn.Op is OpCode.ReuseLastLine or OpCode.HtmlPrint;
+
+        if (isPrintOpcode && (styleFlags & PrintModifierFlags.DebugOnly) != 0)
         {
             frame.PassiveDebugGuardEndPc = -1;
             if ((engine.Options.UseDebugCommand || engine.AlwaysCaptureDebugPrint) &&
                 insn.Op is OpCode.Print or OpCode.PrintLine)
             {
-                string[] dbgRegs = frame.StrRegisters;
-                string dbgText = insn.A < dbgRegs.Length ? (dbgRegs[insn.A] ?? string.Empty) : string.Empty;
-                bool dbgNewLine = insn.Op == OpCode.PrintLine || (flags & PrintModifierFlags.NewLine) != 0;
+                string dbgText = ResolveConsolePrintText(engine, frame, insn, flags);
+                bool dbgNewLine = insn.Op == OpCode.PrintLine || (styleFlags & PrintModifierFlags.NewLine) != 0;
                 engine.AppendDebugLog(dbgText, dbgNewLine);
+            }
+            else if ((flags & PrintModifierFlags.FromStrForm) != 0)
+            {
+                _ = frame.FinishStrForm();
             }
 
             return false;
@@ -31,6 +63,11 @@ internal static partial class VmBuiltinExecutor
 
         if (engine.IsSkipDisplay && insn.Op is not (OpCode.SetColor or OpCode.SetBgColor or OpCode.SetStyle or OpCode.SetAlignment or OpCode.SetFont))
         {
+            if (isTextPrintOpcode && (flags & PrintModifierFlags.FromStrForm) != 0)
+            {
+                _ = frame.FinishStrForm();
+            }
+
             return false;
         }
 
@@ -41,43 +78,43 @@ internal static partial class VmBuiltinExecutor
         {
             case OpCode.Print:
             {
-                string text = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
-                engine.PrintStyled(text, flags);
-                bool noNewLineWait = (flags & PrintModifierFlags.NoNewLineWait) != 0;
-                return (flags & (PrintModifierFlags.WaitInput | PrintModifierFlags.NoNewLineWait)) != 0
+                string text = ResolveConsolePrintText(engine, frame, insn, flags);
+                engine.PrintStyled(text, styleFlags);
+                bool noNewLineWait = (styleFlags & PrintModifierFlags.NoNewLineWait) != 0;
+                return (styleFlags & (PrintModifierFlags.WaitInput | PrintModifierFlags.NoNewLineWait)) != 0
                     && engine.IssueAnyKeyWait(canSkipWithMessageSkip: true, flushPendingLine: !noNewLineWait);
             }
 
             case OpCode.PrintLine:
             {
-                string text = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
-                engine.PrintStyled(text, flags | PrintModifierFlags.NewLine);
+                string text = ResolveConsolePrintText(engine, frame, insn, flags);
+                engine.PrintStyled(text, styleFlags | PrintModifierFlags.NewLine);
                 return false;
             }
 
             case OpCode.PrintWait:
             {
-                string text = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
-                bool noNewLineWait = (flags & PrintModifierFlags.NoNewLineWait) != 0;
+                string text = ResolveConsolePrintText(engine, frame, insn, flags);
+                bool noNewLineWait = (styleFlags & PrintModifierFlags.NoNewLineWait) != 0;
                 PrintModifierFlags eff = noNewLineWait
-                    ? (flags | PrintModifierFlags.WaitInput)
-                    : (flags | PrintModifierFlags.NewLine | PrintModifierFlags.WaitInput);
+                    ? (styleFlags | PrintModifierFlags.WaitInput)
+                    : (styleFlags | PrintModifierFlags.NewLine | PrintModifierFlags.WaitInput);
                 engine.PrintStyled(text, eff);
                 return engine.IssueAnyKeyWait(canSkipWithMessageSkip: true, flushPendingLine: !noNewLineWait);
             }
 
             case OpCode.PrintSingle:
             {
-                string text = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
-                engine.PrintStyled(text, flags | PrintModifierFlags.SingleLine | PrintModifierFlags.NewLine);
+                string text = ResolveConsolePrintText(engine, frame, insn, flags);
+                engine.PrintStyled(text, styleFlags | PrintModifierFlags.SingleLine | PrintModifierFlags.NewLine);
                 return false;
             }
 
             case OpCode.PrintColumn:
             {
-                string text = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
-                bool rightAlign = (flags & PrintModifierFlags.LeftAlignColumn) == 0;
-                engine.PrintColumnCell(text, rightAlign, flags);
+                string text = ResolveConsolePrintText(engine, frame, insn, flags);
+                bool rightAlign = (styleFlags & PrintModifierFlags.LeftAlignColumn) == 0;
+                engine.PrintColumnCell(text, rightAlign, styleFlags);
                 return false;
             }
 
@@ -106,7 +143,7 @@ internal static partial class VmBuiltinExecutor
                     intRegs[insn.C],
                     vars.ReplaceConfig.BarChar1,
                     vars.ReplaceConfig.BarChar2);
-                engine.PrintStyled(bar, flags);
+                engine.PrintStyled(bar, styleFlags);
                 return false;
             }
 
@@ -123,20 +160,21 @@ internal static partial class VmBuiltinExecutor
 
             case OpCode.ReuseLastLine:
             {
-                string text = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
+                string text = ResolveConsolePrintText(engine, frame, insn, flags);
                 engine.ReuseLastLine(text);
                 return false;
             }
 
             case OpCode.HtmlPrint:
             {
-                string html = insn.A < strRegs.Length ? (strRegs[insn.A] ?? string.Empty) : string.Empty;
-                bool isIsland = (flags & PrintModifierFlags.HtmlIsland) != 0;
-                bool noNewLine = (flags & PrintModifierFlags.HtmlNoNewLine) != 0;
+                bool isIsland = (styleFlags & PrintModifierFlags.HtmlIsland) != 0;
+                bool noNewLine = (styleFlags & PrintModifierFlags.HtmlNoNewLine) != 0;
+                bool allowConst = !isIsland || (styleFlags & PrintModifierFlags.HtmlIslandDepthReg) != 0;
+                string html = ResolveConsolePrintText(engine, frame, insn, flags, allowConstString: allowConst);
                 int islandDepth = 0;
                 if (isIsland)
                 {
-                    islandDepth = (flags & PrintModifierFlags.HtmlIslandDepthReg) != 0 && insn.B < intRegs.Length
+                    islandDepth = (styleFlags & PrintModifierFlags.HtmlIslandDepthReg) != 0 && insn.B < intRegs.Length
                         ? (int)Math.Clamp(intRegs[insn.B], int.MinValue, int.MaxValue)
                         : insn.Immediate;
                 }
@@ -221,6 +259,92 @@ internal static partial class VmBuiltinExecutor
         return false;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool ExecuteFormatStr1DirectPrint(
+        EmueraEngine engine,
+        CallFrame frame,
+        FormatStr1PrintKind printKind,
+        PrintModifierFlags flags,
+        string text)
+    {
+        PrintModifierFlags styleFlags = flags & ~TextSourceModifierMask;
+        bool isPrintKind = printKind is FormatStr1PrintKind.Print
+            or FormatStr1PrintKind.PrintLine
+            or FormatStr1PrintKind.PrintWait
+            or FormatStr1PrintKind.PrintSingle
+            or FormatStr1PrintKind.PrintColumn;
+
+        if (isPrintKind && (styleFlags & PrintModifierFlags.DebugOnly) != 0)
+        {
+            frame.PassiveDebugGuardEndPc = -1;
+            if ((engine.Options.UseDebugCommand || engine.AlwaysCaptureDebugPrint)
+                && printKind is FormatStr1PrintKind.Print or FormatStr1PrintKind.PrintLine)
+            {
+                bool dbgNewLine = printKind == FormatStr1PrintKind.PrintLine
+                    || (styleFlags & PrintModifierFlags.NewLine) != 0;
+                engine.AppendDebugLog(text, dbgNewLine);
+            }
+
+            return false;
+        }
+
+        if (engine.IsSkipDisplay)
+        {
+            return false;
+        }
+
+        switch (printKind)
+        {
+            case FormatStr1PrintKind.Print:
+            {
+                engine.PrintStyled(text, styleFlags);
+                bool noNewLineWait = (styleFlags & PrintModifierFlags.NoNewLineWait) != 0;
+                return (styleFlags & (PrintModifierFlags.WaitInput | PrintModifierFlags.NoNewLineWait)) != 0
+                    && engine.IssueAnyKeyWait(canSkipWithMessageSkip: true, flushPendingLine: !noNewLineWait);
+            }
+
+            case FormatStr1PrintKind.PrintLine:
+                engine.PrintStyled(text, styleFlags | PrintModifierFlags.NewLine);
+                return false;
+
+            case FormatStr1PrintKind.PrintWait:
+            {
+                bool noNewLineWait = (styleFlags & PrintModifierFlags.NoNewLineWait) != 0;
+                PrintModifierFlags eff = noNewLineWait
+                    ? (styleFlags | PrintModifierFlags.WaitInput)
+                    : (styleFlags | PrintModifierFlags.NewLine | PrintModifierFlags.WaitInput);
+                engine.PrintStyled(text, eff);
+                return engine.IssueAnyKeyWait(canSkipWithMessageSkip: true, flushPendingLine: !noNewLineWait);
+            }
+
+            case FormatStr1PrintKind.PrintSingle:
+                engine.PrintStyled(text, styleFlags | PrintModifierFlags.SingleLine | PrintModifierFlags.NewLine);
+                return false;
+
+            case FormatStr1PrintKind.PrintColumn:
+            {
+                bool rightAlign = (styleFlags & PrintModifierFlags.LeftAlignColumn) == 0;
+                engine.PrintColumnCell(text, rightAlign, styleFlags);
+                return false;
+            }
+
+            case FormatStr1PrintKind.ReuseLastLine:
+                engine.ReuseLastLine(text);
+                return false;
+
+            case FormatStr1PrintKind.HtmlPrint:
+            {
+                bool isIsland = (styleFlags & PrintModifierFlags.HtmlIsland) != 0;
+                bool noNewLine = (styleFlags & PrintModifierFlags.HtmlNoNewLine) != 0;
+                engine.PrintHtml(text, isIsland, noNewLine, 0);
+                return false;
+            }
+
+            default:
+                throw new InvalidOperationException($"Invalid FormatStr1 print kind '{(ushort)printKind}'.");
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Dedicated Graphics / Sprite / CBG Opcodes (0x00E0..0x00EC)
     // -------------------------------------------------------------------------
@@ -271,58 +395,8 @@ internal static partial class VmBuiltinExecutor
     }
 
     // -------------------------------------------------------------------------
-    // Extended Subsystem Opcodes: DataTableOp / XmlOp / MapOp / AudioOp
+    // Extended Subsystem Opcodes: AudioOp
     // -------------------------------------------------------------------------
-
-    public static void ExecuteDataTableOp(EmueraEngine engine, CallFrame frame, Instruction insn)
-    {
-        var subOp = (DataTableSubOp)(insn.Immediate != 0 ? insn.Immediate : insn.Aux);
-        var w = new CallWindow(engine, frame, insn);
-        if (subOp == DataTableSubOp.ToXml)
-        {
-            frame.StrRegisters[insn.A] = EvalDataTableToXml(engine, w);
-        }
-        else if (subOp == DataTableSubOp.CellGets)
-        {
-            frame.StrRegisters[insn.A] = EvalDataTableCellGets(engine, w);
-        }
-        else
-        {
-            long res = EvalDataTableInt(engine, subOp, w);
-            if (insn.A < frame.IntRegisters.Length)
-            {
-                frame.IntRegisters[insn.A] = res;
-            }
-        }
-    }
-
-    public static void ExecuteXmlOp(EmueraEngine engine, CallFrame frame, Instruction insn)
-    {
-        var subOp = (XmlSubOp)(insn.Immediate != 0 ? insn.Immediate : insn.Aux);
-        var w = new CallWindow(engine, frame, insn);
-        if (subOp == XmlSubOp.ToStr)
-        {
-            frame.StrRegisters[insn.A] = engine.RequireVariableStore().Xmls.ToStr(w.GetAnyAsKeyString(0));
-        }
-        else
-        {
-            frame.IntRegisters[insn.A] = EvalXmlInt(engine, subOp, w);
-        }
-    }
-
-    public static void ExecuteMapOp(EmueraEngine engine, CallFrame frame, Instruction insn)
-    {
-        var subOp = (MapSubOp)(insn.Immediate != 0 ? insn.Immediate : insn.Aux);
-        var w = new CallWindow(engine, frame, insn);
-        if (subOp is MapSubOp.Get or MapSubOp.GetKeys or MapSubOp.ToXml)
-        {
-            frame.StrRegisters[insn.A] = EvalMapStr(engine, subOp, w);
-        }
-        else
-        {
-            frame.IntRegisters[insn.A] = EvalMapInt(engine, subOp, w);
-        }
-    }
 
     public static void ExecuteAudioOp(EmueraEngine engine, CallFrame frame, Instruction insn)
     {

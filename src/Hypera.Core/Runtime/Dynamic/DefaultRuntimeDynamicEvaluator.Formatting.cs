@@ -130,19 +130,30 @@ public sealed partial class DefaultRuntimeDynamicEvaluator
 
             VariableStore store = engine.RequireVariableStore();
             string lookupName = ResolveLookupVariableName(store, activeFrame, varName, funcScope);
-            if (!store.TryResolveSlot(lookupName, out int slotId))
+            if (store.TryResolveExistingSlot(lookupName, out int slotId))
             {
-                return false;
+                if (!store.TryGetSlotValueKind(slotId, out VariableValueKind kind) || kind != VariableValueKind.Real)
+                {
+                    return false;
+                }
+
+                realValue = BitConverter.Int64BitsToDouble(store.GetInt(slotId, idxSpan));
+                return true;
             }
 
-            VariableSlotStorage? slot = store.TryGetSlot(slotId);
-            if (slot is not { ValueKind: VariableValueKind.Real })
+            if (store.TryMatchDefaultFunctionStatic(lookupName, out VariableValueKind defaultKind, out int defaultSize))
             {
-                return false;
+                if (defaultKind != VariableValueKind.Real)
+                {
+                    return false;
+                }
+
+                ValidateDefaultFunctionStaticIndices(lookupName, defaultSize, idxSpan);
+                realValue = 0.0;
+                return true;
             }
 
-            realValue = BitConverter.Int64BitsToDouble(store.GetInt(slotId, idxSpan));
-            return true;
+            return false;
         }
         catch
         {
@@ -208,13 +219,17 @@ public sealed partial class DefaultRuntimeDynamicEvaluator
         string varName,
         string? explicitFuncScope)
     {
-        if (!string.IsNullOrEmpty(explicitFuncScope))
+        if (explicitFuncScope is not null)
         {
-            string candidate = $"{varName}@{explicitFuncScope}";
-            if (store.TryResolveSlot(candidate, out _))
-            {
-                return candidate;
-            }
+            return explicitFuncScope.Length > 0 ? $"{varName}@{explicitFuncScope}" : $"{varName}@";
+        }
+
+        int inlineAt = varName.IndexOf('@');
+        if (inlineAt >= 0)
+        {
+            string left = varName[..inlineAt].Trim();
+            string right = varName[(inlineAt + 1)..].Trim();
+            return left.Length + 1 + right.Length == varName.Length ? varName : $"{left}@{right}";
         }
 
         if (activeFrame is not null)

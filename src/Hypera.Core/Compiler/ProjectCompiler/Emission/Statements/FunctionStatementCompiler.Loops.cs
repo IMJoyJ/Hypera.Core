@@ -170,16 +170,34 @@ public sealed partial class ErbProjectCompiler
                 condExpr = new IntLiteralExpr(0, lineSpan);
             }
 
-            var mark = _emitter.MarkTempRegs();
-            ushort condReg = _emitter.EmitExprToIntReg(condExpr);
-            int jmpExit = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
-            _emitter.ReleaseTempRegs(mark);
-
-            _loopStack.Push(new LoopFrame(LoopKind.While, lineSpan)
+            var frame = new LoopFrame(LoopKind.While, lineSpan)
             {
-                InitJumpIndex = jmpExit,
                 CondStartPc = condStartPc,
-            });
+            };
+
+            var mark = _emitter.MarkTempRegs();
+            if (IsOptimizationEnabled)
+            {
+                var exitJumps = new List<int>(4);
+                _emitter.EmitBranchIfFalse(condExpr, exitJumps);
+                if (exitJumps.Count > 0)
+                {
+                    frame.InitJumpIndex = exitJumps[0];
+                    for (int i = 1; i < exitJumps.Count; i++)
+                    {
+                        // Extra WHILE exit jumps share the exact same exitPc target as BreakJumps (incl. unclosed EOF patching).
+                        frame.BreakJumps.Add(exitJumps[i]);
+                    }
+                }
+            }
+            else
+            {
+                ushort condReg = _emitter.EmitExprToIntReg(condExpr);
+                frame.InitJumpIndex = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
+            }
+
+            _emitter.ReleaseTempRegs(mark);
+            _loopStack.Push(frame);
         }
 
         private void CompileWendClose(SourceSpan lineSpan)
@@ -198,7 +216,11 @@ public sealed partial class ErbProjectCompiler
 
             _module.Emit(Instruction.Simple(OpCode.Jump, immediate: frame.CondStartPc));
             int exitPc = _module.CurrentPc;
-            _module.PatchImmediate(frame.InitJumpIndex, exitPc);
+            if (frame.InitJumpIndex >= 0)
+            {
+                _module.PatchImmediate(frame.InitJumpIndex, exitPc);
+            }
+
             foreach (int bj in frame.BreakJumps)
             {
                 _module.PatchImmediate(bj, exitPc);
@@ -237,8 +259,21 @@ public sealed partial class ErbProjectCompiler
             }
 
             var mark = _emitter.MarkTempRegs();
-            ushort condReg = _emitter.EmitExprToIntReg(condExpr);
-            _module.Emit(Instruction.Reg1(OpCode.JumpIfTrue, condReg, immediate: frame.BodyStartPc));
+            if (IsOptimizationEnabled)
+            {
+                var backJumps = new List<int>(4);
+                _emitter.EmitBranchIfTrue(condExpr, backJumps);
+                foreach (int bj in backJumps)
+                {
+                    _module.PatchImmediate(bj, frame.BodyStartPc);
+                }
+            }
+            else
+            {
+                ushort condReg = _emitter.EmitExprToIntReg(condExpr);
+                _module.Emit(Instruction.Reg1(OpCode.JumpIfTrue, condReg, immediate: frame.BodyStartPc));
+            }
+
             _emitter.ReleaseTempRegs(mark);
 
             int exitPc = _module.CurrentPc;

@@ -142,6 +142,32 @@ public sealed partial class ErbProjectCompiler
             }
 
             StrFormExpr nameForm = ParseFormString(rawFormTarget, line, argCol, lineSpan, trimOuterSpaces: true);
+
+            if (TryStaticizeConstantCallForm(
+                    nameForm,
+                    line,
+                    rawArgs,
+                    argCol + argsOffset,
+                    lineSpan,
+                    isMethodCall: true,
+                    out UserFunctionSymbol? staticTarget,
+                    out ImmutableArray<ExprNode?> staticArgs))
+            {
+                var staticMark = _emitter.MarkTempRegs();
+                ushort staticDstInt = _emitter.AllocateIntReg();
+                _emitter.EmitUserCall(
+                    staticTarget!.FunctionId,
+                    staticArgs,
+                    dstReturnReg: staticDstInt,
+                    expectsStr: false,
+                    isMethodCall: true,
+                    isTry: isTry,
+                    isJump: false);
+                StoreIntoResult0(staticDstInt);
+                _emitter.ReleaseTempRegs(staticMark);
+                return;
+            }
+
             ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
 
             var mark = _emitter.MarkTempRegs();
@@ -308,22 +334,41 @@ public sealed partial class ErbProjectCompiler
                 }
             }
 
-            ushort retReg;
+            ushort retReg = 0;
+            bool useReturnImm = false;
+            int returnImm = 0;
             if (allTailConstant)
             {
-                retReg = _emitter.AllocateIntReg();
-                _emitter.EmitIntExprInto(vals[0] ?? new IntLiteralExpr(0, lineSpan), retReg);
+                ExprNode firstVal = vals[0] ?? new IntLiteralExpr(0, lineSpan);
+                if (IsOptimizationEnabled && _emitter.TryGetInt32Literal(firstVal, out int immVal))
+                {
+                    useReturnImm = true;
+                    returnImm = immVal;
+                }
+                else
+                {
+                    retReg = _emitter.AllocateIntReg();
+                    _emitter.EmitIntExprInto(firstVal, retReg);
+                }
 
                 if (vals.Count > 1 && _symbols.TryResolveVariable("RESULT", null, null, out ResolvedVariable? resVar) && resVar is not null)
                 {
                     ushort valReg = _emitter.AllocateIntReg();
-                    ushort idxReg = _emitter.AllocateIntReg();
+                    ushort idxReg = IsOptimizationEnabled ? (ushort)0 : _emitter.AllocateIntReg();
                     for (int i = 1; i < vals.Count; i++)
                     {
                         long literalVal = vals[i] is IntLiteralExpr lit ? lit.Value : 0L;
                         _emitter.EmitLoadIntLiteral(valReg, literalVal);
-                        _emitter.EmitLoadIntLiteral(idxReg, i);
-                        _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, valReg, idxReg, resVar.SlotId));
+                        if (IsOptimizationEnabled)
+                        {
+                            BytecodeAbi.PackInt32ToRegs(i, out ushort lo, out ushort hi);
+                            _module.Emit(Instruction.Reg4(OpCode.StoreStaticInt1DImm, valReg, 0, lo, hi, resVar.SlotId, (ushort)VariableSlotOrigin.ModuleStatic));
+                        }
+                        else
+                        {
+                            _emitter.EmitLoadIntLiteral(idxReg, i);
+                            _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, valReg, idxReg, resVar.SlotId));
+                        }
                     }
                 }
             }
@@ -337,16 +382,32 @@ public sealed partial class ErbProjectCompiler
 
                 if (vals.Count > 1 && _symbols.TryResolveVariable("RESULT", null, null, out ResolvedVariable? resVar) && resVar is not null)
                 {
-                    ushort idxReg = _emitter.AllocateIntReg();
+                    ushort idxReg = IsOptimizationEnabled ? (ushort)0 : _emitter.AllocateIntReg();
                     for (int i = 1; i < vals.Count; i++)
                     {
-                        _emitter.EmitLoadIntLiteral(idxReg, i);
-                        _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, (ushort)(retReg + i), idxReg, resVar.SlotId));
+                        if (IsOptimizationEnabled)
+                        {
+                            BytecodeAbi.PackInt32ToRegs(i, out ushort lo, out ushort hi);
+                            _module.Emit(Instruction.Reg4(OpCode.StoreStaticInt1DImm, (ushort)(retReg + i), 0, lo, hi, resVar.SlotId, (ushort)VariableSlotOrigin.ModuleStatic));
+                        }
+                        else
+                        {
+                            _emitter.EmitLoadIntLiteral(idxReg, i);
+                            _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, (ushort)(retReg + i), idxReg, resVar.SlotId));
+                        }
                     }
                 }
             }
 
-            _module.Emit(Instruction.Reg1(OpCode.ReturnInt, retReg));
+            if (useReturnImm)
+            {
+                _module.Emit(Instruction.Simple(OpCode.ReturnInt, returnImm, aux: 1));
+            }
+            else
+            {
+                _module.Emit(Instruction.Reg1(OpCode.ReturnInt, retReg));
+            }
+
             _emitter.ReleaseTempRegs(mark);
         }
 
@@ -375,9 +436,17 @@ public sealed partial class ErbProjectCompiler
             {
                 if (_fn.MethodReturnKind == VariableValueKind.Str)
                 {
-                    ushort sr = _emitter.AllocateStrReg();
-                    _emitter.EmitLoadStrLiteral(sr, string.Empty);
-                    _module.Emit(Instruction.Reg1(OpCode.ReturnStr, sr));
+                    if (IsOptimizationEnabled)
+                    {
+                        int emptyIdx = _module.InternString(string.Empty);
+                        _module.Emit(Instruction.Simple(OpCode.ReturnStr, emptyIdx, aux: 1));
+                    }
+                    else
+                    {
+                        ushort sr = _emitter.AllocateStrReg();
+                        _emitter.EmitLoadStrLiteral(sr, string.Empty);
+                        _module.Emit(Instruction.Reg1(OpCode.ReturnStr, sr));
+                    }
                 }
                 else if (_fn.MethodReturnKind == VariableValueKind.Real)
                 {
@@ -387,9 +456,16 @@ public sealed partial class ErbProjectCompiler
                 }
                 else
                 {
-                    ushort ir = _emitter.AllocateIntReg();
-                    _emitter.EmitLoadIntLiteral(ir, 0L);
-                    _module.Emit(Instruction.Reg1(OpCode.ReturnInt, ir));
+                    if (IsOptimizationEnabled)
+                    {
+                        _module.Emit(Instruction.Simple(OpCode.ReturnInt, immediate: 0, aux: 1));
+                    }
+                    else
+                    {
+                        ushort ir = _emitter.AllocateIntReg();
+                        _emitter.EmitLoadIntLiteral(ir, 0L);
+                        _module.Emit(Instruction.Reg1(OpCode.ReturnInt, ir));
+                    }
                 }
 
                 _emitter.ReleaseTempRegs(mark);
@@ -414,6 +490,11 @@ public sealed partial class ErbProjectCompiler
                 if (retExpr.ValueKind != VariableValueKind.Str)
                 {
                     _diagnostics.ReportError("ERA1632", $"Cannot return integer expression from '#FUNCTIONS' string method '@{_fn.Name}'.", retExpr.Span, _fn.FilePath, null, [_fn.Name]);
+                }
+                else if (IsOptimizationEnabled && _emitter.TryGetStaticStrConst(retExpr, out string retStr))
+                {
+                    int strIdx = _module.InternString(retStr);
+                    _module.Emit(Instruction.Simple(OpCode.ReturnStr, strIdx, aux: 1));
                 }
                 else
                 {
@@ -443,6 +524,10 @@ public sealed partial class ErbProjectCompiler
                 if (retExpr.ValueKind != VariableValueKind.Int)
                 {
                     _diagnostics.ReportError("ERA1633", $"Cannot return string expression from '#FUNCTION' integer method '@{_fn.Name}'.", retExpr.Span, _fn.FilePath, null, [_fn.Name]);
+                }
+                else if (IsOptimizationEnabled && _emitter.TryGetInt32Literal(retExpr, out int retInt))
+                {
+                    _module.Emit(Instruction.Simple(OpCode.ReturnInt, retInt, aux: 1));
                 }
                 else
                 {

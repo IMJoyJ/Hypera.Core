@@ -6,6 +6,26 @@ using Hypera.Diagnostics;
 namespace Hypera.Bytecode;
 
 /// <summary>
+/// Feature and encoding flags stored in <see cref="BytecodeModuleHeader.Flags"/> and
+/// <see cref="BytecodeModule.ModuleFlags"/> for HEB v4 modules.
+/// Reserved bits <c>8..15</c> are hard-rejected during deserialization and verification.
+/// </summary>
+[Flags]
+public enum BytecodeModuleFlags : ushort
+{
+    None = 0,
+    IsReleaseBuild = 1 << 0,
+    HasLineSourceMap = 1 << 1,
+    CompactAosInstructions = 1 << 2,
+    HasMergedFunctions = 1 << 3,
+    PrunedDefaultFunctionStatics = 1 << 4,
+    DebugStatementsStripped = 1 << 5,
+    HasJumpTablesSection = 1 << 6,
+    IsOptimized = 1 << 7,
+    KnownMask = 0x00FF,
+}
+
+/// <summary>
 /// Binary header for Hypera Executable Bytecode (.heb) modules.
 /// Magic bytes: "HEBC" (0x43424548 in little-endian).
 /// </summary>
@@ -20,10 +40,12 @@ public readonly record struct BytecodeModuleHeader(
     uint StaticVariableCount)
 {
     public const uint ExpectedMagic = 0x43424548u; // "HEBC" in little-endian ASCII
-    public const ushort CurrentVersion = 3;
+    public const ushort CurrentVersion = 4;
     public const int SizeInBytes = 28;
 
-    public bool IsValid => Magic == ExpectedMagic && Version == CurrentVersion;
+    public bool HasUnknownFlags => (Flags & ~(ushort)BytecodeModuleFlags.KnownMask) != 0;
+
+    public bool IsValid => Magic == ExpectedMagic && Version == CurrentVersion && !HasUnknownFlags;
 
     public static BytecodeModuleHeader Create(
         uint instructionCount,
@@ -143,7 +165,14 @@ public sealed record FunctionDescriptor(
     VariableValueKind? MethodReturnKind,
     EventDirectiveFlags EventFlags,
     ImmutableArray<FunctionParameterDescriptor> Parameters,
-    ImmutableArray<VariableSlotDescriptor> LocalVariables);
+    ImmutableArray<VariableSlotDescriptor> LocalVariables)
+{
+    public int HeaderFileId { get; init; } = -1;
+    public int HeaderLineNo { get; init; } = 0;
+    public int ArgSlotId { get; init; } = -1;
+    public int ArgsSlotId { get; init; } = -1;
+    public int ArgfSlotId { get; init; } = -1;
+}
 
 public readonly record struct EventHandlerEntry(
     int FunctionId,
@@ -153,6 +182,22 @@ public readonly record struct EventHandlerEntry(
 public sealed record EventFunctionGroup(
     string EventName,
     ImmutableArray<EventHandlerEntry> OrderedHandlers);
+
+public readonly record struct FunctionStaticDefaultSizes(
+    int Local = 1000,
+    int Locals = 100,
+    int Arg = 1000,
+    int Args = 100,
+    int Localf = 1000,
+    int Argf = 1000)
+{
+    public FunctionStaticDefaultSizes()
+        : this(1000, 100, 1000, 100, 1000, 1000)
+    {
+    }
+
+    public static FunctionStaticDefaultSizes Default { get; } = new(1000, 100, 1000, 100, 1000, 1000);
+}
 
 /// <summary>
 /// Immutable compiled bytecode module (.heb) shareable across concurrent <see cref="Runtime.EmueraEngine"/> instances.
@@ -164,11 +209,16 @@ public sealed class BytecodeModule
     private FunctionLookupIndex? _functionLookupIndex;
     private Dictionary<string, int>? _engineFunctionNameMap;
     private Dictionary<string, EventFunctionGroup>? _eventGroupMap;
+    private Runtime.SharedFunctionBindingPlan?[]? _sharedFunctionPlans;
 
     public required BytecodeModuleHeader Header { get; init; }
+    public BytecodeModuleFlags ModuleFlags { get; init; }
     public CompilerOptions CompilerOptions { get; init; } = CompilerOptions.Default;
     public ReplaceConfiguration ReplaceConfig { get; init; } = ReplaceConfiguration.Default;
     public ImmutableArray<Instruction> Instructions { get; init; } = [];
+    public ImmutableArray<DenseIntJumpTable> DenseIntJumpTables { get; init; } = ImmutableArray<DenseIntJumpTable>.Empty;
+    public ImmutableArray<SparseIntJumpTable> SparseIntJumpTables { get; init; } = ImmutableArray<SparseIntJumpTable>.Empty;
+    public ImmutableArray<StringJumpTable> StringJumpTables { get; init; } = ImmutableArray<StringJumpTable>.Empty;
     public ImmutableArray<long> IntConstants { get; init; } = [];
     public ImmutableArray<string> StringConstants { get; init; } = [];
     public ImmutableArray<FunctionDescriptor> Functions { get; init; } = [];
@@ -176,6 +226,7 @@ public sealed class BytecodeModule
     public ImmutableArray<VariableSlotDescriptor> StaticVariables { get; init; } = [];
     public ImmutableArray<string> DefinedMacros { get; init; } = [];
     public SourceMap SourceMap { get; init; } = SourceMap.Empty;
+    public FunctionStaticDefaultSizes DefaultFunctionStaticSizes { get; init; } = FunctionStaticDefaultSizes.Default;
 
     public static BytecodeModule Empty { get; } = new()
     {
@@ -183,6 +234,8 @@ public sealed class BytecodeModule
     };
 
     internal int MaxStaticSlotId => GetStaticSlotIndex().MaxSlotId;
+
+    internal bool HasStaticNameIndex => Volatile.Read(ref _staticSlotIndex)?.HasNameToSlot == true;
 
     internal IReadOnlyCollection<string> StaticVariableNames => GetStaticSlotIndex().GetNameToSlot(this).Keys;
 
@@ -195,8 +248,106 @@ public sealed class BytecodeModule
     internal bool TryGetFunctionById(int functionId, out FunctionDescriptor? descriptor) =>
         GetFunctionLookupIndex().TryGetById(this, functionId, out descriptor);
 
-    internal bool TryGetFunctionByName(string name, out FunctionDescriptor? descriptor) =>
-        GetFunctionLookupIndex().TryGetByName(this, name, out descriptor);
+    internal bool FunctionExists(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+
+        return GetEngineFunctionNameMap().ContainsKey(name)
+            || GetEventGroupMap().ContainsKey(name);
+    }
+
+    internal bool TryGetFunctionByName(string name, out FunctionDescriptor? descriptor)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            descriptor = null;
+            return false;
+        }
+
+        if (GetEngineFunctionNameMap().TryGetValue(name, out int fnIndex))
+        {
+            descriptor = Functions[fnIndex];
+            return true;
+        }
+
+        if (GetEventGroupMap().TryGetValue(name, out EventFunctionGroup? grp))
+        {
+            if (!grp.OrderedHandlers.IsDefaultOrEmpty)
+            {
+                EventHandlerEntry first = grp.OrderedHandlers[0];
+                for (int i = 1; i < grp.OrderedHandlers.Length; i++)
+                {
+                    EventHandlerEntry candidate = grp.OrderedHandlers[i];
+                    if (candidate.DefinitionOrder < first.DefinitionOrder)
+                    {
+                        first = candidate;
+                    }
+                }
+
+                if (TryGetFunctionById(first.FunctionId, out descriptor) && descriptor is not null)
+                {
+                    return true;
+                }
+            }
+
+            StringComparison cmp = (CompilerOptions.IgnoreCase && !CompilerOptions.CompatiFunctionNoIgnoreCase)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            for (int i = 0; i < Functions.Length; i++)
+            {
+                if (string.Equals(Functions[i].Name, name, cmp))
+                {
+                    descriptor = Functions[i];
+                    return true;
+                }
+            }
+        }
+
+        descriptor = null;
+        return false;
+    }
+
+    internal Runtime.SharedFunctionBindingPlan GetOrCreateSharedFunctionPlan(
+        FunctionDescriptor desc,
+        Func<FunctionDescriptor, BytecodeModule, Runtime.SharedFunctionBindingPlan> factory)
+    {
+        int fnId = desc.FunctionId;
+        int len = Functions.Length;
+        if ((uint)fnId >= (uint)len || !ReferenceEquals(Functions[fnId], desc))
+        {
+            return factory(desc, this);
+        }
+
+        Runtime.SharedFunctionBindingPlan?[]? plans = Volatile.Read(ref _sharedFunctionPlans);
+        if (plans is null)
+        {
+            var allocated = new Runtime.SharedFunctionBindingPlan?[len];
+            plans = Interlocked.CompareExchange(ref _sharedFunctionPlans, allocated, null) ?? allocated;
+        }
+
+        Runtime.SharedFunctionBindingPlan? existing = Volatile.Read(ref plans[fnId]);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        Runtime.SharedFunctionBindingPlan created = factory(desc, this);
+        return Interlocked.CompareExchange(ref plans[fnId], created, null) ?? created;
+    }
+
+    internal Runtime.SharedFunctionBindingPlan? TryGetSharedFunctionPlan(int functionId)
+    {
+        Runtime.SharedFunctionBindingPlan?[]? plans = Volatile.Read(ref _sharedFunctionPlans);
+        if (plans is null || (uint)functionId >= (uint)plans.Length)
+        {
+            return null;
+        }
+
+        return Volatile.Read(ref plans[functionId]);
+    }
 
     internal IReadOnlyDictionary<string, int> GetEngineFunctionNameMap()
     {
@@ -211,11 +362,13 @@ public sealed class BytecodeModule
             : StringComparer.Ordinal;
 
         IReadOnlyDictionary<string, EventFunctionGroup> eventMap = GetEventGroupMap();
+        bool hasEvents = eventMap.Count > 0;
         var created = new Dictionary<string, int>(Functions.Length, funcCmp);
+        bool hasEventFlaggedNonEvent = false;
         for (int i = 0; i < Functions.Length; i++)
         {
             FunctionDescriptor fn = Functions[i];
-            if (eventMap.ContainsKey(fn.Name))
+            if (hasEvents && eventMap.ContainsKey(fn.Name))
             {
                 continue;
             }
@@ -224,18 +377,25 @@ public sealed class BytecodeModule
             {
                 created.TryAdd(fn.Name, i);
             }
+            else
+            {
+                hasEventFlaggedNonEvent = true;
+            }
         }
 
         // Fallback: allow lookup of any non-event function by name if not already mapped
-        for (int i = 0; i < Functions.Length; i++)
+        if (hasEventFlaggedNonEvent)
         {
-            FunctionDescriptor fn = Functions[i];
-            if (eventMap.ContainsKey(fn.Name))
+            for (int i = 0; i < Functions.Length; i++)
             {
-                continue;
-            }
+                FunctionDescriptor fn = Functions[i];
+                if (hasEvents && eventMap.ContainsKey(fn.Name))
+                {
+                    continue;
+                }
 
-            created.TryAdd(fn.Name, i);
+                created.TryAdd(fn.Name, i);
+            }
         }
 
         Dictionary<string, int>? existing = Interlocked.CompareExchange(ref _engineFunctionNameMap, created, null);
@@ -281,7 +441,6 @@ public sealed class BytecodeModule
     {
         private readonly bool _isDenseById;
         private readonly Dictionary<int, FunctionDescriptor>? _byId;
-        private Dictionary<string, FunctionDescriptor>? _byName;
 
         public FunctionLookupIndex(ImmutableArray<FunctionDescriptor> funcs)
         {
@@ -338,35 +497,6 @@ public sealed class BytecodeModule
             descriptor = null;
             return false;
         }
-
-        public bool TryGetByName(BytecodeModule module, string name, out FunctionDescriptor? descriptor)
-        {
-            Dictionary<string, FunctionDescriptor> map = GetByName(module);
-            return map.TryGetValue(name, out descriptor);
-        }
-
-        private Dictionary<string, FunctionDescriptor> GetByName(BytecodeModule module)
-        {
-            Dictionary<string, FunctionDescriptor>? map = Volatile.Read(ref _byName);
-            if (map is not null)
-            {
-                return map;
-            }
-
-            StringComparer cmp = (module.CompilerOptions.IgnoreCase && !module.CompilerOptions.CompatiFunctionNoIgnoreCase)
-                ? StringComparer.OrdinalIgnoreCase
-                : StringComparer.Ordinal;
-            ImmutableArray<FunctionDescriptor> funcs = module.Functions;
-            var created = new Dictionary<string, FunctionDescriptor>(funcs.Length, cmp);
-            for (int i = 0; i < funcs.Length; i++)
-            {
-                FunctionDescriptor fd = funcs[i];
-                created.TryAdd(fd.Name, fd);
-            }
-
-            Dictionary<string, FunctionDescriptor>? existing = Interlocked.CompareExchange(ref _byName, created, null);
-            return existing ?? created;
-        }
     }
 
     private StaticSlotIndex GetStaticSlotIndex()
@@ -421,6 +551,8 @@ public sealed class BytecodeModule
         }
 
         public int MaxSlotId { get; }
+
+        public bool HasNameToSlot => Volatile.Read(ref _nameToSlot) is not null;
 
         public VariableSlotDescriptor? TryGetBySlotId(BytecodeModule module, int slotId)
         {

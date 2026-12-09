@@ -83,18 +83,24 @@ public sealed partial class RuntimeDynamicCompiler
             return engine.RequireCharactersInterface().GetInt(charaIdx, v.SlotId, rem);
         }
 
+        int slotId = v.SlotId;
+        if (slotId < 0 && !TryResolveVirtualFuncStaticForRead(v, subs, engine, out slotId))
+        {
+            return 0L;
+        }
+
         if (engine.FastVariables is VariableStore fv)
         {
             return subs.Length switch
             {
-                0 => fv.GetInt0D(v.SlotId),
-                1 => fv.GetInt1D(v.SlotId, subs[0]),
-                2 => fv.GetInt2D(v.SlotId, subs[0], subs[1]),
-                _ => fv.GetInt(v.SlotId, subs),
+                0 => fv.GetInt0D(slotId),
+                1 => fv.GetInt1D(slotId, subs[0]),
+                2 => fv.GetInt2D(slotId, subs[0], subs[1]),
+                _ => fv.GetInt(slotId, subs),
             };
         }
 
-        return engine.RequireVariablesInterface().GetInt(v.SlotId, subs);
+        return engine.RequireVariablesInterface().GetInt(slotId, subs);
     }
 
     private string ReadResolvedVariableStr(ResolvedVariable v, ReadOnlySpan<long> subs, EmueraEngine engine, CallFrame? frame)
@@ -130,17 +136,23 @@ public sealed partial class RuntimeDynamicCompiler
             return engine.RequireCharactersInterface().GetStr(charaIdx, v.SlotId, rem);
         }
 
+        int slotId = v.SlotId;
+        if (slotId < 0 && !TryResolveVirtualFuncStaticForRead(v, subs, engine, out slotId))
+        {
+            return string.Empty;
+        }
+
         if (engine.FastVariables is VariableStore fv)
         {
             return subs.Length switch
             {
-                0 => fv.GetStr0D(v.SlotId),
-                1 => fv.GetStr1D(v.SlotId, subs[0]),
-                _ => fv.GetStr(v.SlotId, subs),
+                0 => fv.GetStr0D(slotId),
+                1 => fv.GetStr1D(slotId, subs[0]),
+                _ => fv.GetStr(slotId, subs),
             };
         }
 
-        return engine.RequireVariablesInterface().GetStr(v.SlotId, subs);
+        return engine.RequireVariablesInterface().GetStr(slotId, subs);
     }
 
     private void WriteResolvedVariableInt(ResolvedVariable v, ReadOnlySpan<long> subs, long value, EmueraEngine engine, CallFrame? frame)
@@ -173,18 +185,19 @@ public sealed partial class RuntimeDynamicCompiler
             return;
         }
 
+        int slotId = v.SlotId >= 0 ? v.SlotId : ResolveVirtualFuncStaticForWrite(v, subs, engine);
         if (engine.FastVariables is VariableStore fv)
         {
             switch (subs.Length)
             {
-                case 0: fv.SetInt0D(v.SlotId, value); return;
-                case 1: fv.SetInt1D(v.SlotId, subs[0], value); return;
-                case 2: fv.SetInt2D(v.SlotId, subs[0], subs[1], value); return;
-                default: fv.SetInt(v.SlotId, value, subs); return;
+                case 0: fv.SetInt0D(slotId, value); return;
+                case 1: fv.SetInt1D(slotId, subs[0], value); return;
+                case 2: fv.SetInt2D(slotId, subs[0], subs[1], value); return;
+                default: fv.SetInt(slotId, value, subs); return;
             }
         }
 
-        engine.RequireVariablesInterface().SetInt(v.SlotId, value, subs);
+        engine.RequireVariablesInterface().SetInt(slotId, value, subs);
     }
 
     private void WriteResolvedVariableStr(ResolvedVariable v, ReadOnlySpan<long> subs, string value, EmueraEngine engine, CallFrame? frame)
@@ -216,16 +229,101 @@ public sealed partial class RuntimeDynamicCompiler
             return;
         }
 
+        int slotId = v.SlotId >= 0 ? v.SlotId : ResolveVirtualFuncStaticForWrite(v, subs, engine);
         if (engine.FastVariables is VariableStore fv)
         {
             switch (subs.Length)
             {
-                case 0: fv.SetStr0D(v.SlotId, value); return;
-                case 1: fv.SetStr1D(v.SlotId, subs[0], value); return;
-                default: fv.SetStr(v.SlotId, value, subs); return;
+                case 0: fv.SetStr0D(slotId, value); return;
+                case 1: fv.SetStr1D(slotId, subs[0], value); return;
+                default: fv.SetStr(slotId, value, subs); return;
             }
         }
 
-        engine.RequireVariablesInterface().SetStr(v.SlotId, value, subs);
+        engine.RequireVariablesInterface().SetStr(slotId, value, subs);
+    }
+
+    private static bool TryResolveVirtualFuncStaticForRead(
+        ResolvedVariable v,
+        ReadOnlySpan<long> subs,
+        EmueraEngine engine,
+        out int slotId)
+    {
+        if (v.Scope != VariableScopeKind.FunctionStatic || string.IsNullOrEmpty(v.OwnerFunctionName))
+        {
+            throw new KeyNotFoundException($"Unknown variable '{v.Name}'.");
+        }
+
+        string qualifiedName = $"{v.Name}@{v.OwnerFunctionName}";
+        if (engine.FastVariables is VariableStore fv)
+        {
+            if (fv.TryResolveExistingSlot(qualifiedName, out slotId))
+            {
+                return true;
+            }
+
+            ValidateVirtualFuncStaticBounds(v, qualifiedName, subs);
+            slotId = -1;
+            return false;
+        }
+
+        if (engine.RequireVariablesInterface().TryResolveSlot(qualifiedName, out slotId))
+        {
+            return true;
+        }
+
+        throw new KeyNotFoundException($"Unknown variable '{qualifiedName}'.");
+    }
+
+    private static int ResolveVirtualFuncStaticForWrite(
+        ResolvedVariable v,
+        ReadOnlySpan<long> subs,
+        EmueraEngine engine)
+    {
+        if (v.Scope != VariableScopeKind.FunctionStatic || string.IsNullOrEmpty(v.OwnerFunctionName))
+        {
+            throw new KeyNotFoundException($"Unknown variable '{v.Name}'.");
+        }
+
+        string qualifiedName = $"{v.Name}@{v.OwnerFunctionName}";
+        if (engine.FastVariables is VariableStore fv)
+        {
+            if (fv.TryResolveExistingSlot(qualifiedName, out int existingId))
+            {
+                return existingId;
+            }
+
+            ValidateVirtualFuncStaticBounds(v, qualifiedName, subs);
+            if (fv.TryResolveSlot(qualifiedName, out int slotId))
+            {
+                return slotId;
+            }
+        }
+        else if (engine.RequireVariablesInterface().TryResolveSlot(qualifiedName, out int ifaceSlotId))
+        {
+            return ifaceSlotId;
+        }
+
+        throw new KeyNotFoundException($"Unknown variable '{qualifiedName}'.");
+    }
+
+    private static void ValidateVirtualFuncStaticBounds(ResolvedVariable v, string qualifiedName, ReadOnlySpan<long> subs)
+    {
+        int dim0 = v.Dimensions.IsDefaultOrEmpty ? 0 : v.Dimensions[0];
+        if (dim0 <= 0)
+        {
+            throw new IndexOutOfRangeException($"Variable '{qualifiedName}' has zero capacity.");
+        }
+
+        if (subs.Length > 1)
+        {
+            throw new ArgumentException($"Variable '{qualifiedName}' expects at most 1 subscript, got {subs.Length}.");
+        }
+
+        long idx0 = subs.Length == 1 ? subs[0] : 0L;
+        if ((ulong)idx0 >= (ulong)dim0)
+        {
+            throw new IndexOutOfRangeException($"Subscript {idx0} is out of bounds for '{qualifiedName}[0..{dim0 - 1}]'.");
+        }
     }
 }

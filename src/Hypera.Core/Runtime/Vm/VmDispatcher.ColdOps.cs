@@ -16,7 +16,12 @@ internal static partial class VmDispatcher
         long[] intRegs,
         string[] strRegs)
     {
-        // Compiler emits Reg2(StrFormAppendFormatted, valReg, widthReg, aux: fmtFlags)
+        // Compiler emits Reg2(StrFormAppendFormatted, valReg, widthReg, aux: fmtFlags | optional StrFormImplicitBeginBit)
+        if (insn.Aux != 0xFFFE && (insn.Aux & BytecodeAbi.StrFormImplicitBeginBit) != 0)
+        {
+            frame.BeginStrForm();
+        }
+
         var fmtFlags = (StrFormFormatFlags)(insn.Aux & 0xFF);
         string rawText = (fmtFlags & StrFormFormatFlags.IsString) != 0
             ? (strRegs[insn.A] ?? string.Empty)
@@ -143,21 +148,6 @@ internal static partial class VmDispatcher
                 VmBuiltinExecutor.ExecuteGraphicsOp(engine, frame, insn);
                 break;
 
-            case OpCode.DataTableOp:
-                frame.ProgramCounter = pc;
-                VmBuiltinExecutor.ExecuteDataTableOp(engine, frame, insn);
-                break;
-
-            case OpCode.XmlOp:
-                frame.ProgramCounter = pc;
-                VmBuiltinExecutor.ExecuteXmlOp(engine, frame, insn);
-                break;
-
-            case OpCode.MapOp:
-                frame.ProgramCounter = pc;
-                VmBuiltinExecutor.ExecuteMapOp(engine, frame, insn);
-                break;
-
             case OpCode.AudioOp:
                 frame.ProgramCounter = pc;
                 VmBuiltinExecutor.ExecuteAudioOp(engine, frame, insn);
@@ -278,6 +268,11 @@ internal static partial class VmDispatcher
 
             case OpCode.StrFormAppendReal:
             {
+                if (insn.Aux != 0xFFFE && (insn.Aux & BytecodeAbi.StrFormImplicitBeginBit) != 0)
+                {
+                    frame.BeginStrForm();
+                }
+
                 ushort srcReal = insn.Aux == 0xFFFE ? insn.B : insn.A;
                 double v = BitConverter.Int64BitsToDouble(intRegs[srcReal]);
                 frame.GetOrCreateStrForm().Append(v.ToString(CultureInfo.InvariantCulture));
