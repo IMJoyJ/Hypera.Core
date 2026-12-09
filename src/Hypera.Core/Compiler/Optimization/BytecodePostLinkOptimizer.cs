@@ -110,6 +110,11 @@ internal static class BytecodePostLinkOptimizer
             baseFlags |= BytecodeModuleFlags.CompactAosInstructions;
         }
 
+        if (options.StripDebugStatements)
+        {
+            baseFlags |= BytecodeModuleFlags.DebugStatementsStripped;
+        }
+
         if (!isOptimized || diagnostics.HasErrors)
         {
             if (sourceMap.Runs.Count > 0)

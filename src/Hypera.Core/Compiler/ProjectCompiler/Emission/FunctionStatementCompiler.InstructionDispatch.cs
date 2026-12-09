@@ -18,6 +18,11 @@ public sealed partial class ErbProjectCompiler
         {
             index++;
 
+            if (spec.IsDebugOnly && _options.StripDebugStatements)
+            {
+                return;
+            }
+
             if (spec.ArgPattern == InstructionArgumentPattern.Void && !argSpan.IsEmpty)
             {
                 if (IsCommentStartAt(argSpan, 0, _options.EnableSpecialCommentPrefixes, _isDebugMode))

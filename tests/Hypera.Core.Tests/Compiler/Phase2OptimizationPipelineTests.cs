@@ -825,4 +825,153 @@ public sealed class Phase2OptimizationPipelineTests
         Assert.Equal(30L, rtVars.GetInt(aSlot, [0]));
         Assert.Equal(3L, rtVars.GetInt(aSlot, [1]));
     }
+
+    [Fact]
+    public void StripDebugStatements_FalseByDefault_PreservesDebugPrintAssertAndFlag()
+    {
+        const string erb = """
+            @BUMP
+            #FUNCTION
+            FLAG:10 += 1
+            RETURNF FLAG:10
+
+            @MAIN
+            DEBUGPRINT RAW_MSG
+            DEBUGPRINTL RAW_LINE
+            DEBUGCLEAR
+            DEBUGPRINTFORM FORM_{BUMP()}
+            DEBUGPRINTFORML _FORML_{BUMP()}
+            ASSERT 1
+            FLAG:0 = 77
+            RETURN 0
+            """;
+
+        CompilerOptions opts = MakeOptions(BytecodeOptimizationProfile.DebugOptimized);
+        Assert.False(opts.StripDebugStatements);
+
+        CompilationResult compiled = CompilerTestHarness.CompileSingleErb(erb, options: opts);
+        Assert.True((compiled.Module.ModuleFlags & BytecodeModuleFlags.DebugStatementsStripped) == 0);
+        Assert.Contains(GetFunctionInstructions(compiled.Module, "MAIN"), static i => i.Op == OpCode.BeginDebugGuard);
+
+        // Verify AlwaysCaptureDebugPrint captures DEBUGPRINT* and evaluates BUMP() when StripDebugStatements == false.
+        BytecodeVerifier.Verify(compiled.Module);
+        byte[] bytes = BytecodeSerializer.Serialize(compiled.Module);
+        BytecodeModule reloaded = BytecodeSerializer.Deserialize(bytes);
+        Assert.True((reloaded.ModuleFlags & BytecodeModuleFlags.DebugStatementsStripped) == 0);
+
+        var engine = new EmueraEngine(reloaded, new CompilerMemoryVfs())
+        {
+            AlwaysCaptureDebugPrint = true,
+        };
+        engine.PushEntryFrame(GetFunction(reloaded, "MAIN"));
+        EngineStepStatus status = engine.Step(500_000);
+        Assert.Equal(EngineStepStatus.Completed, status);
+
+        var vars = (VariableStore)engine.Variables!;
+        Assert.True(vars.TryResolveSlot("FLAG", out int flagSlot));
+        Assert.Equal(77L, vars.GetInt(flagSlot, [0]));
+        Assert.Equal(2L, vars.GetInt(flagSlot, [10]));
+        Assert.Contains(engine.DebugLog, static line => line.Contains("FORM_1_FORML_2", StringComparison.Ordinal));
+        Assert.DoesNotContain(engine.DebugLog, static line => line.Contains("RAW_MSG", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(BytecodeOptimizationProfile.DebugUnoptimized)]
+    [InlineData(BytecodeOptimizationProfile.DebugOptimized)]
+    [InlineData(BytecodeOptimizationProfile.Release)]
+    public void StripDebugStatements_True_StripsAllDebugInstructions_NoSideEffects_PreservesSif_AndSetsFlag(
+        BytecodeOptimizationProfile profile)
+    {
+        const string erb = """
+            @BUMP
+            #FUNCTION
+            FLAG:10 += 1
+            RETURNF FLAG:10
+
+            @SIDE_COND
+            #FUNCTION
+            FLAG:11 += 1
+            RETURNF 1
+
+            @TRAILING_SIF
+            FLAG:3 = 55
+            SIF 0
+                DEBUGPRINTL AT_END_OF_FUNC
+
+            @MAIN
+            DEBUGPRINT RAW_STRIPPED
+            DEBUGPRINTL RAW_LINE_STRIPPED
+            DEBUGPRINTFORM FORM_{BUMP()}
+            DEBUGPRINTFORML FORML_{BUMP()}
+            DEBUGCLEAR
+            ASSERT 0
+            ASSERT BUMP()
+            SIF 0
+                DEBUGPRINTL SIF_FALSE_STRIPPED
+            FLAG:0 = 42
+            SIF SIDE_COND()
+                DEBUGPRINTFORML SIF_SIDE_{BUMP()}
+            FLAG:1 = 99
+            SIF 0
+                ASSERT 0
+            FLAG:2 = 123
+            CALL TRAILING_SIF
+            RETURN 0
+            """;
+
+        CompilerOptions opts = MakeOptions(profile) with { StripDebugStatements = true };
+        CompilationResult compiled = CompilerTestHarness.CompileSingleErb(erb, options: opts);
+        BytecodeModule mod = compiled.Module;
+
+        // ModuleFlags must carry DebugStatementsStripped across all 3 profiles.
+        Assert.True((mod.ModuleFlags & BytecodeModuleFlags.DebugStatementsStripped) != 0);
+
+        Instruction[] mainInsns = GetFunctionInstructions(mod, "MAIN");
+        Assert.DoesNotContain(mainInsns, static i => i.Op == OpCode.BeginDebugGuard);
+        Assert.DoesNotContain(mainInsns, static i =>
+            i.Op is OpCode.Print or OpCode.PrintLine &&
+            (((PrintModifierFlags)i.Aux) & PrintModifierFlags.DebugOnly) != 0);
+        Assert.DoesNotContain(mainInsns, static i =>
+            i.Op == OpCode.BuiltinInstruction &&
+            (BuiltinInstructionKind)i.Immediate is BuiltinInstructionKind.DEBUGCLEAR or BuiltinInstructionKind.ASSERT);
+        Assert.DoesNotContain(mod.StringConstants, static s =>
+            s.Contains("RAW_STRIPPED", StringComparison.Ordinal) ||
+            s.Contains("SIF_FALSE_STRIPPED", StringComparison.Ordinal) ||
+            s.Contains("AT_END_OF_FUNC", StringComparison.Ordinal));
+
+        // Round-trip through HEB v4, verify, and execute with AlwaysCaptureDebugPrint=true & UseDebugCommand=true.
+        BytecodeVerifier.Verify(mod);
+        byte[] hebBytes = BytecodeSerializer.Serialize(mod);
+        BytecodeModule reloaded = BytecodeSerializer.Deserialize(hebBytes);
+        BytecodeVerifier.Verify(reloaded);
+
+        Assert.True((reloaded.ModuleFlags & BytecodeModuleFlags.DebugStatementsStripped) != 0);
+        Assert.True(((BytecodeModuleFlags)reloaded.Header.Flags & BytecodeModuleFlags.DebugStatementsStripped) != 0);
+        Assert.True(reloaded.CompilerOptions.StripDebugStatements);
+
+        var engine = new EmueraEngine(
+            reloaded,
+            new CompilerMemoryVfs(),
+            new RuntimeOptions { UseDebugCommand = true })
+        {
+            AlwaysCaptureDebugPrint = true,
+        };
+        engine.PushEntryFrame(GetFunction(reloaded, "MAIN"));
+        EngineStepStatus status = engine.Step(500_000);
+        Assert.Equal(EngineStepStatus.Completed, status);
+
+        var vars = (VariableStore)engine.Variables!;
+        Assert.True(vars.TryResolveSlot("FLAG", out int flagSlot));
+
+        // Zero side effects from stripped DEBUGPRINTFORM/ASSERT args.
+        Assert.Equal(0L, vars.GetInt(flagSlot, [10]));
+        // SIF condition side effects are preserved, and SIF 0 before stripped DEBUGPRINT/ASSERT does NOT swallow following lines!
+        Assert.Equal(1L, vars.GetInt(flagSlot, [11]));
+        Assert.Equal(42L, vars.GetInt(flagSlot, [0]));
+        Assert.Equal(99L, vars.GetInt(flagSlot, [1]));
+        Assert.Equal(123L, vars.GetInt(flagSlot, [2]));
+        Assert.Equal(55L, vars.GetInt(flagSlot, [3]));
+        Assert.Empty(engine.DebugLog);
+        Assert.DoesNotContain(engine.TraceLog, static entry => entry.Category == "DEBUGPRINT");
+    }
 }
