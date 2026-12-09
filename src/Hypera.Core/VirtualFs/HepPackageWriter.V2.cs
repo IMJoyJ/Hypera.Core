@@ -63,7 +63,7 @@ public static partial class HepPackageWriter
                 parsedGameBase = CsvGameDataLoader.ParseGameBase(csvText);
             }
 
-            if (includesPrebuiltBytecode && normBytecodePath.Length > 0 && VfsPathNormalizer.Comparer.Equals(item.NormalizedPath, normBytecodePath))
+            if (includesPrebuiltBytecode && normBytecodePath.Length > 0 && item.Data.Length > 0 && VfsPathNormalizer.Comparer.Equals(item.NormalizedPath, normBytecodePath))
             {
                 embeddedHebBytes = item.Data;
             }
@@ -199,7 +199,7 @@ public static partial class HepPackageWriter
             }
             else
             {
-                if (includesPrebuiltBytecode && normBytecodePath.Length > 0 && VfsPathNormalizer.Comparer.Equals(item.NormalizedPath, normBytecodePath))
+                if (includesPrebuiltBytecode && normBytecodePath.Length > 0 && uncompressed.Length > 0 && VfsPathNormalizer.Comparer.Equals(item.NormalizedPath, normBytecodePath))
                 {
                     entryFlags |= HepEntryFlags.PrebuiltBytecode;
                 }

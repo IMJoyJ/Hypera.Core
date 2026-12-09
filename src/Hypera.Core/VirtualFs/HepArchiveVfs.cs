@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.IO.Compression;
 using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text;
@@ -21,8 +20,12 @@ public sealed partial class HepArchiveVfs : IVirtualFileSystem
     private readonly Dictionary<string, ArchiveEntryDescriptor> _entryIndex;
     private readonly HashSet<string> _directoryIndex;
     private readonly ConcurrentBag<Decompressor> _dictDecompressorPool = [];
+    private readonly ConcurrentDictionary<string, byte> _approvedSingleEntries = new(VfsPathNormalizer.Comparer);
     private byte[]? _zstdDictionary;
     private byte[]? _rawHeaderV2Bytes;
+    private string? _packageFingerprint;
+    private ulong _approvedTotalUncompressedBytes;
+    private bool _totalUncompressedSoftLimitApproved;
     private string[] _sortedPaths = [];
     private Dictionary<string, string[]> _directFilesByDir = new(VfsPathNormalizer.Comparer);
     private readonly object _syncLock = new();
@@ -96,6 +99,11 @@ public sealed partial class HepArchiveVfs : IVirtualFileSystem
     public HepTrailerV2? Trailer { get; private set; }
 
     public HepReadOptions ReadOptions => _options;
+
+    /// <summary>
+    /// Lowercase hexadecimal CNSA 2.0 trailer digest for <c>.hep</c> v2 archives, or <see langword="null"/> for v1.
+    /// </summary>
+    public string? PackageFingerprint => _packageFingerprint;
 
     public bool HasPrebuiltBytecode => FormatVersion == HepHeaderV2.CurrentVersion
         ? HeaderV2!.Value.Flags.HasFlag(HepV2Flags.IncludesPrebuiltBytecode)
@@ -183,10 +191,36 @@ public sealed partial class HepArchiveVfs : IVirtualFileSystem
         return HepPqcSigner.Verify(transcript, trailer.Signature, trustedPublicKeyOrSpki, backend ?? _options.PqcBackend);
     }
 
-    public Stream OpenRead(string virtualPath)
+    public Stream OpenRead(string virtualPath) =>
+        OpenEntryStream(virtualPath, byteProgress: null, cancellationToken: default);
+
+    /// <summary>
+    /// Opens a forward-only streaming reader over an archive entry without materializing a full <c>byte[]</c>.
+    /// Enforces declared uncompressed byte limits, probes +1 byte past EOF on compressed codecs to defeat
+    /// decompression bombs, and verifies CRC-32 against the archive index before EOF completes.
+    /// </summary>
+    public BoundedCrcDecompressionStream OpenEntryStream(
+        string virtualPath,
+        Action<long, long>? byteProgress = null,
+        CancellationToken cancellationToken = default)
     {
-        byte[] data = ReadAllBytes(virtualPath);
-        return new MemoryStream(data, writable: false);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string normalized = VfsPathNormalizer.Normalize(virtualPath);
+        if (!_entryIndex.TryGetValue(normalized, out ArchiveEntryDescriptor desc))
+        {
+            throw new FileNotFoundException($"Virtual file not found in .hep archive: '{normalized}'.", normalized);
+        }
+
+        if (desc.UncompressedByteLength > (ulong)ResourceLimitPolicy.HardMaxStreamEntryBytes)
+        {
+            throw new InvalidDataException(
+                $"Entry '{normalized}' uncompressed size ({desc.UncompressedByteLength}) exceeds maximum supported stream length.");
+        }
+
+        EnsureSingleEntrySoftLimitApproved(desc, normalized);
+        return OpenEntryStreamCore(desc, normalized, byteProgress, cancellationToken);
     }
 
     public byte[] ReadAllBytes(string virtualPath) =>
@@ -206,109 +240,38 @@ public sealed partial class HepArchiveVfs : IVirtualFileSystem
             throw new FileNotFoundException($"Virtual file not found in .hep archive: '{normalized}'.", normalized);
         }
 
-        if (desc.UncompressedByteLength > (ulong)_options.MaxSingleEntryUncompressedBytes || desc.UncompressedByteLength > int.MaxValue)
+        if (desc.UncompressedByteLength > (ulong)ResourceLimitPolicy.HardMaxByteArrayLength)
         {
             throw new InvalidDataException(
-                $"Entry '{normalized}' uncompressed size ({desc.UncompressedByteLength}) exceeds maximum allowed ({_options.MaxSingleEntryUncompressedBytes}).");
+                $"Entry '{normalized}' uncompressed size ({desc.UncompressedByteLength} bytes) exceeds CLR byte[] hard limit ({ResourceLimitPolicy.HardMaxByteArrayLength} bytes). Use OpenRead or OpenEntryStream for streaming access.");
         }
+
+        EnsureSingleEntrySoftLimitApproved(desc, normalized);
 
         int uncompressedLen = (int)desc.UncompressedByteLength;
-        long totalBytes = uncompressedLen;
-        byteProgress?.Invoke(0L, totalBytes);
-
-        byte[] result;
-        uint actualCrc;
-
-        switch (desc.CompressionMethod)
+        if (desc.CompressionMethod == HepCompressionMethod.Stored)
         {
-            case HepCompressionMethod.Stored:
-                result = ReadStoredBounded(desc, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
-                break;
-
-            case HepCompressionMethod.Deflate:
+            long totalBytes = uncompressedLen;
+            byteProgress?.Invoke(0L, totalBytes);
+            byte[] storedResult = ReadStoredBounded(desc, uncompressedLen, normalized, byteProgress, cancellationToken, out uint actualCrc);
+            if (actualCrc != desc.Crc32)
             {
-                byte[] storedBytes = ReadRawPayloadBytes(desc, normalized);
-                cancellationToken.ThrowIfCancellationRequested();
-                using var compressedStream = new MemoryStream(storedBytes, writable: false);
-                using var deflate = new DeflateStream(compressedStream, CompressionMode.Decompress);
-                result = DecompressBoundedStream(deflate, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
-                break;
+                throw new InvalidDataException(
+                    $"CRC32 mismatch reading '{normalized}' from .hep archive (expected 0x{desc.Crc32:X8}, got 0x{actualCrc:X8}).");
             }
 
-            case HepCompressionMethod.Zstd:
-            {
-                byte[] storedBytes = ReadRawPayloadBytes(desc, normalized);
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    using var compressedStream = new MemoryStream(storedBytes, writable: false);
-                    using var zstd = new DecompressionStream(compressedStream, bufferSize: 0, checkEndOfStream: true, leaveOpen: true);
-                    result = DecompressBoundedStream(zstd, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
-                }
-                catch (ZstdException ex)
-                {
-                    throw new InvalidDataException($"Corrupt Zstd payload reading '{normalized}' from .hep archive.", ex);
-                }
-
-                break;
-            }
-
-            case HepCompressionMethod.ZstdWithDict:
-            {
-                if (_zstdDictionary is null || _zstdDictionary.Length == 0)
-                {
-                    throw new InvalidDataException($"Entry '{normalized}' requires a Zstd dictionary, but none is present in archive.");
-                }
-
-                byte[] storedBytes = ReadRawPayloadBytes(desc, normalized);
-                cancellationToken.ThrowIfCancellationRequested();
-                Decompressor decompressor = RentDictDecompressor();
-                bool cleanReturn = false;
-                try
-                {
-                    using var compressedStream = new MemoryStream(storedBytes, writable: false);
-                    using var zstd = new DecompressionStream(
-                        compressedStream,
-                        decompressor,
-                        bufferSize: 0,
-                        checkEndOfStream: true,
-                        preserveDecompressor: true,
-                        leaveOpen: true);
-                    result = DecompressBoundedStream(zstd, uncompressedLen, normalized, byteProgress, cancellationToken, out actualCrc);
-                    decompressor.ResetStream();
-                    cleanReturn = true;
-                }
-                catch (ZstdException ex)
-                {
-                    throw new InvalidDataException($"Corrupt Zstd-dictionary payload reading '{normalized}' from .hep archive.", ex);
-                }
-                finally
-                {
-                    if (cleanReturn && !_disposed)
-                    {
-                        _dictDecompressorPool.Add(decompressor);
-                    }
-                    else
-                    {
-                        decompressor.Dispose();
-                    }
-                }
-
-                break;
-            }
-
-            default:
-                throw new InvalidDataException($"Unsupported compression method {(byte)desc.CompressionMethod} for '{normalized}'.");
+            byteProgress?.Invoke(totalBytes, totalBytes);
+            return storedResult;
         }
 
-        if (actualCrc != desc.Crc32)
+        using BoundedCrcDecompressionStream entryStream = OpenEntryStreamCore(desc, normalized, byteProgress, cancellationToken);
+        if (uncompressedLen == 0)
         {
-            throw new InvalidDataException(
-                $"CRC32 mismatch reading '{normalized}' from .hep archive (expected 0x{desc.Crc32:X8}, got 0x{actualCrc:X8}).");
+            entryStream.VerifyToEnd(cancellationToken);
+            return [];
         }
 
-        byteProgress?.Invoke(totalBytes, totalBytes);
-        return result;
+        return DrainBoundedStreamToArray(entryStream, uncompressedLen, cancellationToken);
     }
 
     public string ReadAllText(string virtualPath, Encoding? overrideEncoding = null)

@@ -63,6 +63,31 @@ public sealed class HepSecurityAdversarialTests
         Assert.False(isDir);
     }
 
+    [Theory]
+    [InlineData("ReadMe/ReadMe@eraSQN\u0083p\u0083b\u0083`.txt", "ReadMe/ReadMe@eraSQN\\u0083p\\u0083b\\u0083`.txt", "U+0083", 20)]
+    [InlineData("foo\0bar.txt", "foo\\u0000bar.txt", "U+0000", 3)]
+    [InlineData("dir/line\nbreak.txt", "dir/line\\u000Abreak.txt", "U+000A", 8)]
+    [InlineData("dir/esc\u001B[31m.txt", "dir/esc\\u001B[31m.txt", "U+001B", 7)]
+    public void StrictArchivePathValidation_ControlCharacterError_IncludesEscapedPathAndIndex(
+        string badPath,
+        string expectedEscapedPath,
+        string expectedCodePoint,
+        int expectedIndex)
+    {
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(
+            () => VfsPathNormalizer.ValidateStrictArchivePath(badPath, out _));
+
+        Assert.Contains($"'{expectedEscapedPath}'", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedCodePoint, ex.Message, StringComparison.Ordinal);
+        Assert.Contains($"at index {expectedIndex}", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(ex.Message, static ch => ch == '\0' || char.IsControl(ch));
+
+        using var outMs = new MemoryStream();
+        InvalidDataException packEx = Assert.Throws<InvalidDataException>(
+            () => HepPackageWriter.PackEntriesV2([(badPath, [1, 2, 3])], outMs));
+        Assert.Contains($"'{expectedEscapedPath}'", packEx.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void HepV1AndV2_Uint64OverflowWraparoundAndSignFlip_AreRejected()
     {
@@ -216,7 +241,7 @@ public sealed class HepSecurityAdversarialTests
             tinyZstd);
         using (var ms = new MemoryStream(v2ExceedsCap, writable: false))
         {
-            Assert.Throws<InvalidDataException>(() => new HepArchiveVfs(ms, "v2_exceeds_cap.hep"));
+            Assert.Throws<ResourceLimitExceededException>(() => new HepArchiveVfs(ms, "v2_exceeds_cap.hep"));
         }
 
         // (E) Exceeding MaxTotalUncompressedBytes across multiple entries rejected on open
@@ -228,7 +253,7 @@ public sealed class HepSecurityAdversarialTests
             [.. tinyZstd, .. tinyZstd]);
         using (var ms = new MemoryStream(v2TotalExceeds, writable: false))
         {
-            Assert.Throws<InvalidDataException>(() =>
+            Assert.Throws<ResourceLimitExceededException>(() =>
                 new HepArchiveVfs(ms, "v2_total_cap.hep", options: new HepReadOptions { MaxTotalUncompressedBytes = 150_000 }));
         }
 

@@ -73,4 +73,13 @@ public sealed record HepReadOptions
     /// Preferred ML-DSA-87 implementation backend (default: <see cref="HepPqcBackend.Auto"/>).
     /// </summary>
     public HepPqcBackend PqcBackend { get; init; } = HepPqcBackend.Auto;
+
+    /// <summary>
+    /// Optional headless callback invoked when a configurable soft resource cap (such as
+    /// <see cref="MaxSingleEntryUncompressedBytes"/>, <see cref="MaxTotalUncompressedBytes"/>, or
+    /// <see cref="MaxEntryCount"/>) is exceeded. Return <see langword="true"/> to allow the operation
+    /// or <see langword="false"/> to reject with <see cref="ResourceLimitExceededException"/>.
+    /// Defaults to <see langword="null"/> (fail-safe deny). Hard structural/CLR caps never invoke this callback.
+    /// </summary>
+    public Func<ResourceLimitPromptContext, bool>? SoftLimitApprovalCallback { get; init; }
 }

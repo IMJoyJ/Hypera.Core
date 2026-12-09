@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Hypera.VirtualFs;
 
 /// <summary>
@@ -73,7 +75,7 @@ public static class VfsPathNormalizer
             char c = rawPath[i];
             if (c == '\0' || char.IsControl(c))
             {
-                error = $"Archive entry path contains illegal control character U+{(int)c:X4}.";
+                error = $"Archive entry path '{FormatPathForDiagnostic(rawPath)}' contains illegal control character U+{(int)c:X4} at index {i}.";
                 return false;
             }
 
@@ -211,5 +213,23 @@ public static class VfsPathNormalizer
         string fileName = GetFileName(path);
         int lastDot = fileName.LastIndexOf('.');
         return lastDot < 0 ? string.Empty : fileName[lastDot..];
+    }
+
+    private static string FormatPathForDiagnostic(string rawPath)
+    {
+        var sb = new StringBuilder(rawPath.Length + 8);
+        foreach (char c in rawPath)
+        {
+            if (c == '\0' || char.IsControl(c))
+            {
+                sb.Append($"\\u{(int)c:X4}");
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+
+        return sb.ToString();
     }
 }

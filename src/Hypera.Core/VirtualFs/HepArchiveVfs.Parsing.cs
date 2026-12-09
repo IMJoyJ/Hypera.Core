@@ -73,7 +73,6 @@ public sealed partial class HepArchiveVfs
         }
 
         FormatVersion = ArchivePackageHeader.CurrentVersion;
-        ValidateEntryCount(header.EntryCount);
 
         if (header.IndexOffset < ArchivePackageHeader.SizeInBytes
             || !TryValidateRange(header.IndexOffset, header.IndexByteLength, streamLen, out long indexOffsetLong, out long indexLenLong))
@@ -81,7 +80,17 @@ public sealed partial class HepArchiveVfs
             throw new InvalidDataException(".hep v1 archive index table bounds are invalid or out of range.");
         }
 
-        if (indexLenLong > _options.MaxIndexBytes || indexLenLong > int.MaxValue)
+        // Each v1 index entry requires at least 4B path length + 1B path + 29B fixed fields = 34 bytes.
+        const ulong MinV1IndexEntryBytes = 34UL;
+        if ((ulong)header.EntryCount > header.IndexByteLength / MinV1IndexEntryBytes)
+        {
+            throw new InvalidDataException(
+                $"Truncated or malformed .hep v1 index table: declared EntryCount ({header.EntryCount}) exceeds IndexByteLength ({header.IndexByteLength}).");
+        }
+
+        ValidateEntryCount(header.EntryCount, streamLen);
+
+        if (indexLenLong > _options.MaxIndexBytes || indexLenLong > ResourceLimitPolicy.HardMaxByteArrayLength)
         {
             throw new InvalidDataException(
                 $".hep v1 index size ({indexLenLong} bytes) exceeds MaxIndexBytes ({_options.MaxIndexBytes}).");
@@ -94,7 +103,7 @@ public sealed partial class HepArchiveVfs
             _stream.ReadExactly(indexBytes);
         }
 
-        var usedRanges = new List<(ulong Start, ulong End, string Label)>((int)header.EntryCount + 2)
+        var usedRanges = new List<(ulong Start, ulong End, string Label)>(Math.Min((int)header.EntryCount, 65_536) + 2)
         {
             (0UL, ArchivePackageHeader.SizeInBytes, "Header"),
         };
@@ -128,15 +137,9 @@ public sealed partial class HepArchiveVfs
         FormatVersion = HepHeaderV2.CurrentVersion;
         HeaderV2 = header;
         _rawHeaderV2Bytes = headerBytes;
-        ValidateEntryCount(header.EntryCount);
 
-        if (header.TotalUncompressedBytes > (ulong)_options.MaxTotalUncompressedBytes)
-        {
-            throw new InvalidDataException(
-                $".hep v2 declared TotalUncompressedBytes ({header.TotalUncompressedBytes}) exceeds limit ({_options.MaxTotalUncompressedBytes}).");
-        }
-
-        // Validate Trailer range first (everything else must reside within [HeaderSize .. TrailerOffset)).
+        // Validate & read Trailer first so PackageFingerprint is available for any soft-limit prompt context
+        // and all other sections are strictly bounded within [HeaderSize .. TrailerOffset).
         if (header.TrailerOffset < HepHeaderV2.SizeInBytes || header.TrailerOffset >= streamLen)
         {
             throw new InvalidDataException(".hep v2 TrailerOffset is out of range.");
@@ -154,6 +157,7 @@ public sealed partial class HepArchiveVfs
         _stream.ReadExactly(trailerBytes);
         HepTrailerV2 trailer = HepTrailerV2.ReadFrom(trailerBytes);
         Trailer = trailer;
+        _packageFingerprint = Convert.ToHexStringLower(trailer.Digest);
 
         bool headerSaysSigned = header.Flags.HasFlag(HepV2Flags.HasSignature);
         bool trailerIsSigned = trailer.SignatureAlgorithm != HepSignatureAlgorithm.None;
@@ -167,8 +171,58 @@ public sealed partial class HepArchiveVfs
             throw new InvalidDataException(".hep v2 archive is unsigned, but ReadOptions.RequireSignature is enabled.");
         }
 
+        // Validate Index table structural bounds before evaluating soft resource limits so corrupt headers
+        // always fail with a hard InvalidDataException and never invoke SoftLimitApprovalCallback.
         ulong dataRegionEnd = header.TrailerOffset;
-        var usedRanges = new List<(ulong Start, ulong End, string Label)>((int)header.EntryCount + 5)
+        if (header.IndexOffset < HepHeaderV2.SizeInBytes
+            || !TryValidateRange(header.IndexOffset, header.IndexByteLength, dataRegionEnd, out long indexOffsetLong, out long indexLenLong))
+        {
+            throw new InvalidDataException(".hep v2 index table bounds are invalid or exceed TrailerOffset.");
+        }
+
+        if (!header.Flags.HasFlag(HepV2Flags.IndexCompressed))
+        {
+            const ulong MinV2IndexEntryBytes = 35UL; // 4B pathLen + 1B path + 30B fixed fields
+            if ((ulong)header.EntryCount > header.IndexByteLength / MinV2IndexEntryBytes)
+            {
+                throw new InvalidDataException(
+                    $"Truncated or malformed .hep v2 index table: declared EntryCount ({header.EntryCount}) exceeds IndexByteLength ({header.IndexByteLength}).");
+            }
+        }
+
+        ValidateEntryCount(header.EntryCount, header.TrailerOffset);
+
+        if (header.TotalUncompressedBytes > (ulong)ResourceLimitPolicy.HardMaxStreamEntryBytes)
+        {
+            throw new InvalidDataException(
+                $".hep v2 declared TotalUncompressedBytes ({header.TotalUncompressedBytes}) exceeds supported hard limit.");
+        }
+
+        if (header.TotalUncompressedBytes > (ulong)_options.MaxTotalUncompressedBytes)
+        {
+            long compressedTotal = (long)Math.Min(header.TrailerOffset, (ulong)long.MaxValue);
+            long declaredTotal = (long)header.TotalUncompressedBytes;
+            var context = new ResourceLimitPromptContext(
+                Kind: ResourceLimitKind.HepTotalUncompressedBytes,
+                PackagePath: RootDescription,
+                EntryPath: null,
+                PackageFingerprint: _packageFingerprint,
+                CompressedBytes: compressedTotal,
+                UncompressedBytes: declaredTotal,
+                CompressionRatio: ResourceLimitPolicy.ComputeCompressionRatio(declaredTotal, compressedTotal),
+                LimitBytesOrCount: _options.MaxTotalUncompressedBytes,
+                ActualBytesOrCount: declaredTotal,
+                UnitLabel: "bytes");
+
+            ResourceLimitPolicy.EnforceSoftLimit(
+                context,
+                _options.SoftLimitApprovalCallback,
+                $".hep v2 declared TotalUncompressedBytes ({header.TotalUncompressedBytes}) exceeds MaxTotalUncompressedBytes ({_options.MaxTotalUncompressedBytes}).");
+
+            _approvedTotalUncompressedBytes = header.TotalUncompressedBytes;
+        }
+
+        var usedRanges = new List<(ulong Start, ulong End, string Label)>(Math.Min((int)header.EntryCount, 65_536) + 5)
         {
             (0UL, HepHeaderV2.SizeInBytes, "Header"),
             (header.TrailerOffset, streamLen, "Trailer"),
@@ -185,7 +239,7 @@ public sealed partial class HepArchiveVfs
                 throw new InvalidDataException(".hep v2 Zstd dictionary section bounds are invalid.");
             }
 
-            if (dictLenLong > _options.MaxDictionaryBytes || dictLenLong > int.MaxValue)
+            if (dictLenLong > _options.MaxDictionaryBytes || dictLenLong > ResourceLimitPolicy.HardMaxByteArrayLength)
             {
                 throw new InvalidDataException(
                     $".hep v2 Zstd dictionary size ({dictLenLong} bytes) exceeds MaxDictionaryBytes ({_options.MaxDictionaryBytes}).");
@@ -212,7 +266,7 @@ public sealed partial class HepArchiveVfs
                 throw new InvalidDataException(".hep v2 Manifest section bounds are invalid.");
             }
 
-            if (manifestLenLong > _options.MaxManifestBytes || manifestLenLong > int.MaxValue)
+            if (manifestLenLong > _options.MaxManifestBytes || manifestLenLong > ResourceLimitPolicy.HardMaxByteArrayLength)
             {
                 throw new InvalidDataException(
                     $".hep v2 Manifest size ({manifestLenLong} bytes) exceeds MaxManifestBytes ({_options.MaxManifestBytes}).");
@@ -229,14 +283,8 @@ public sealed partial class HepArchiveVfs
             throw new InvalidDataException(".hep v2 header specifies non-zero manifest bounds without HasManifest flag.");
         }
 
-        // Validate & load Index Table (streaming bounded Zstd decompression if IndexCompressed).
-        if (header.IndexOffset < HepHeaderV2.SizeInBytes
-            || !TryValidateRange(header.IndexOffset, header.IndexByteLength, dataRegionEnd, out long indexOffsetLong, out long indexLenLong))
-        {
-            throw new InvalidDataException(".hep v2 index table bounds are invalid or exceed TrailerOffset.");
-        }
-
-        if (indexLenLong > _options.MaxIndexBytes || indexLenLong > int.MaxValue)
+        // Validate & load Index Table (bounds already verified above; streaming bounded Zstd decompression if IndexCompressed).
+        if (indexLenLong > _options.MaxIndexBytes || indexLenLong > ResourceLimitPolicy.HardMaxByteArrayLength)
         {
             throw new InvalidDataException(
                 $".hep v2 stored index size ({indexLenLong} bytes) exceeds MaxIndexBytes ({_options.MaxIndexBytes}).");
@@ -558,21 +606,6 @@ public sealed partial class HepArchiveVfs
             return;
         }
 
-        if (uncompressedLength > (ulong)_options.MaxSingleEntryUncompressedBytes)
-        {
-            throw new InvalidDataException(
-                $"Entry '{normalized}' uncompressed size ({uncompressedLength}) exceeds MaxSingleEntryUncompressedBytes ({_options.MaxSingleEntryUncompressedBytes}).");
-        }
-
-        ulong maxTotal = (ulong)_options.MaxTotalUncompressedBytes;
-        if (uncompressedLength > maxTotal - runningTotalUncompressed)
-        {
-            throw new InvalidDataException(
-                $"Cumulative uncompressed size exceeds MaxTotalUncompressedBytes ({_options.MaxTotalUncompressedBytes}).");
-        }
-
-        runningTotalUncompressed += uncompressedLength;
-
         if (method == HepCompressionMethod.Stored && storedLength != uncompressedLength)
         {
             throw new InvalidDataException(
@@ -584,6 +617,72 @@ public sealed partial class HepArchiveVfs
             throw new InvalidDataException(
                 $"Entry '{normalized}' payload range [{payloadOffset}..+{storedLength}) is out of bounds (allowed [{minDataOffset}..{dataRegionEnd})).");
         }
+
+        // Hard non-bypassable ceiling & overflow checks before evaluating configurable soft caps.
+        if (uncompressedLength > (ulong)ResourceLimitPolicy.HardMaxStreamEntryBytes)
+        {
+            throw new InvalidDataException(
+                $"Entry '{normalized}' uncompressed size ({uncompressedLength}) exceeds maximum supported hard limit.");
+        }
+
+        if (uncompressedLength > (ulong)ResourceLimitPolicy.HardMaxStreamEntryBytes - runningTotalUncompressed)
+        {
+            throw new InvalidDataException(
+                $"Cumulative uncompressed size overflow at entry '{normalized}'.");
+        }
+
+        if (uncompressedLength > (ulong)_options.MaxSingleEntryUncompressedBytes)
+        {
+            long compressedEntry = (long)Math.Min(storedLength, (ulong)long.MaxValue);
+            long uncompressedEntry = (long)uncompressedLength;
+            var entryContext = new ResourceLimitPromptContext(
+                Kind: ResourceLimitKind.HepSingleEntryUncompressedBytes,
+                PackagePath: RootDescription,
+                EntryPath: normalized,
+                PackageFingerprint: _packageFingerprint,
+                CompressedBytes: compressedEntry,
+                UncompressedBytes: uncompressedEntry,
+                CompressionRatio: ResourceLimitPolicy.ComputeCompressionRatio(uncompressedEntry, compressedEntry),
+                LimitBytesOrCount: _options.MaxSingleEntryUncompressedBytes,
+                ActualBytesOrCount: uncompressedEntry,
+                UnitLabel: "bytes");
+
+            ResourceLimitPolicy.EnforceSoftLimit(
+                entryContext,
+                _options.SoftLimitApprovalCallback,
+                $"Entry '{normalized}' uncompressed size ({uncompressedLength}) exceeds MaxSingleEntryUncompressedBytes ({_options.MaxSingleEntryUncompressedBytes}).");
+
+            _approvedSingleEntries[normalized] = 1;
+        }
+
+        ulong newTotalUncompressed = runningTotalUncompressed + uncompressedLength;
+        ulong effectiveMaxTotal = Math.Max((ulong)_options.MaxTotalUncompressedBytes, _approvedTotalUncompressedBytes);
+        if (!_totalUncompressedSoftLimitApproved && newTotalUncompressed > effectiveMaxTotal)
+        {
+            long compressedRegion = (long)Math.Min(dataRegionEnd, (ulong)long.MaxValue);
+            long uncompressedTotal = (long)newTotalUncompressed;
+            var totalContext = new ResourceLimitPromptContext(
+                Kind: ResourceLimitKind.HepTotalUncompressedBytes,
+                PackagePath: RootDescription,
+                EntryPath: normalized,
+                PackageFingerprint: _packageFingerprint,
+                CompressedBytes: compressedRegion,
+                UncompressedBytes: uncompressedTotal,
+                CompressionRatio: ResourceLimitPolicy.ComputeCompressionRatio(uncompressedTotal, compressedRegion),
+                LimitBytesOrCount: _options.MaxTotalUncompressedBytes,
+                ActualBytesOrCount: uncompressedTotal,
+                UnitLabel: "bytes");
+
+            ResourceLimitPolicy.EnforceSoftLimit(
+                totalContext,
+                _options.SoftLimitApprovalCallback,
+                $"Cumulative uncompressed size ({newTotalUncompressed}) exceeds MaxTotalUncompressedBytes ({_options.MaxTotalUncompressedBytes}).");
+
+            _totalUncompressedSoftLimitApproved = true;
+            _approvedTotalUncompressedBytes = Math.Max(_approvedTotalUncompressedBytes, newTotalUncompressed);
+        }
+
+        runningTotalUncompressed = newTotalUncompressed;
 
         if (storedLength > 0)
         {
@@ -627,11 +726,32 @@ public sealed partial class HepArchiveVfs
         }
     }
 
-    private void ValidateEntryCount(uint entryCount)
+    private void ValidateEntryCount(uint entryCount, ulong archiveCompressedBytes)
     {
-        if (entryCount > (uint)_options.MaxEntryCount)
+        if (entryCount > (uint)ResourceLimitPolicy.HardMaxHepEntryCount)
         {
             throw new InvalidDataException(
+                $".hep archive entry count ({entryCount}) exceeds hard maximum ({ResourceLimitPolicy.HardMaxHepEntryCount}).");
+        }
+
+        if (entryCount > (uint)_options.MaxEntryCount)
+        {
+            long compressed = (long)Math.Min(archiveCompressedBytes, (ulong)long.MaxValue);
+            var context = new ResourceLimitPromptContext(
+                Kind: ResourceLimitKind.HepEntryCount,
+                PackagePath: RootDescription,
+                EntryPath: null,
+                PackageFingerprint: _packageFingerprint,
+                CompressedBytes: compressed,
+                UncompressedBytes: 0L,
+                CompressionRatio: 0.0,
+                LimitBytesOrCount: _options.MaxEntryCount,
+                ActualBytesOrCount: entryCount,
+                UnitLabel: "entries");
+
+            ResourceLimitPolicy.EnforceSoftLimit(
+                context,
+                _options.SoftLimitApprovalCallback,
                 $".hep archive entry count ({entryCount}) exceeds MaxEntryCount ({_options.MaxEntryCount}).");
         }
     }

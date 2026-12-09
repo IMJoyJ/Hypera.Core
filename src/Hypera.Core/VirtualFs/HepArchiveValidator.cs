@@ -165,7 +165,7 @@ public static class HepArchiveValidator
                 EmbeddedBytecodeVerified: bytecodeVerified,
                 Manifest: vfs.Manifest);
         }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or ArgumentException or CryptographicException)
+        catch (Exception ex) when (ex is InvalidDataException or ResourceLimitExceededException or EndOfStreamException or ArgumentException or CryptographicException)
         {
             return new HepArchiveValidationResult(
                 IsValid: false,

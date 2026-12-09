@@ -146,6 +146,18 @@ public sealed class HyperaGameLoadOptions
     /// (defaults to <see cref="SpriteRegistry.DefaultMaxDecodedCacheBytes"/>, 128 MB).
     /// </summary>
     public long? MaxSpriteCacheBytes { get; init; }
+
+    /// <summary>
+    /// Optional resource caps, soft-limit approval callback, and integrity/signature policy
+    /// forwarded to <see cref="HepArchiveVfs"/> when opening <c>.hep</c> packages.
+    /// </summary>
+    public HepReadOptions? HepReadOptions { get; init; }
+
+    /// <summary>
+    /// Optional resource caps, soft-limit approval callback, decode parallelism, and verification policy
+    /// forwarded to <see cref="BytecodeSerializer"/> when loading <c>.heb</c> bytecode.
+    /// </summary>
+    public BytecodeReadOptions? BytecodeReadOptions { get; init; }
 }
 
 /// <summary>
@@ -250,7 +262,7 @@ public sealed class HyperaGameHost : IDisposable
     public static HyperaGameHost LoadFromHepArchive(string hepFilePath, HyperaGameLoadOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(hepFilePath);
-        var vfs = new HepArchiveVfs(hepFilePath);
+        var vfs = new HepArchiveVfs(hepFilePath, options: options?.HepReadOptions);
         try
         {
             return LoadFromVfsCore(vfs, ownsVfs: true, defaultSaveRoot: null, options, preloadedModule: null);
@@ -269,7 +281,7 @@ public sealed class HyperaGameHost : IDisposable
         HyperaGameLoadOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(hepStream);
-        var vfs = new HepArchiveVfs(hepStream, rootDescription, leaveOpen);
+        var vfs = new HepArchiveVfs(hepStream, rootDescription, leaveOpen, options: options?.HepReadOptions);
         try
         {
             return LoadFromVfsCore(vfs, ownsVfs: true, defaultSaveRoot: null, options, preloadedModule: null);
@@ -303,7 +315,11 @@ public sealed class HyperaGameHost : IDisposable
         BytecodeModule module;
         using (var fs = new FileStream(fullHeb, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            module = BytecodeSerializer.Deserialize(fs);
+            module = BytecodeSerializer.Deserialize(
+                fs,
+                options?.BytecodeReadOptions,
+                verify: options?.BytecodeReadOptions?.VerifyBytecode ?? false,
+                cancellationToken: options?.CancellationToken ?? default);
         }
 
         string parentDir = Path.GetDirectoryName(fullHeb) ?? Environment.CurrentDirectory;
@@ -341,7 +357,8 @@ public sealed class HyperaGameHost : IDisposable
         IVirtualFileSystem vfs,
         bool usePrebuiltBytecode = true,
         bool isDebugMode = false,
-        CompilerOptions? compilerOptionsOverride = null)
+        CompilerOptions? compilerOptionsOverride = null,
+        BytecodeReadOptions? bytecodeReadOptions = null)
     {
         ArgumentNullException.ThrowIfNull(vfs);
         ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
@@ -357,7 +374,7 @@ public sealed class HyperaGameHost : IDisposable
             IsDebugMode = isDebugMode,
         };
 
-        if (usePrebuiltBytecode && TryLoadPrebuiltBytecode(vfs, out BytecodeModule? embedded) && embedded is not null)
+        if (usePrebuiltBytecode && TryLoadPrebuiltBytecode(vfs, out BytecodeModule? embedded, bytecodeReadOptions: bytecodeReadOptions) && embedded is not null)
         {
             module = embedded;
             symbols = RuntimeDynamicCompiler.CreateSharedSymbolTable(module, external);
@@ -495,7 +512,8 @@ public sealed class HyperaGameHost : IDisposable
                                 int pct = 36 + (int)Math.Round(52.0 * frac);
                                 Report(progress, pct, "Loading precompiled bytecode...", FormatByteDetail(entryName, read, total), read, total);
                             },
-                        cancellationToken: ct) && embedded is not null)
+                        cancellationToken: ct,
+                        bytecodeReadOptions: opts.BytecodeReadOptions) && embedded is not null)
                 {
                     module = embedded;
                     loadedPrebuilt = true;
@@ -650,7 +668,8 @@ public sealed class HyperaGameHost : IDisposable
         out BytecodeModule? module,
         Action<string, long, long>? decompressProgress = null,
         Action<string, long, long>? deserializeProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        BytecodeReadOptions? bytecodeReadOptions = null)
     {
         module = null;
 
@@ -659,6 +678,7 @@ public sealed class HyperaGameHost : IDisposable
             module = ReadAndDeserializeBytecodeEntry(
                 vfs,
                 HepPackageWriter.DefaultPrebuiltBytecodePath,
+                bytecodeReadOptions,
                 decompressProgress,
                 deserializeProgress,
                 cancellationToken);
@@ -670,13 +690,14 @@ public sealed class HyperaGameHost : IDisposable
             module = ReadAndDeserializeBytecodeEntry(
                 vfs,
                 LegacyEmbeddedBytecodePath,
+                bytecodeReadOptions,
                 decompressProgress,
                 deserializeProgress,
                 cancellationToken);
             return true;
         }
 
-        if (TryLoadFromHepIfPrebuilt(vfs, out module, decompressProgress, deserializeProgress, cancellationToken))
+        if (TryLoadFromHepIfPrebuilt(vfs, out module, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken))
         {
             return true;
         }
@@ -687,34 +708,46 @@ public sealed class HyperaGameHost : IDisposable
     private static BytecodeModule ReadAndDeserializeBytecodeEntry(
         IVirtualFileSystem vfs,
         string entryPath,
+        BytecodeReadOptions? bytecodeReadOptions,
         Action<string, long, long>? decompressProgress,
         Action<string, long, long>? deserializeProgress,
         CancellationToken cancellationToken)
     {
         string displayName = Path.GetFileName(entryPath);
+        bool verify = bytecodeReadOptions?.VerifyBytecode ?? false;
         if (TryResolveHepArchiveForEntry(vfs, entryPath, out HepArchiveVfs? hepVfs) && hepVfs is not null)
         {
-            byte[] raw = hepVfs.ReadAllBytes(
+            // Stream directly via BoundedCrcDecompressionStream to avoid materializing huge game.heb byte[] buffers.
+            // CRC-32 and +1B decompression-bomb probes are verified inside BytecodeSerializer.Deserialize before return.
+            using BoundedCrcDecompressionStream entryStream = hepVfs.OpenEntryStream(
                 entryPath,
-                decompressProgress is null ? null : (read, total) => decompressProgress(displayName, read, total),
-                cancellationToken);
-            using var ms = new MemoryStream(raw, writable: false);
+                byteProgress: null,
+                cancellationToken: cancellationToken);
+            decompressProgress?.Invoke(displayName, entryStream.DeclaredUncompressedBytes, entryStream.DeclaredUncompressedBytes);
             return BytecodeSerializer.Deserialize(
-                ms,
-                deserializeProgress is null ? null : (read, total) => deserializeProgress(displayName, read, total),
-                cancellationToken);
+                entryStream,
+                bytecodeReadOptions,
+                verify: verify,
+                byteProgress: deserializeProgress is null ? null : (read, total) => deserializeProgress(displayName, read, total),
+                cancellationToken: cancellationToken);
         }
 
         using Stream s = vfs.OpenRead(entryPath);
-        if (s.CanSeek)
+        if (s is BoundedCrcDecompressionStream bounded)
+        {
+            decompressProgress?.Invoke(displayName, bounded.DeclaredUncompressedBytes, bounded.DeclaredUncompressedBytes);
+        }
+        else if (s.CanSeek)
         {
             decompressProgress?.Invoke(displayName, s.Length, s.Length);
         }
 
         return BytecodeSerializer.Deserialize(
             s,
-            deserializeProgress is null ? null : (read, total) => deserializeProgress(displayName, read, total),
-            cancellationToken);
+            bytecodeReadOptions,
+            verify: verify,
+            byteProgress: deserializeProgress is null ? null : (read, total) => deserializeProgress(displayName, read, total),
+            cancellationToken: cancellationToken);
     }
 
     private static bool TryResolveHepArchiveForEntry(IVirtualFileSystem vfs, string entryPath, out HepArchiveVfs? hepVfs)
@@ -745,6 +778,7 @@ public sealed class HyperaGameHost : IDisposable
     private static bool TryLoadFromHepIfPrebuilt(
         IVirtualFileSystem vfs,
         out BytecodeModule? module,
+        BytecodeReadOptions? bytecodeReadOptions = null,
         Action<string, long, long>? decompressProgress = null,
         Action<string, long, long>? deserializeProgress = null,
         CancellationToken cancellationToken = default)
@@ -752,8 +786,8 @@ public sealed class HyperaGameHost : IDisposable
         module = null;
         if (vfs is OverlayVirtualFileSystem overlay)
         {
-            return TryLoadFromHepIfPrebuilt(overlay.Upper, out module, decompressProgress, deserializeProgress, cancellationToken) ||
-                   TryLoadFromHepIfPrebuilt(overlay.Lower, out module, decompressProgress, deserializeProgress, cancellationToken);
+            return TryLoadFromHepIfPrebuilt(overlay.Upper, out module, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken) ||
+                   TryLoadFromHepIfPrebuilt(overlay.Lower, out module, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken);
         }
 
         if (vfs is HepArchiveVfs { HasPrebuiltBytecode: true })
@@ -762,7 +796,7 @@ public sealed class HyperaGameHost : IDisposable
                 .FirstOrDefault(static p => VfsPathNormalizer.GetExtension(p).Equals(".heb", StringComparison.OrdinalIgnoreCase));
             if (firstHeb is not null)
             {
-                module = ReadAndDeserializeBytecodeEntry(vfs, firstHeb, decompressProgress, deserializeProgress, cancellationToken);
+                module = ReadAndDeserializeBytecodeEntry(vfs, firstHeb, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken);
                 return true;
             }
         }

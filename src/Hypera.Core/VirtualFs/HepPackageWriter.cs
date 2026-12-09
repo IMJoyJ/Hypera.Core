@@ -57,18 +57,16 @@ public static partial class HepPackageWriter
         Func<string, bool>? includeFileFilter = null,
         bool includeDotDirectories = false)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
-        ArgumentException.ThrowIfNullOrWhiteSpace(outputHepPath);
-
-        using var vfs = new PhysicalDirectoryVfs(sourceDirectory, includeDotDirectories: includeDotDirectories);
-        string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputHepPath));
-        if (!string.IsNullOrEmpty(outDir))
-        {
-            Directory.CreateDirectory(outDir);
-        }
-
-        using var fs = new FileStream(outputHepPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        return PackVfs(vfs, fs, prebuiltBytecode, prebuiltBytecodeVirtualPath, compress, includeFileFilter, includeDotDirectories);
+        HepWriteOptions opts = new() { Compress = compress };
+        HepHeaderV2 headerV2 = PackDirectoryV2(
+            sourceDirectory,
+            outputHepPath,
+            opts,
+            prebuiltBytecode,
+            prebuiltBytecodeVirtualPath,
+            includeFileFilter,
+            includeDotDirectories);
+        return headerV2.ToSummaryHeader();
     }
 
     public static HepHeaderV2 PackDirectoryV2(
@@ -84,14 +82,23 @@ public static partial class HepPackageWriter
         ArgumentException.ThrowIfNullOrWhiteSpace(outputHepPath);
 
         using var vfs = new PhysicalDirectoryVfs(sourceDirectory, includeDotDirectories: includeDotDirectories);
-        string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputHepPath));
-        if (!string.IsNullOrEmpty(outDir))
-        {
-            Directory.CreateDirectory(outDir);
-        }
+        bool hasPrebuiltBytecode = prebuiltBytecode is { IsEmpty: false };
+        List<(string VirtualPath, byte[] Data)> entries = CollectVfsEntries(
+            vfs,
+            hasPrebuiltBytecode ? prebuiltBytecode : null,
+            prebuiltBytecodeVirtualPath,
+            includeFileFilter,
+            includeDotDirectories);
 
-        using var fs = new FileStream(outputHepPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        return PackVfsV2(vfs, fs, options, prebuiltBytecode, prebuiltBytecodeVirtualPath, includeFileFilter, includeDotDirectories);
+        return WriteAtomicallyToFile(
+            outputHepPath,
+            minExpectedBytes: HepHeaderV2.SizeInBytes + HepTrailerV2.FixedPrefixBytes,
+            fs => PackEntriesV2(
+                entries,
+                fs,
+                options,
+                includesPrebuiltBytecode: hasPrebuiltBytecode,
+                prebuiltBytecodeVirtualPath: prebuiltBytecodeVirtualPath));
     }
 
     public static ArchivePackageHeader PackVfs(
@@ -127,9 +134,10 @@ public static partial class HepPackageWriter
         ArgumentNullException.ThrowIfNull(sourceVfs);
         ArgumentNullException.ThrowIfNull(outputStream);
 
+        bool hasPrebuiltBytecode = prebuiltBytecode is { IsEmpty: false };
         List<(string VirtualPath, byte[] Data)> entries = CollectVfsEntries(
             sourceVfs,
-            prebuiltBytecode,
+            hasPrebuiltBytecode ? prebuiltBytecode : null,
             prebuiltBytecodeVirtualPath,
             includeFileFilter,
             includeDotDirectories);
@@ -138,7 +146,7 @@ public static partial class HepPackageWriter
             entries,
             outputStream,
             options,
-            includesPrebuiltBytecode: prebuiltBytecode.HasValue,
+            includesPrebuiltBytecode: hasPrebuiltBytecode,
             prebuiltBytecodeVirtualPath: prebuiltBytecodeVirtualPath);
     }
 
@@ -494,7 +502,7 @@ public static partial class HepPackageWriter
         var seen = new HashSet<string>(VfsPathNormalizer.Comparer);
 
         string normalizedBytecodePath = VfsPathNormalizer.Normalize(prebuiltBytecodeVirtualPath);
-        if (prebuiltBytecode is { } bytecode)
+        if (prebuiltBytecode is { IsEmpty: false } bytecode)
         {
             if (normalizedBytecodePath.Length == 0)
             {
@@ -640,6 +648,72 @@ public static partial class HepPackageWriter
             BinaryPrimitives.WriteUInt32LittleEndian(fixedFields[24..28], desc.Crc32);
             fixedFields[28] = desc.IsCompressed ? (byte)1 : (byte)0;
             stream.Write(fixedFields);
+        }
+    }
+
+    private static T WriteAtomicallyToFile<T>(string outputHepPath, long minExpectedBytes, Func<FileStream, T> writeAction)
+    {
+        string fullOutputPath = Path.GetFullPath(outputHepPath);
+        string? outDir = Path.GetDirectoryName(fullOutputPath);
+        if (!string.IsNullOrEmpty(outDir))
+        {
+            Directory.CreateDirectory(outDir);
+        }
+
+        string tempPath = $"{fullOutputPath}.tmp.{Guid.NewGuid():N}";
+        bool moved = false;
+        try
+        {
+            T result;
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                result = writeAction(fs);
+                fs.Flush(flushToDisk: true);
+
+                if (fs.Length < minExpectedBytes)
+                {
+                    throw new InvalidDataException(
+                        $"Generated .hep archive is unexpectedly truncated ({fs.Length} bytes; expected at least {minExpectedBytes} bytes).");
+                }
+
+                fs.Position = 0;
+                Span<byte> magicProbe = stackalloc byte[4];
+                fs.ReadExactly(magicProbe);
+                if (BinaryPrimitives.ReadUInt32LittleEndian(magicProbe) != ArchivePackageHeader.ExpectedMagic)
+                {
+                    throw new InvalidDataException("Generated .hep archive failed magic header validation before atomic replace.");
+                }
+            }
+
+            File.Move(tempPath, fullOutputPath, overwrite: true);
+            moved = true;
+            return result;
+        }
+        finally
+        {
+            if (!moved)
+            {
+                TryDeleteTempFile(tempPath);
+            }
+        }
+    }
+
+    private static void TryDeleteTempFile(string tempPath)
+    {
+        try
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort temp cleanup so the original packaging failure is never masked.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best-effort temp cleanup so the original packaging failure is never masked.
         }
     }
 }
