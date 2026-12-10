@@ -26,6 +26,31 @@ public sealed class FontRegistry : IDisposable
 {
     private static readonly string[] s_defaultFallbackLanguages = ["ja", "zh"];
 
+    // Emuera-compatible CJK monospace fallback chain used when a game's requested font family
+    // is missing or invalid (e.g. uninstalled Japanese/Chinese fonts or misconfigured names).
+    private static readonly string[] s_defaultEmueraFallbackFamilies =
+    [
+        "MS Gothic",
+        "SimSun",
+        "NSimSun",
+        "Noto Sans Mono CJK JP",
+        "Noto Sans Mono CJK SC",
+        "IPAGothic",
+        "VL Gothic",
+        "WenQuanYi Zen Hei Mono",
+        "Hiragino Sans",
+        "PingFang SC",
+        "Microsoft YaHei",
+    ];
+
+    // On platforms where SKFontManager.MatchFamily returns a generic fallback instead of null for
+    // unknown names (e.g. Linux Fontconfig), cache that sentinel family name so misses are detected.
+    private static readonly Lazy<string?> s_unmatchedFallbackFamilyName = new(static () =>
+    {
+        using SKTypeface? probe = SKFontManager.Default.MatchFamily("__hypera_nonexistent_font_family_probe__");
+        return probe?.FamilyName;
+    });
+
     private readonly record struct StyleCacheKey(string FamilyName, bool Bold, bool Italic);
     private readonly record struct CharFallbackKey(int CodePoint, bool Bold, bool Italic);
 
@@ -330,6 +355,48 @@ public sealed class FontRegistry : IDisposable
     private static string ResolveLocalizedSystemFamilyName(string familyName) =>
         LocalizedFamilyAliases.TryGetValue(familyName, out string? mapped) ? mapped : familyName;
 
+    private static SKTypeface? TryMatchInstalledSystemTypeface(string query, SKFontStyle fontStyle)
+    {
+        SKTypeface? matched = SKFontManager.Default.MatchFamily(query, fontStyle);
+        if (matched is null)
+        {
+            return null;
+        }
+
+        string actualFamily = matched.FamilyName ?? string.Empty;
+        if (actualFamily.Equals(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return matched;
+        }
+
+        string? probeFallback = s_unmatchedFallbackFamilyName.Value;
+        if (probeFallback is not null && actualFamily.Equals(probeFallback, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!ReferenceEquals(matched, SKTypeface.Default))
+            {
+                matched.Dispose();
+            }
+
+            return null;
+        }
+
+        return matched;
+    }
+
+    private static SKTypeface? TryMatchDefaultEmueraFallback(SKFontStyle fontStyle)
+    {
+        for (int i = 0; i < s_defaultEmueraFallbackFamilies.Length; i++)
+        {
+            SKTypeface? candidate = TryMatchInstalledSystemTypeface(s_defaultEmueraFallbackFamilies[i], fontStyle);
+            if (candidate is not null)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Implements Emuera CHKFONT: checks instance-scoped custom VFS fonts first, then installed host fonts.
     /// </summary>
@@ -400,7 +467,12 @@ public sealed class FontRegistry : IDisposable
                 wantItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright);
 
             string systemQuery = ResolveLocalizedSystemFamilyName(trimmed);
-            SKTypeface resolved = SKTypeface.FromFamilyName(systemQuery, fontStyle)
+            SKTypeface resolved = TryMatchInstalledSystemTypeface(systemQuery, fontStyle)
+                                  ?? (!systemQuery.Equals(trimmed, StringComparison.OrdinalIgnoreCase)
+                                      ? TryMatchInstalledSystemTypeface(trimmed, fontStyle)
+                                      : null)
+                                  ?? TryMatchDefaultEmueraFallback(fontStyle)
+                                  ?? SKTypeface.FromFamilyName(systemQuery, fontStyle)
                                   ?? SKTypeface.FromFamilyName(trimmed, fontStyle)
                                   ?? SKTypeface.Default;
             if (!ReferenceEquals(resolved, SKTypeface.Default))

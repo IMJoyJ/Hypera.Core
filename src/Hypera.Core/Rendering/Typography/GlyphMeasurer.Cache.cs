@@ -122,13 +122,32 @@ public sealed partial class GlyphMeasurer
 
     private static float ComputeBaselineOffset(SKFont skFont, SKFontMetrics metrics, bool isCrispTileMode)
     {
+        float size = skFont.Size;
         float ascent = -metrics.Ascent;
         if (isCrispTileMode)
         {
-            return ascent > 0f ? MathF.Round(ascent) : MathF.Round(skFont.Size);
+            return ascent > 0f ? MathF.Round(ascent) : MathF.Round(size);
         }
 
-        return ascent > 0f ? ascent : skFont.Size * 0.85f;
+        if (ascent <= 0f)
+        {
+            return size * 0.85f;
+        }
+
+        float descent = MathF.Max(0f, metrics.Descent);
+        float total = ascent + descent;
+        if (total <= size + 0.01f)
+        {
+            // Standard Emuera CJK monospace fonts (e.g. MS Gothic, SimSun) already fit within 1 em.
+            return ascent;
+        }
+
+        // Modern vector fonts (e.g. Microsoft YaHei, Segoe UI, Yu Gothic) report OS/2 usWinAscent/usWinDescent
+        // in SKFontMetrics with extra vertical internal leading beyond 1 em. Using raw -metrics.Ascent pushes the
+        // baseline past topY + fontSize and clips the bottom console line at the logical viewport edge when
+        // LineHeight == FontSize. Trim excess leading so descenders stay inside [topY, topY + fontSize] while
+        // keeping a 0.75 * fontSize floor for fonts with inflated usWinDescent (e.g. Yu Gothic).
+        return MathF.Max(size * 0.75f, MathF.Min(size - descent, size * (ascent / total)));
     }
 
     private static FontCacheKey BuildFontCacheKey(

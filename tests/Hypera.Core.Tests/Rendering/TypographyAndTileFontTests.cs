@@ -258,6 +258,207 @@ public sealed class TypographyAndTileFontTests
         Assert.Equal(new string(' ', 26) + "|GRAPHICS", graphicsEngine.ConsoleBuffer.PhysicalLines[0].PlainText);
     }
 
+    [Fact]
+    public void FontRegistry_UninstalledFamilyName_FallsBackToEmueraCjkMonospaceInsteadOfSystemUiDefault()
+    {
+        using var registry = new FontRegistry();
+        SKTypeface resolved = registry.ResolveTypeface("NONEXISTENT_INVALID_FONT_XYZ");
+        Assert.NotNull(resolved);
+
+        // When standard Emuera CJK monospace fonts are installed on the host, missing/misconfigured names
+        // (such as mistakenly putting an encoding token in the font config) must resolve to the CJK monospace
+        // fallback chain rather than silently returning Windows DirectWrite's Segoe UI fallback.
+        if (registry.HasFont("MS Gothic"))
+        {
+            Assert.Equal("MS Gothic", resolved.FamilyName, ignoreCase: true);
+        }
+        else if (registry.HasFont("SimSun"))
+        {
+            Assert.Equal("SimSun", resolved.FamilyName, ignoreCase: true);
+        }
+
+        // Explicitly requested installed fonts must still resolve directly without falling back.
+        if (registry.HasFont("Microsoft YaHei"))
+        {
+            SKTypeface yahei = registry.ResolveTypeface("Microsoft YaHei");
+            Assert.Equal("Microsoft YaHei", yahei.FamilyName, ignoreCase: true);
+        }
+    }
+
+    [Fact]
+    public void TightLineHeightBottomLine_InflatedWinAscentSyntheticVectorFont_NeverClipsAtViewportBottom()
+    {
+        // Cross-platform synthetic TTF with DirectWrite-like inflated usWinAscent/usWinDescent (1080/260 on 1000 UPEM,
+        // matching Microsoft YaHei / Segoe UI ratio) and standard 1-em OS/2 typographic metrics (820/-180),
+        // with a solid glyph spanning [-150..+780].
+        byte[] ttfBytes = MinimalSquareTileTtfBuilder.BuildInflatedWinMetricsVectorFont("InflatedWinVector");
+        using var fonts = new FontRegistry();
+        using (SKData data = SKData.CreateCopy(ttfBytes))
+        {
+            SKTypeface? tf = SKTypeface.FromData(data);
+            Assert.NotNull(tf);
+            fonts.RegisterTypeface(tf!, isCustomTileFont: false, alias: "InflatedWinVector");
+        }
+
+        using var measurer = new GlyphMeasurer(fonts);
+        using var compositor = new SkiaFrameCompositor(fonts, measurer);
+
+        const int logicalW = 160;
+        const int logicalH = 480;
+        const int fontSize = 17;
+        const int lineHeight = 17;
+
+        var viewport = new LogicalViewport(logicalW, logicalH, fontSize, lineHeight);
+        var buffer = new VirtualConsoleBuffer(viewport, measurer, defaultFontFamily: "InflatedWinVector")
+        {
+            SamplingMode = PixelSamplingMode.SmoothAntialiased,
+        };
+        buffer.CurrentForeColorRgba = 0xFFFFFFFFu;
+        buffer.PrintLine("AAA");
+        ConsoleScene scene = buffer.CaptureScene();
+
+        using var clippedBmp = new SKBitmap(new SKImageInfo(logicalW, logicalH, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(clippedBmp))
+        {
+            compositor.RenderScene(c, logicalW, logicalH, scene);
+        }
+
+        // Render the exact same bottom line on a taller unclipped canvas at topY = logicalH - lineHeight (463).
+        using var unclippedBmp = new SKBitmap(new SKImageInfo(logicalW, logicalH + 32, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(unclippedBmp))
+        {
+            c.Clear(SKColors.Black);
+            measurer.DrawText(
+                c,
+                "AAA",
+                0f,
+                logicalH - lineHeight,
+                fontSize,
+                "InflatedWinVector",
+                FontStyleFlags.Regular,
+                SKColors.White,
+                PixelSamplingMode.SmoothAntialiased);
+        }
+
+        int unclippedLit = 0;
+        int overflowBelowViewport = 0;
+        int maxLitY = -1;
+        for (int y = 0; y < unclippedBmp.Height; y++)
+        {
+            for (int x = 0; x < logicalW; x++)
+            {
+                if (unclippedBmp.GetPixel(x, y).Red > 32)
+                {
+                    unclippedLit++;
+                    if (y > maxLitY) maxLitY = y;
+                    if (y >= logicalH) overflowBelowViewport++;
+                }
+            }
+        }
+
+        int clippedLit = 0;
+        for (int y = 0; y < logicalH; y++)
+        {
+            for (int x = 0; x < logicalW; x++)
+            {
+                if (clippedBmp.GetPixel(x, y).Red > 32)
+                {
+                    clippedLit++;
+                }
+            }
+        }
+
+        Assert.True(unclippedLit > 50, $"Expected visible rendered glyph pixels, got {unclippedLit}.");
+        Assert.Equal(0, overflowBelowViewport);
+        Assert.True(maxLitY < logicalH, $"Bottom glyph ink reached y={maxLitY} >= viewport height {logicalH}.");
+        Assert.Equal(unclippedLit, clippedLit);
+    }
+
+    [Theory]
+    [InlineData("NONEXISTENT_INVALID_FONT_XYZ")]
+    [InlineData("Microsoft YaHei")]
+    [InlineData("Segoe UI")]
+    [InlineData("MS Gothic")]
+    [InlineData("Yu Gothic")]
+    public void TightLineHeightBottomLine_HostFontsWithCjkAndDescenders_ZeroPixelsClippedAtViewportBottom(string fontFamily)
+    {
+        using var fonts = new FontRegistry();
+        if (!fontFamily.StartsWith("NONEXISTENT_", StringComparison.Ordinal) && !fonts.HasFont(fontFamily))
+        {
+            return;
+        }
+
+        using var measurer = new GlyphMeasurer(fonts);
+        using var compositor = new SkiaFrameCompositor(fonts, measurer);
+
+        const int logicalW = 240;
+        const int logicalH = 480;
+        const int fontSize = 17;
+        const int lineHeight = 17;
+        const string sample = "[1]-不显示 gjpqy";
+
+        var viewport = new LogicalViewport(logicalW, logicalH, fontSize, lineHeight);
+        var buffer = new VirtualConsoleBuffer(viewport, measurer, defaultFontFamily: fontFamily);
+        buffer.CurrentForeColorRgba = 0xFFFFFFFFu;
+        buffer.PrintLine(sample);
+        ConsoleScene scene = buffer.CaptureScene();
+
+        using var clippedBmp = new SKBitmap(new SKImageInfo(logicalW, logicalH, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(clippedBmp))
+        {
+            compositor.RenderScene(c, logicalW, logicalH, scene);
+        }
+
+        using var unclippedBmp = new SKBitmap(new SKImageInfo(logicalW, logicalH + 32, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(unclippedBmp))
+        {
+            c.Clear(SKColors.Black);
+            measurer.DrawText(
+                c,
+                sample,
+                0f,
+                logicalH - lineHeight,
+                fontSize,
+                fontFamily,
+                FontStyleFlags.Regular,
+                SKColors.White,
+                PixelSamplingMode.Auto);
+        }
+
+        int overflowLit = 0;
+        int totalLit = 0;
+        int maxLitY = -1;
+        for (int y = 0; y < unclippedBmp.Height; y++)
+        {
+            for (int x = 0; x < logicalW; x++)
+            {
+                if (unclippedBmp.GetPixel(x, y).Red > 32)
+                {
+                    totalLit++;
+                    if (y > maxLitY) maxLitY = y;
+                    if (y >= logicalH) overflowLit++;
+                }
+            }
+        }
+
+        int clippedBottomRowLit = 0;
+        for (int y = 0; y < logicalH; y++)
+        {
+            for (int x = 0; x < logicalW; x++)
+            {
+                if (clippedBmp.GetPixel(x, y).Red > 32)
+                {
+                    clippedBottomRowLit++;
+                }
+            }
+        }
+
+        Assert.True(totalLit > 30, $"Expected visible ink for '{fontFamily}', got {totalLit}.");
+        Assert.Equal(0, overflowLit);
+        Assert.True(maxLitY < logicalH, $"Font '{fontFamily}' bottom glyph ink reached y={maxLitY} >= {logicalH}.");
+        Assert.Equal(totalLit, clippedBottomRowLit);
+    }
+
     /// <summary>
     /// Builds a valid, standards-compliant minimal TrueType (.ttf) binary in memory
     /// containing full-em square block glyphs (0..1000 x 0..1000, ascent=1000, descent=0, advanceWidth=1000)
@@ -288,9 +489,52 @@ public sealed class TypographyAndTileFontTests
             return AssembleSfnt(tables);
         }
 
+        /// <summary>
+        /// Builds a TrueType vector font whose OS/2 usWinAscent/usWinDescent exceed 1 em (1080/260 on 1000 UPEM,
+        /// mirroring modern Windows fonts like Microsoft YaHei and Segoe UI) while sTypoAscender/sTypoDescender
+        /// span 1 em (820/-180) and the glyph outline covers [-150..+780].
+        /// </summary>
+        public static byte[] BuildInflatedWinMetricsVectorFont(string familyName)
+        {
+            const ushort upem = 1000;
+            byte[] glyph1 = BuildSquareGlyph(50, -150, 950, 780);
+
+            byte[] os2 = BuildOs2(upem);
+            BinaryPrimitives.WriteInt16BigEndian(os2.AsSpan(68, 2), 820);   // sTypoAscender
+            BinaryPrimitives.WriteInt16BigEndian(os2.AsSpan(70, 2), -180);  // sTypoDescender
+            BinaryPrimitives.WriteUInt16BigEndian(os2.AsSpan(74, 2), 1080); // usWinAscent
+            BinaryPrimitives.WriteUInt16BigEndian(os2.AsSpan(76, 2), 260);  // usWinDescent
+
+            byte[] hhea = BuildHhea(upem, numHMetrics: 2);
+            BinaryPrimitives.WriteInt16BigEndian(hhea.AsSpan(4, 2), 1080);  // Ascender
+            BinaryPrimitives.WriteInt16BigEndian(hhea.AsSpan(6, 2), -260);  // Descender
+
+            byte[] head = BuildHead(upem);
+            BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(38, 2), -150); // yMin
+            BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(42, 2), 780);  // yMax
+
+            var tables = new SortedDictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                ["OS/2"] = os2,
+                ["cmap"] = BuildCmapFormat4([(0x0041, 1), (0x2588, 1)]),
+                ["glyf"] = glyph1,
+                ["head"] = head,
+                ["hhea"] = hhea,
+                ["hmtx"] = BuildHmtx(upem),
+                ["loca"] = BuildLocaShort(glyph1.Length),
+                ["maxp"] = BuildMaxp(numGlyphs: 2),
+                ["name"] = BuildName(familyName),
+                ["post"] = BuildPost(),
+            };
+
+            return AssembleSfnt(tables);
+        }
+
         private static byte[] BuildSquareGlyph(short xMin, short yMin, short xMax, short yMax)
         {
-            // Simple glyph: 1 contour, 4 on-curve points: (0,0) -> (0,1000) -> (1000,1000) -> (1000,0) (clockwise outer)
+            short dx = (short)(xMax - xMin);
+            short dy = (short)(yMax - yMin);
+            // Simple glyph: 1 contour, 4 on-curve points: (xMin,yMin) -> (xMin,yMax) -> (xMax,yMax) -> (xMax,yMin) (clockwise outer)
             using var ms = new MemoryStream();
             WriteInt16BE(ms, 1);    // numberOfContours
             WriteInt16BE(ms, xMin);
@@ -304,16 +548,16 @@ public sealed class TypographyAndTileFontTests
             ms.WriteByte(0x01);
             ms.WriteByte(0x01);
             ms.WriteByte(0x01);
-            // X deltas: 0, 0, +1000, 0
+            // X deltas: xMin, 0, +dx, 0
+            WriteInt16BE(ms, xMin);
             WriteInt16BE(ms, 0);
+            WriteInt16BE(ms, dx);
             WriteInt16BE(ms, 0);
-            WriteInt16BE(ms, 1000);
+            // Y deltas: yMin, +dy, 0, -dy
+            WriteInt16BE(ms, yMin);
+            WriteInt16BE(ms, dy);
             WriteInt16BE(ms, 0);
-            // Y deltas: 0, +1000, 0, -1000
-            WriteInt16BE(ms, 0);
-            WriteInt16BE(ms, 1000);
-            WriteInt16BE(ms, 0);
-            WriteInt16BE(ms, -1000);
+            WriteInt16BE(ms, (short)-dy);
 
             // Pad to 4-byte boundary so loca short offsets (div 2) are exact
             while ((ms.Length % 4) != 0) ms.WriteByte(0);
