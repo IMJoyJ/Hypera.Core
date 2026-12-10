@@ -151,7 +151,7 @@ public sealed partial class EmueraEngine
     internal void InvokeDynamicCall(CallFrame caller, Instruction insn, bool isJump)
     {
         ushort nameStrReg = (ushort)(insn.Immediate & 0xFFFF);
-        bool isTry = (insn.Immediate & (1 << 16)) != 0;
+        bool isTry = (insn.Immediate & BytecodeAbi.DynamicCallTryBit) != 0;
         bool isMethodCall = (insn.Aux & BytecodeAbi.CallIsMethodBit) != 0;
 
         string rawName = nameStrReg < caller.StrRegisters.Length ? caller.StrRegisters[nameStrReg] : string.Empty;

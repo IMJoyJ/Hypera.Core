@@ -256,6 +256,35 @@ public static class BytecodeAbi
     public const int MaxInlineBuiltinArgs = 8;
     public const int MaxInlineUserCallArgs = 7;
 
+    /// <summary>
+    /// Bit 16 in <see cref="Instruction.Immediate"/> for <see cref="OpCode.CallDynamic"/> /
+    /// <see cref="OpCode.JumpFuncDynamic"/> indicating <c>TRY*</c> missing-target tolerance.
+    /// </summary>
+    public const int DynamicCallTryBit = 1 << 16;
+
+    /// <summary>
+    /// Bit 17 in <see cref="Instruction.Immediate"/> for <see cref="OpCode.CallDynamic"/> /
+    /// <see cref="OpCode.JumpFuncDynamic"/> indicating a trailing shadow register window in
+    /// <c>IntRegisters</c> holding per-argument packed <see cref="PackByRefTarget"/> descriptors
+    /// (or <see cref="NoDynamicByRefTarget"/> for non-addressable / omitted arguments).
+    /// </summary>
+    public const int DynamicCallHasRefWindowBit = 1 << 17;
+
+    /// <summary>
+    /// Sentinel value stored in a dynamic-call <c>ByRef</c> shadow register when the corresponding
+    /// argument cannot be bound by reference. Because <see cref="PackByRefTarget"/> encodes
+    /// <see cref="VariableSlotOrigin"/> (0..3) in bits 32..39, <c>-1L</c> (<c>origin == 0xFF</c>)
+    /// can never collide with any valid packed target (including slot 0).
+    /// </summary>
+    public const long NoDynamicByRefTarget = -1L;
+
+    public static bool HasDynamicCallRefWindow(in Instruction insn) =>
+        insn.Op is OpCode.CallDynamic or OpCode.JumpFuncDynamic
+        && (insn.Immediate & DynamicCallHasRefWindowBit) != 0;
+
+    public static int GetDynamicCallRefWindowBase(ushort intBase, int argCount) =>
+        intBase + (argCount > MaxInlineUserCallArgs ? argCount * 2 : argCount);
+
     public static ushort PackCharaAux(ushort rankBits, ImplicitCharaKind chara) =>
         (ushort)((rankBits & 0x3) | (((ushort)chara & 0x7) << 2));
 

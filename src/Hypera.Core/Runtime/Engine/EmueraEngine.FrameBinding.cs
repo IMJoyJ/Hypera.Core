@@ -194,7 +194,17 @@ public sealed partial class EmueraEngine
             FunctionParameterDescriptor p = desc.Parameters[i];
             if (p.IsByRef)
             {
-                paramBindings[i] = new CompiledParamBinding(ParamBindKind.ByRef, p.RegisterOrSlotIndex, 0L, 0L, 0L, 0, false, 0L, string.Empty);
+                byte declaredRank = 1;
+                for (int r = 0; r < refLocals.Length; r++)
+                {
+                    if (refLocals[r].SlotId == p.RegisterOrSlotIndex)
+                    {
+                        declaredRank = (byte)Math.Max(1, refLocals[r].Dimensions.Length);
+                        break;
+                    }
+                }
+
+                paramBindings[i] = new CompiledParamBinding(ParamBindKind.ByRef, p.RegisterOrSlotIndex, 0L, 0L, 0L, declaredRank, false, 0L, string.Empty);
                 continue;
             }
 
@@ -390,6 +400,8 @@ public sealed partial class EmueraEngine
         ushort intBase = insn.B;
         ushort strBase = insn.C;
         ushort aux = insn.Aux;
+        bool hasDynamicRefWindow = passedCount > 0 && BytecodeAbi.HasDynamicCallRefWindow(in insn);
+        int dynamicRefBase = hasDynamicRefWindow ? BytecodeAbi.GetDynamicCallRefWindowBase(intBase, passedCount) : 0;
 
         CallArgTag GetArgTag(int idx)
         {
@@ -414,6 +426,11 @@ public sealed partial class EmueraEngine
             CompiledParamBinding b = bindings[i];
             CallArgTag tag = GetArgTag(i);
 
+            if (tag == CallArgTag.ByRef && b.Kind is not (ParamBindKind.ByRef or ParamBindKind.Discard))
+            {
+                throw new InvalidOperationException($"Cannot pass bare multi-dimensional array by value for argument #{i + 1} of '@{target.Name}'.");
+            }
+
             switch (b.Kind)
             {
                 case ParamBindKind.Discard:
@@ -421,20 +438,43 @@ public sealed partial class EmueraEngine
 
                 case ParamBindKind.ByRef:
                 {
-                    if (tag != CallArgTag.ByRef)
+                    long packedTarget;
+                    if (tag == CallArgTag.ByRef)
+                    {
+                        packedTarget = caller.IntRegisters[intBase + i];
+                    }
+                    else if (hasDynamicRefWindow && (uint)i < (uint)passedCount)
+                    {
+                        long shadowTarget = caller.IntRegisters[dynamicRefBase + i];
+                        if (shadowTarget == BytecodeAbi.NoDynamicByRefTarget)
+                        {
+                            throw new InvalidOperationException($"Missing by-reference argument #{i + 1} for '@{target.Name}'.");
+                        }
+
+                        packedTarget = shadowTarget;
+                    }
+                    else
                     {
                         throw new InvalidOperationException($"Missing by-reference argument #{i + 1} for '@{target.Name}'.");
                     }
 
-                    var (slotId, origin, fixedIdx0) = BytecodeAbi.UnpackByRefTarget(caller.IntRegisters[intBase + i]);
+                    var (slotId, origin, fixedIdx0) = BytecodeAbi.UnpackByRefTarget(packedTarget);
                     FrameLocalStorage dstRef = callee.LocalSlots[b.TargetIndex];
                     if (origin is VariableSlotOrigin.FrameLocal or VariableSlotOrigin.RefPassthrough)
                     {
-                        dstRef.CopyBindingFrom(caller.LocalSlots[slotId]);
+                        FrameLocalStorage srcLocal = caller.LocalSlots[slotId];
+                        int srcRank = Math.Max(1, srcLocal.Rank);
+                        if (b.SubRank > 0 && srcRank != b.SubRank)
+                        {
+                            throw new InvalidOperationException(
+                                $"By-reference argument #{i + 1} dimension ({srcLocal.ValueKind} {srcRank}D) does not match parameter '{dstRef.Name}' ({dstRef.ValueKind} {b.SubRank}D) in '@{target.Name}'.");
+                        }
+
+                        dstRef.CopyBindingFrom(srcLocal);
                     }
                     else
                     {
-                        VmDispatcher.BindRefToGlobalOrCharaSlot(this, dstRef, slotId, fixedIdx0);
+                        VmDispatcher.BindRefToGlobalOrCharaSlot(this, dstRef, slotId, fixedIdx0, expectedRank: b.SubRank);
                     }
 
                     break;
@@ -622,6 +662,11 @@ public sealed partial class EmueraEngine
             for (int i = 0; i < passedCount; i++)
             {
                 CallArgTag tag = GetArgTag(i);
+                if (tag == CallArgTag.ByRef)
+                {
+                    throw new InvalidOperationException($"Cannot pass bare multi-dimensional array by value for argument #{i + 1} of '@{target.Name}'.");
+                }
+
                 if (tag == CallArgTag.Int)
                 {
                     int argSlot = plan.ArgSlotId;

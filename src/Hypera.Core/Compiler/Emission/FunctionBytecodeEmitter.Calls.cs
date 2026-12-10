@@ -267,19 +267,190 @@ internal sealed partial class FunctionBytecodeEmitter
 
         var mark = MarkTempRegs();
         ushort nameStrReg = EmitExprToStrReg(funcNameExpr);
-        PrepareCallArgumentWindow(
+        PrepareDynamicUserCallArgumentWindow(
             args,
-            static _ => false,
-            BytecodeAbi.MaxInlineUserCallArgs,
             out ushort intBase,
             out ushort strBase,
-            out CallArgTag[] tags);
+            out CallArgTag[] tags,
+            out bool hasRefWindow);
 
         ushort aux = BytecodeAbi.PackUserCallAux(tags, expectsStr, isMethodCall);
-        int imm = nameStrReg | (isTry ? (1 << 16) : 0);
+        int imm = nameStrReg
+            | (isTry ? BytecodeAbi.DynamicCallTryBit : 0)
+            | (hasRefWindow ? BytecodeAbi.DynamicCallHasRefWindowBit : 0);
         OpCode op = isJump ? OpCode.JumpFuncDynamic : OpCode.CallDynamic;
         _module.Emit(Instruction.Reg4(op, dstReturnReg, intBase, strBase, (ushort)args.Length, imm, aux));
         ReleaseTempRegs(mark);
+    }
+
+    private static bool CanBeDynamicByRefCandidate(VariableAccessExpr va)
+    {
+        ResolvedVariable v = va.Variable;
+        if (v.IsConst || v.IsReadOnly || v.IsCalc || v.ArrayRank <= 0)
+        {
+            return false;
+        }
+
+        // Bare array references (1D/2D/3D/Chara) are always ByRef-capable.
+        if (va.IsBareArrayReference)
+        {
+            return true;
+        }
+
+        // For explicit subscripts, allow 1D non-chara (e.g. LOCAL:0) and CharaData 1D/2D (e.g. CFLAG:0 / CFLAG:0:0),
+        // matching static CALL ByRef behavior, while keeping subscripted 2D/3D non-chara element reads (MAT:1:2) scalar-only.
+        return v.ArrayRank == 1 || v.IsCharaData;
+    }
+
+    private static bool IsBareOnlyDynamicByRef(VariableAccessExpr va) =>
+        va.IsBareArrayReference
+        && va.Subscripts.Length == 0
+        && (va.Variable.ArrayRank >= 2 || va.Variable.IsCharaData);
+
+    private void PrepareDynamicUserCallArgumentWindow(
+        IReadOnlyList<ExprNode?> args,
+        out ushort intBase,
+        out ushort strBase,
+        out CallArgTag[] tags,
+        out bool hasRefWindow)
+    {
+        int count = args.Count;
+        tags = count == 0 ? [] : new CallArgTag[count];
+        hasRefWindow = false;
+        if (count == 0)
+        {
+            intBase = 0;
+            strBase = 0;
+            return;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (args[i] is VariableAccessExpr va && CanBeDynamicByRefCandidate(va) && !IsBareOnlyDynamicByRef(va))
+            {
+                hasRefWindow = true;
+                break;
+            }
+        }
+
+        bool spillTags = count > BytecodeAbi.MaxInlineUserCallArgs;
+        int intWindowLen = count * (1 + (spillTags ? 1 : 0) + (hasRefWindow ? 1 : 0));
+        intBase = AllocateContiguousIntRegs(intWindowLen);
+        strBase = AllocateContiguousStrRegs(count);
+        int refBase = hasRefWindow ? BytecodeAbi.GetDynamicCallRefWindowBase(intBase, count) : 0;
+
+        for (int i = 0; i < count; i++)
+        {
+            ExprNode? arg = args[i];
+            if (arg is null)
+            {
+                tags[i] = CallArgTag.Omitted;
+                if (hasRefWindow)
+                {
+                    EmitLoadIntLiteral((ushort)(refBase + i), BytecodeAbi.NoDynamicByRefTarget);
+                }
+            }
+            else if (arg is VariableAccessExpr pureRefVa && IsBareOnlyDynamicByRef(pureRefVa) && CanBeDynamicByRefCandidate(pureRefVa))
+            {
+                tags[i] = CallArgTag.ByRef;
+                EmitByRefVariableInto(pureRefVa, (ushort)(intBase + i), useCharaElementSubscript: false);
+                if (hasRefWindow)
+                {
+                    EmitLoadIntLiteral((ushort)(refBase + i), BytecodeAbi.NoDynamicByRefTarget);
+                }
+            }
+            else if (hasRefWindow && arg is VariableAccessExpr dualVa && CanBeDynamicByRefCandidate(dualVa))
+            {
+                EmitDualDynamicArgInto(dualVa, (ushort)(intBase + i), (ushort)(strBase + i), (ushort)(refBase + i), out tags[i]);
+            }
+            else if (arg.ValueKind == VariableValueKind.Str)
+            {
+                tags[i] = CallArgTag.Str;
+                EmitStrExprInto(arg, (ushort)(strBase + i));
+                if (hasRefWindow)
+                {
+                    EmitLoadIntLiteral((ushort)(refBase + i), BytecodeAbi.NoDynamicByRefTarget);
+                }
+            }
+            else
+            {
+                tags[i] = CallArgTag.Int;
+                EmitIntExprInto(arg, (ushort)(intBase + i));
+                if (hasRefWindow)
+                {
+                    EmitLoadIntLiteral((ushort)(refBase + i), BytecodeAbi.NoDynamicByRefTarget);
+                }
+            }
+
+            if (spillTags)
+            {
+                EmitLoadIntLiteral((ushort)(intBase + count + i), (long)tags[i]);
+            }
+        }
+    }
+
+    private void EmitDualDynamicArgInto(
+        VariableAccessExpr dualVa,
+        ushort intDstReg,
+        ushort strDstReg,
+        ushort refDstReg,
+        out CallArgTag tag)
+    {
+        ResolveByRefSlot(dualVa.Variable, out int slotId, out VariableSlotOrigin origin);
+
+        if (!dualVa.Variable.IsCharaData)
+        {
+            if (dualVa.ValueKind == VariableValueKind.Str)
+            {
+                tag = CallArgTag.Str;
+                EmitStrExprInto(dualVa, strDstReg);
+            }
+            else
+            {
+                tag = CallArgTag.Int;
+                EmitIntExprInto(dualVa, intDstReg);
+            }
+
+            // Non-chara ByRef binding ignores fixedIdx0, so never re-evaluate any subscript expression.
+            EmitLoadIntLiteral(refDstReg, BytecodeAbi.PackByRefTarget(slotId, origin, -1));
+            return;
+        }
+
+        ExprNode? charaSub = SelectByRefIndexExpr(dualVa, useCharaElementSubscript: false);
+        if (charaSub is null || charaSub is IntLiteralExpr)
+        {
+            if (dualVa.ValueKind == VariableValueKind.Str)
+            {
+                tag = CallArgTag.Str;
+                EmitStrExprInto(dualVa, strDstReg);
+            }
+            else
+            {
+                tag = CallArgTag.Int;
+                EmitIntExprInto(dualVa, intDstReg);
+            }
+
+            int fixedIdx0 = charaSub is IntLiteralExpr c0 ? (int)c0.Value : -1;
+            EmitLoadIntLiteral(refDstReg, BytecodeAbi.PackByRefTarget(slotId, origin, fixedIdx0));
+            return;
+        }
+
+        // Dynamic CharaData subscript: evaluate subscripts ONCE for both the scalar snapshot and the ByRef target!
+        var subMark = MarkTempRegs();
+        EmitSubscriptRegs(dualVa.Subscripts, out ushort s0, out ushort s1, out ushort s2);
+        if (dualVa.ValueKind == VariableValueKind.Str)
+        {
+            tag = CallArgTag.Str;
+            EmitResolvedLoadStr(dualVa.Variable, strDstReg, dualVa.Subscripts.Length, s0, s1, s2);
+        }
+        else
+        {
+            tag = CallArgTag.Int;
+            EmitResolvedLoadInt(dualVa.Variable, intDstReg, dualVa.Subscripts.Length, s0, s1, s2);
+        }
+
+        EmitDynamicByRefSubscriptPack(slotId, origin, s0, refDstReg);
+        ReleaseTempRegs(subMark);
     }
 
     private static ImmutableArray<ExprNode?> TrimTrailingNullArgs(ImmutableArray<ExprNode?> args)
@@ -368,11 +539,8 @@ internal sealed partial class FunctionBytecodeEmitter
         return va.Subscripts[0];
     }
 
-    private void EmitByRefVariableInto(VariableAccessExpr va, ushort dstReg, bool useCharaElementSubscript)
+    private void ResolveByRefSlot(ResolvedVariable v, out int slotId, out VariableSlotOrigin origin)
     {
-        ResolvedVariable v = va.Variable;
-        int slotId;
-        VariableSlotOrigin origin;
         if (v.IsByRef && _localSlotMap.TryGetValue(v, out int refIdx))
         {
             slotId = refIdx;
@@ -388,6 +556,11 @@ internal sealed partial class FunctionBytecodeEmitter
             slotId = v.SlotId;
             origin = VariableSlotOrigin.ModuleStatic;
         }
+    }
+
+    private void EmitByRefVariableInto(VariableAccessExpr va, ushort dstReg, bool useCharaElementSubscript)
+    {
+        ResolveByRefSlot(va.Variable, out int slotId, out VariableSlotOrigin origin);
 
         ExprNode? subExpr = SelectByRefIndexExpr(va, useCharaElementSubscript);
         if (subExpr is null)
@@ -404,12 +577,19 @@ internal sealed partial class FunctionBytecodeEmitter
 
         // Dynamic ByRef subscript (e.g. VARSET TEQUIP:LOCAL:0, 0 / VARSET DOWNBASE:キャラ_ID:0, 0 /
         // MATCH(CFLAG:LOCAL:0, 1) / CMATCH(CFLAG:IDX, 1)): pack runtime index into bits 40..63.
-        long basePacked = BytecodeAbi.PackByRefTarget(slotId, origin, -1);
         var mark = MarkTempRegs();
         EmitIntExprInto(subExpr, dstReg);
+        EmitDynamicByRefSubscriptPack(slotId, origin, dstReg, dstReg);
+        ReleaseTempRegs(mark);
+    }
+
+    private void EmitDynamicByRefSubscriptPack(int slotId, VariableSlotOrigin origin, ushort subReg, ushort dstReg)
+    {
+        long basePacked = BytecodeAbi.PackByRefTarget(slotId, origin, -1);
+        var mark = MarkTempRegs();
         ushort tmp = AllocateIntReg();
         EmitLoadIntLiteral(tmp, 1L);
-        _module.Emit(Instruction.Reg3(OpCode.AddInt, dstReg, dstReg, tmp));
+        _module.Emit(Instruction.Reg3(OpCode.AddInt, dstReg, subReg, tmp));
         EmitLoadIntLiteral(tmp, 0xFF_FFFFL);
         _module.Emit(Instruction.Reg3(OpCode.BitAnd, dstReg, dstReg, tmp));
         EmitLoadIntLiteral(tmp, 40L);

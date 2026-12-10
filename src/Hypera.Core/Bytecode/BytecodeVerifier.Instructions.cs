@@ -739,6 +739,13 @@ public static partial class BytecodeVerifier
                 case OpCode.CallDynamic:
                 case OpCode.JumpFuncDynamic:
                 {
+                    const int knownDynamicCallImmMask = 0xFFFF | BytecodeAbi.DynamicCallTryBit | BytecodeAbi.DynamicCallHasRefWindowBit;
+                    if ((insn.Immediate & ~knownDynamicCallImmMask) != 0)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): unknown flags in Immediate=0x{insn.Immediate:X8}.";
+                        return false;
+                    }
+
                     ushort nameStrReg = (ushort)(insn.Immediate & 0xFFFF);
                     if (!CheckStr(nameStrReg, "Immediate(nameStrReg)")) return false;
                     return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
@@ -890,6 +897,37 @@ public static partial class BytecodeVerifier
                     error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): call str arg register {r} out of bounds (StrRegisterCount={strRegs}).";
                     return false;
                 }
+            }
+        }
+
+        if (argCount > BytecodeAbi.MaxInlineUserCallArgs)
+        {
+            int lastIntReg = insn.B + (argCount * 2) - 1;
+            int lastStrReg = insn.C + argCount - 1;
+            if (lastIntReg + 1 > maxInt) maxInt = lastIntReg + 1;
+            if (lastIntReg >= intRegs)
+            {
+                error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): spilled call int/tag register {lastIntReg} out of bounds (IntRegisterCount={intRegs}).";
+                return false;
+            }
+
+            if (lastStrReg + 1 > maxStr) maxStr = lastStrReg + 1;
+            if (lastStrReg >= strRegs)
+            {
+                error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): spilled call str register {lastStrReg} out of bounds (StrRegisterCount={strRegs}).";
+                return false;
+            }
+        }
+
+        if (argCount > 0 && BytecodeAbi.HasDynamicCallRefWindow(in insn))
+        {
+            int refBase = BytecodeAbi.GetDynamicCallRefWindowBase(insn.B, argCount);
+            int lastRefReg = refBase + argCount - 1;
+            if (lastRefReg + 1 > maxInt) maxInt = lastRefReg + 1;
+            if (lastRefReg >= intRegs)
+            {
+                error = $"Function '{fn.Name}' PC {pc} ({insn.Op}): dynamic call ref-window register {lastRefReg} out of bounds (IntRegisterCount={intRegs}).";
+                return false;
             }
         }
 

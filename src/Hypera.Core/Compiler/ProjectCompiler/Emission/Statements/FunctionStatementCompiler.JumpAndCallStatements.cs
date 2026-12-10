@@ -407,7 +407,7 @@ public sealed partial class ErbProjectCompiler
                 return false;
             }
 
-            // Dynamic calls never pass CallArgTag.ByRef; keep ByRef-parameter targets on CallDynamic for parity.
+            // Keep ByRef-parameter targets on CallDynamic so invalid non-variable arguments stay runtime errors (not new compile errors on dead branches).
             for (int i = 0; i < primary.Parameters.Count; i++)
             {
                 if (primary.Parameters[i].TargetVariable.Variable.IsByRef)

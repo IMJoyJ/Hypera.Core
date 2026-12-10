@@ -4044,6 +4044,15 @@ internal static class BytecodeCfgOptimizer
                 MarkIntLive(live, intBase + argCount + i, intRegCount);
             }
         }
+
+        if (BytecodeAbi.HasDynamicCallRefWindow(in insn))
+        {
+            int refBase = BytecodeAbi.GetDynamicCallRefWindowBase(insn.B, argCount);
+            for (int i = 0; i < argCount; i++)
+            {
+                MarkIntLive(live, refBase + i, intRegCount);
+            }
+        }
     }
 
     private static void MarkBuiltinCallWindowLive(

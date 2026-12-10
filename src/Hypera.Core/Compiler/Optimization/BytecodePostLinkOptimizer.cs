@@ -1111,9 +1111,39 @@ internal static class BytecodePostLinkOptimizer
                 getPreds(),
                 slotCount,
                 liveFromCode,
-                byRefSites))
+                byRefSites,
+                allowSentinelNoRef: false))
             {
                 return false;
+            }
+        }
+
+        if (isUserCall && BytecodeAbi.HasDynamicCallRefWindow(in callInsn))
+        {
+            int refBase = BytecodeAbi.GetDynamicCallRefWindowBase(intBase, argCount);
+            for (int i = 0; i < argCount; i++)
+            {
+                int refRegIdx = refBase + i;
+                if (refRegIdx > ushort.MaxValue)
+                {
+                    return false;
+                }
+
+                if (!TraceByRefArgDefs(
+                    insns,
+                    intConsts,
+                    fnStart,
+                    fnLen,
+                    callPc,
+                    (ushort)refRegIdx,
+                    getPreds(),
+                    slotCount,
+                    liveFromCode,
+                    byRefSites,
+                    allowSentinelNoRef: true))
+                {
+                    return false;
+                }
             }
         }
 
@@ -1216,7 +1246,8 @@ internal static class BytecodePostLinkOptimizer
         List<int>[] preds,
         int slotCount,
         bool[] liveFromCode,
-        Dictionary<int, ByRefDefSite> byRefSites)
+        Dictionary<int, ByRefDefSite> byRefSites,
+        bool allowSentinelNoRef)
     {
         var visited = new HashSet<(int RelPc, ushort Reg)>();
         var queue = new Queue<(int RelPc, ushort Reg)>();
@@ -1242,6 +1273,11 @@ internal static class BytecodePostLinkOptimizer
                 if (insn.Op == OpCode.LoadIntImm)
                 {
                     foundAnyDef = true;
+                    if (allowSentinelNoRef && insn.WideImmediate == BytecodeAbi.NoDynamicByRefTarget)
+                    {
+                        continue;
+                    }
+
                     (int slotId, VariableSlotOrigin origin, _) = BytecodeAbi.UnpackByRefTarget(insn.WideImmediate);
                     if (origin == VariableSlotOrigin.ModuleStatic)
                     {
@@ -1260,7 +1296,13 @@ internal static class BytecodePostLinkOptimizer
                 if (insn.Op == OpCode.LoadIntConst && (uint)insn.Immediate < (uint)intConsts.Count)
                 {
                     foundAnyDef = true;
-                    (int slotId, VariableSlotOrigin origin, _) = BytecodeAbi.UnpackByRefTarget(intConsts[insn.Immediate]);
+                    long encoded = intConsts[insn.Immediate];
+                    if (allowSentinelNoRef && encoded == BytecodeAbi.NoDynamicByRefTarget)
+                    {
+                        continue;
+                    }
+
+                    (int slotId, VariableSlotOrigin origin, _) = BytecodeAbi.UnpackByRefTarget(encoded);
                     if (origin == VariableSlotOrigin.ModuleStatic)
                     {
                         if ((uint)slotId >= (uint)slotCount)

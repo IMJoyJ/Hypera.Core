@@ -732,7 +732,12 @@ internal static partial class VmDispatcher
         BindRefToGlobalOrCharaSlot(engine, refSlot, insn.Immediate, fixedChara);
     }
 
-    internal static void BindRefToGlobalOrCharaSlot(EmueraEngine engine, FrameLocalStorage refSlot, int targetSlotId, int charaIndex)
+    internal static void BindRefToGlobalOrCharaSlot(
+        EmueraEngine engine,
+        FrameLocalStorage refSlot,
+        int targetSlotId,
+        int charaIndex,
+        int expectedRank = 0)
     {
         VariableStore store = engine.RequireVariableStore();
         VariableSlotStorage slot = store.GetSlotOrThrow(targetSlotId);
@@ -756,6 +761,12 @@ internal static partial class VmDispatcher
                 throw new KeyNotFoundException($"Character schema missing for slot {targetSlotId}.");
             }
 
+            if (expectedRank > 0 && schema.SubRank != expectedRank)
+            {
+                throw new InvalidOperationException(
+                    $"By-reference dimension mismatch: cannot bind '{refSlot.Name}' ({refSlot.ValueKind} {expectedRank}D) to '{slot.Name}' ({slot.ValueKind} {schema.SubRank}D).");
+            }
+
             if (slot.ValueKind != VariableValueKind.Str)
             {
                 refSlot.BindIntArray(chars.GetRawIntArray(cIdx, targetSlotId), 0, Math.Max(1, schema.SubRank), schema.Dim0, schema.Dim1, schema.Dim2);
@@ -766,6 +777,12 @@ internal static partial class VmDispatcher
             }
 
             return;
+        }
+
+        if (expectedRank > 0 && slot.Rank != expectedRank)
+        {
+            throw new InvalidOperationException(
+                $"By-reference dimension mismatch: cannot bind '{refSlot.Name}' ({refSlot.ValueKind} {expectedRank}D) to '{slot.Name}' ({slot.ValueKind} {slot.Rank}D).");
         }
 
         if (slot.ValueKind != VariableValueKind.Str)
