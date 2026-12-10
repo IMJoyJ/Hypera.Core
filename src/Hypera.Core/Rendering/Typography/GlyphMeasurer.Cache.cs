@@ -135,19 +135,24 @@ public sealed partial class GlyphMeasurer
         }
 
         float descent = MathF.Max(0f, metrics.Descent);
-        float total = ascent + descent;
+        float bottom = MathF.Max(0f, metrics.Bottom);
+        // Some CJK fonts (e.g. macOS Hiragino Sans) report compact ideograph Descent (~0.12 em) so
+        // Ascent + Descent == 1 em, yet Latin descenders (g/j/p/q/y) extend to metrics.Bottom (~0.22-0.25 em).
+        // Account for metrics.Bottom (capped at 0.25 em) while leaving MS Gothic / SimSun (Bottom <= Descent) untouched.
+        float effectiveDescent = MathF.Max(descent, MathF.Min(bottom, size * 0.25f));
+        float total = ascent + effectiveDescent;
         if (total <= size + 0.01f)
         {
             // Standard Emuera CJK monospace fonts (e.g. MS Gothic, SimSun) already fit within 1 em.
             return ascent;
         }
 
-        // Modern vector fonts (e.g. Microsoft YaHei, Segoe UI, Yu Gothic) report OS/2 usWinAscent/usWinDescent
-        // in SKFontMetrics with extra vertical internal leading beyond 1 em. Using raw -metrics.Ascent pushes the
-        // baseline past topY + fontSize and clips the bottom console line at the logical viewport edge when
-        // LineHeight == FontSize. Trim excess leading so descenders stay inside [topY, topY + fontSize] while
-        // keeping a 0.75 * fontSize floor for fonts with inflated usWinDescent (e.g. Yu Gothic).
-        return MathF.Max(size * 0.75f, MathF.Min(size - descent, size * (ascent / total)));
+        // Modern vector fonts (e.g. Microsoft YaHei, Segoe UI, Yu Gothic, Hiragino Sans) either report inflated
+        // OS/2 usWinAscent/usWinDescent or have Latin descenders deeper than CJK hhea.Descender. Using raw
+        // -metrics.Ascent pushes glyphs past topY + fontSize and clips the bottom console line at the logical
+        // viewport edge when LineHeight == FontSize. Trim excess leading so descenders stay inside
+        // [topY, topY + fontSize] while keeping a 0.75 * fontSize floor for balanced vertical alignment.
+        return MathF.Max(size * 0.75f, MathF.Min(size - effectiveDescent, size * (ascent / total)));
     }
 
     private static FontCacheKey BuildFontCacheKey(

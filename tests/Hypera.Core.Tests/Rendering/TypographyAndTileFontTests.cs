@@ -374,6 +374,93 @@ public sealed class TypographyAndTileFontTests
         Assert.Equal(unclippedLit, clippedLit);
     }
 
+    [Fact]
+    public void TightLineHeightBottomLine_CompactIdeographDescentWithDeepLatinBottom_NeverClipsAtViewportBottom()
+    {
+        // Mirrors macOS Hiragino Sans: hhea Ascent/Descent sum to 1 em (880/-120),
+        // while glyph bounding box yMin (-220 -> metrics.Bottom) extends further below baseline.
+        byte[] ttfBytes = MinimalSquareTileTtfBuilder.BuildCompactDescentDeepBottomVectorFont("CompactDescDeepBottom");
+        using var fonts = new FontRegistry();
+        using (SKData data = SKData.CreateCopy(ttfBytes))
+        {
+            SKTypeface? tf = SKTypeface.FromData(data);
+            Assert.NotNull(tf);
+            fonts.RegisterTypeface(tf!, isCustomTileFont: false, alias: "CompactDescDeepBottom");
+        }
+
+        using var measurer = new GlyphMeasurer(fonts);
+        using var compositor = new SkiaFrameCompositor(fonts, measurer);
+
+        const int logicalW = 160;
+        const int logicalH = 480;
+        const int fontSize = 17;
+        const int lineHeight = 17;
+
+        var viewport = new LogicalViewport(logicalW, logicalH, fontSize, lineHeight);
+        var buffer = new VirtualConsoleBuffer(viewport, measurer, defaultFontFamily: "CompactDescDeepBottom")
+        {
+            SamplingMode = PixelSamplingMode.SmoothAntialiased,
+            CurrentForeColorRgba = 0xFFFFFFFFu,
+        };
+        buffer.PrintLine("AAA");
+        ConsoleScene scene = buffer.CaptureScene();
+
+        using var clippedBmp = new SKBitmap(new SKImageInfo(logicalW, logicalH, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(clippedBmp))
+        {
+            compositor.RenderScene(c, logicalW, logicalH, scene);
+        }
+
+        using var unclippedBmp = new SKBitmap(new SKImageInfo(logicalW, logicalH + 32, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(unclippedBmp))
+        {
+            c.Clear(SKColors.Black);
+            measurer.DrawText(
+                c,
+                "AAA",
+                0f,
+                logicalH - lineHeight,
+                fontSize,
+                "CompactDescDeepBottom",
+                FontStyleFlags.Regular,
+                SKColors.White,
+                PixelSamplingMode.SmoothAntialiased);
+        }
+
+        int unclippedLit = 0;
+        int overflowBelowViewport = 0;
+        int maxLitY = -1;
+        for (int y = 0; y < unclippedBmp.Height; y++)
+        {
+            for (int x = 0; x < logicalW; x++)
+            {
+                if (unclippedBmp.GetPixel(x, y).Red > 32)
+                {
+                    unclippedLit++;
+                    if (y > maxLitY) maxLitY = y;
+                    if (y >= logicalH) overflowBelowViewport++;
+                }
+            }
+        }
+
+        int clippedLit = 0;
+        for (int y = 0; y < logicalH; y++)
+        {
+            for (int x = 0; x < logicalW; x++)
+            {
+                if (clippedBmp.GetPixel(x, y).Red > 32)
+                {
+                    clippedLit++;
+                }
+            }
+        }
+
+        Assert.True(unclippedLit > 50, $"Expected visible rendered glyph pixels, got {unclippedLit}.");
+        Assert.Equal(0, overflowBelowViewport);
+        Assert.True(maxLitY < logicalH, $"Bottom glyph ink reached y={maxLitY} >= viewport height {logicalH}.");
+        Assert.Equal(unclippedLit, clippedLit);
+    }
+
     [Theory]
     [InlineData("NONEXISTENT_INVALID_FONT_XYZ")]
     [InlineData("Microsoft YaHei")]
@@ -512,6 +599,42 @@ public sealed class TypographyAndTileFontTests
             byte[] head = BuildHead(upem);
             BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(38, 2), -150); // yMin
             BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(42, 2), 780);  // yMax
+
+            var tables = new SortedDictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                ["OS/2"] = os2,
+                ["cmap"] = BuildCmapFormat4([(0x0041, 1), (0x2588, 1)]),
+                ["glyf"] = glyph1,
+                ["head"] = head,
+                ["hhea"] = hhea,
+                ["hmtx"] = BuildHmtx(upem),
+                ["loca"] = BuildLocaShort(glyph1.Length),
+                ["maxp"] = BuildMaxp(numGlyphs: 2),
+                ["name"] = BuildName(familyName),
+                ["post"] = BuildPost(),
+            };
+
+            return AssembleSfnt(tables);
+        }
+
+        public static byte[] BuildCompactDescentDeepBottomVectorFont(string familyName)
+        {
+            const ushort upem = 1000;
+            byte[] glyph1 = BuildSquareGlyph(50, -220, 950, 760);
+
+            byte[] os2 = BuildOs2(upem);
+            BinaryPrimitives.WriteInt16BigEndian(os2.AsSpan(68, 2), 880);   // sTypoAscender
+            BinaryPrimitives.WriteInt16BigEndian(os2.AsSpan(70, 2), -120);  // sTypoDescender
+            BinaryPrimitives.WriteUInt16BigEndian(os2.AsSpan(74, 2), 880);  // usWinAscent
+            BinaryPrimitives.WriteUInt16BigEndian(os2.AsSpan(76, 2), 120);  // usWinDescent
+
+            byte[] hhea = BuildHhea(upem, numHMetrics: 2);
+            BinaryPrimitives.WriteInt16BigEndian(hhea.AsSpan(4, 2), 880);   // Ascender
+            BinaryPrimitives.WriteInt16BigEndian(hhea.AsSpan(6, 2), -120);  // Descender
+
+            byte[] head = BuildHead(upem);
+            BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(38, 2), -220); // yMin -> metrics.Bottom
+            BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(42, 2), 760);  // yMax
 
             var tables = new SortedDictionary<string, byte[]>(StringComparer.Ordinal)
             {
