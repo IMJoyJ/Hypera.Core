@@ -108,20 +108,27 @@ public sealed partial class EmueraEngine
     }
 
     /// <summary>
-    /// Captures and commits an undo checkpoint before an external state transition (such as F4 Load State /
-    /// <c>RestoreSaveState</c>) when <see cref="MaxUndoSteps"/> &gt; 0, enabling players to undo an accidental load.
+    /// Captures and commits an undo checkpoint before an external mutation (such as variable editor edits,
+    /// side console code execution, or save-state loads) when <see cref="MaxUndoSteps"/> &gt; 0.
     /// </summary>
-    internal void CaptureUndoCheckpointForExternalStateTransition()
+    public bool CaptureUndoCheckpoint()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_maxUndoSteps <= 0)
         {
-            return;
+            return false;
         }
 
         EngineUndoCheckpoint checkpoint = CaptureAndPushUndoCheckpoint();
         CommitUndoCheckpoint(checkpoint);
+        return true;
     }
+
+    /// <summary>
+    /// Captures and commits an undo checkpoint before an external state transition (such as F4 Load State /
+    /// <c>RestoreSaveState</c>) when <see cref="MaxUndoSteps"/> &gt; 0, enabling players to undo an accidental load.
+    /// </summary>
+    internal void CaptureUndoCheckpointForExternalStateTransition() => _ = CaptureUndoCheckpoint();
 
     /// <summary>
     /// Rolls back engine state (variables, CoW character roster, call stack, system flow, console buffer,

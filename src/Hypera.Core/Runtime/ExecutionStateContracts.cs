@@ -48,6 +48,7 @@ public sealed partial class CallFrame
     public bool DiscardCallerRegisterWrite { get; internal set; }
     public FrameLocalStorage[] LocalSlots { get; init; } = [];
     public long RepeatEnd { get; set; }
+    internal TransientCodeOverlay? CodeOverlay { get; init; }
 
     internal void ResetForReuse(int entryPc, ushort callerReturnReg, bool expectsStrReturn, bool discardReturnReg)
     {
@@ -188,6 +189,7 @@ public sealed partial class CallFrame
             IsMethodFunction = IsMethodFunction,
             DiscardCallerRegisterWrite = DiscardCallerRegisterWrite,
             RepeatEnd = RepeatEnd,
+            CodeOverlay = CodeOverlay,
             LocalSlots = CloneLocalSlots(LocalSlots, liveToClonedArrayMap),
         };
 

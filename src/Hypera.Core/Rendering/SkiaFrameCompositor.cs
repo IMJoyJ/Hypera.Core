@@ -16,6 +16,7 @@ public sealed class SkiaFrameCompositor : IDisposable
 {
     private readonly FontRegistry _fontRegistry;
     private readonly GlyphMeasurer _glyphMeasurer;
+    private readonly ScreenFilterPipeline _filterPipeline = new();
     private readonly bool _ownsTypography;
     private bool _disposed;
 
@@ -41,6 +42,25 @@ public sealed class SkiaFrameCompositor : IDisposable
 
     public FontRegistry Fonts => _fontRegistry;
     public GlyphMeasurer Measurer => _glyphMeasurer;
+
+    /// <summary>
+    /// Active SkSL screen post-processing filter configuration (defaults to <see cref="ScreenFilterPreset.None"/>).
+    /// </summary>
+    public ScreenFilterOptions ScreenFilter
+    {
+        get => _filterPipeline.Options;
+        set
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _filterPipeline.Options = value;
+        }
+    }
+
+    /// <summary>Last SkSL compilation error (if any) when configuring <see cref="ScreenFilter"/>.</summary>
+    public string? ScreenFilterCompileError => _filterPipeline.LastCompileError;
+
+    /// <summary>True when a valid SkSL post-processing filter is active.</summary>
+    public bool IsScreenFilterActive => _filterPipeline.IsEffectReady;
 
     public void RegisterCustomFontsFromVfs(IVirtualFileSystem vfs, string fontDirectory = "font")
     {
@@ -82,11 +102,17 @@ public sealed class SkiaFrameCompositor : IDisposable
             return;
         }
 
-        canvas.Save();
-        canvas.Translate(box.OffsetX, box.OffsetY);
-        canvas.Scale(box.Scale, box.Scale);
-        canvas.ClipRect(new SKRect(0, 0, snapshot.Viewport.LogicalWidth, snapshot.Viewport.LogicalHeight));
+        _filterPipeline.RenderWithFilter(
+            canvas,
+            box,
+            snapshot.Viewport.LogicalWidth,
+            snapshot.Viewport.LogicalHeight,
+            elapsedAnimationMs: 0L,
+            drawLogicalScene: target => RenderSnapshotLogicalContent(target, snapshot));
+    }
 
+    private void RenderSnapshotLogicalContent(SKCanvas canvas, DisplaySnapshot snapshot)
+    {
         using var bgPaint = new SKPaint { Color = RenderingColor.FromRgba(snapshot.BackgroundColorRgba), Style = SKPaintStyle.Fill };
         canvas.DrawRect(0, 0, snapshot.Viewport.LogicalWidth, snapshot.Viewport.LogicalHeight, bgPaint);
 
@@ -116,8 +142,6 @@ public sealed class SkiaFrameCompositor : IDisposable
                 canvas.DrawRect(op.Bounds.X, op.Bounds.Y, op.Bounds.Width, op.Bounds.Height, shapePaint);
             }
         }
-
-        canvas.Restore();
     }
 
     /// <summary>
@@ -149,11 +173,21 @@ public sealed class SkiaFrameCompositor : IDisposable
             return;
         }
 
-        canvas.Save();
-        canvas.Translate(box.OffsetX, box.OffsetY);
-        canvas.Scale(box.Scale, box.Scale);
-        canvas.ClipRect(new SKRect(0, 0, scene.Viewport.LogicalWidth, scene.Viewport.LogicalHeight));
+        _filterPipeline.RenderWithFilter(
+            canvas,
+            box,
+            scene.Viewport.LogicalWidth,
+            scene.Viewport.LogicalHeight,
+            scene.ElapsedAnimationMs,
+            drawLogicalScene: target => RenderSceneLogicalContent(target, scene, graphics, sprites));
+    }
 
+    private void RenderSceneLogicalContent(
+        SKCanvas canvas,
+        ConsoleScene scene,
+        GraphicsManager? graphics,
+        SpriteRegistry? sprites)
+    {
         // 1. Background solid color (skip redundant full-viewport fill when already cleared to opaque black)
         if (scene.BackgroundColorRgba != 0x000000FFu)
         {
@@ -296,8 +330,6 @@ public sealed class SkiaFrameCompositor : IDisposable
         {
             DrawTooltip(canvas, scene.Tooltip, scene.Viewport, scene.DefaultFontFamily);
         }
-
-        canvas.Restore();
     }
 
     private void DrawCbgLayer(
@@ -890,6 +922,7 @@ public sealed class SkiaFrameCompositor : IDisposable
         }
 
         _disposed = true;
+        _filterPipeline.Dispose();
         if (_ownsTypography)
         {
             _glyphMeasurer.Dispose();

@@ -1,9 +1,198 @@
 using System.Runtime.CompilerServices;
+using Hypera.Bytecode;
 
 namespace Hypera.Runtime;
 
 public sealed partial class VariableSlotStorage
 {
+    internal int CountNonDefaultElements(int cap = int.MaxValue)
+    {
+        int count = 0;
+        if (ValueKind == VariableValueKind.Str)
+        {
+            if (!_backingInitialized)
+            {
+                string[]? init = InitialStrValues;
+                if (init is not null)
+                {
+                    int len = Math.Min(init.Length, TotalLength);
+                    for (int i = 0; i < len; i++)
+                    {
+                        if (!string.IsNullOrEmpty(init[i]) && ++count >= cap) return count;
+                    }
+                }
+
+                return count;
+            }
+
+            if (_denseStr is not null)
+            {
+                int len = Math.Min(_denseStr.Length, TotalLength);
+                for (int i = 0; i < len; i++)
+                {
+                    if (!string.IsNullOrEmpty(_denseStr[i]) && ++count >= cap) return count;
+                }
+
+                return count;
+            }
+
+            if (_strPages is not null)
+            {
+                for (int p = 0; p < _strPages.Length; p++)
+                {
+                    string?[]? page = _strPages[p];
+                    if (page is null) continue;
+                    int pageBase = p << PageShift;
+                    int copyLen = Math.Min(page.Length, TotalLength - pageBase);
+                    for (int o = 0; o < copyLen; o++)
+                    {
+                        if (!string.IsNullOrEmpty(page[o]) && ++count >= cap) return count;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        if (!_backingInitialized)
+        {
+            long[]? init = InitialIntValues;
+            if (init is not null)
+            {
+                int len = Math.Min(init.Length, TotalLength);
+                for (int i = 0; i < len; i++)
+                {
+                    if (init[i] != 0L && ++count >= cap) return count;
+                }
+            }
+
+            return count;
+        }
+
+        if (_denseInt is not null)
+        {
+            int len = Math.Min(_denseInt.Length, TotalLength);
+            for (int i = 0; i < len; i++)
+            {
+                if (_denseInt[i] != 0L && ++count >= cap) return count;
+            }
+
+            return count;
+        }
+
+        if (_intPages is not null)
+        {
+            for (int p = 0; p < _intPages.Length; p++)
+            {
+                long[]? page = _intPages[p];
+                if (page is null) continue;
+                int pageBase = p << PageShift;
+                int copyLen = Math.Min(page.Length, TotalLength - pageBase);
+                for (int o = 0; o < copyLen; o++)
+                {
+                    if (page[o] != 0L && ++count >= cap) return count;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    internal void CollectNonDefaultFlatIndices(List<int> destination, int maxCount)
+    {
+        if (maxCount <= 0)
+        {
+            return;
+        }
+
+        if (ValueKind == VariableValueKind.Str)
+        {
+            if (!_backingInitialized)
+            {
+                string[]? init = InitialStrValues;
+                if (init is not null)
+                {
+                    int len = Math.Min(init.Length, TotalLength);
+                    for (int i = 0; i < len && destination.Count < maxCount; i++)
+                    {
+                        if (!string.IsNullOrEmpty(init[i])) destination.Add(i);
+                    }
+                }
+
+                return;
+            }
+
+            if (_denseStr is not null)
+            {
+                int len = Math.Min(_denseStr.Length, TotalLength);
+                for (int i = 0; i < len && destination.Count < maxCount; i++)
+                {
+                    if (!string.IsNullOrEmpty(_denseStr[i])) destination.Add(i);
+                }
+
+                return;
+            }
+
+            if (_strPages is not null)
+            {
+                for (int p = 0; p < _strPages.Length && destination.Count < maxCount; p++)
+                {
+                    string?[]? page = _strPages[p];
+                    if (page is null) continue;
+                    int pageBase = p << PageShift;
+                    int copyLen = Math.Min(page.Length, TotalLength - pageBase);
+                    for (int o = 0; o < copyLen && destination.Count < maxCount; o++)
+                    {
+                        if (!string.IsNullOrEmpty(page[o])) destination.Add(pageBase + o);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        if (!_backingInitialized)
+        {
+            long[]? init = InitialIntValues;
+            if (init is not null)
+            {
+                int len = Math.Min(init.Length, TotalLength);
+                for (int i = 0; i < len && destination.Count < maxCount; i++)
+                {
+                    if (init[i] != 0L) destination.Add(i);
+                }
+            }
+
+            return;
+        }
+
+        if (_denseInt is not null)
+        {
+            int len = Math.Min(_denseInt.Length, TotalLength);
+            for (int i = 0; i < len && destination.Count < maxCount; i++)
+            {
+                if (_denseInt[i] != 0L) destination.Add(i);
+            }
+
+            return;
+        }
+
+        if (_intPages is not null)
+        {
+            for (int p = 0; p < _intPages.Length && destination.Count < maxCount; p++)
+            {
+                long[]? page = _intPages[p];
+                if (page is null) continue;
+                int pageBase = p << PageShift;
+                int copyLen = Math.Min(page.Length, TotalLength - pageBase);
+                for (int o = 0; o < copyLen && destination.Count < maxCount; o++)
+                {
+                    if (page[o] != 0L) destination.Add(pageBase + o);
+                }
+            }
+        }
+    }
+
     internal long[] EnsureContiguousIntArray()
     {
         NotifyBeforeMutation();

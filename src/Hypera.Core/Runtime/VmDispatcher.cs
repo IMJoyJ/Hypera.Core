@@ -61,6 +61,27 @@ internal static partial class VmDispatcher
             }
 
             CallFrame frame = callStack[^1];
+            if (frame.CodeOverlay is { } overlay)
+            {
+                insns = overlay.Instructions.AsSpan();
+                intConsts = overlay.IntConstants.AsSpan();
+                strConstsArray = overlay.StringConstants;
+                strConsts = strConstsArray.AsSpan();
+                denseJumpTables = overlay.DenseIntJumpTables;
+                sparseJumpTables = overlay.SparseIntJumpTables;
+                strJumpTables = overlay.StringJumpTables;
+            }
+            else
+            {
+                insns = module.Instructions.AsSpan();
+                intConsts = module.IntConstants.AsSpan();
+                strConstsArray = module.StringConstants;
+                strConsts = strConstsArray.AsSpan();
+                denseJumpTables = module.DenseIntJumpTables;
+                sparseJumpTables = module.SparseIntJumpTables;
+                strJumpTables = module.StringJumpTables;
+            }
+
             long[] intRegs = frame.IntRegisters;
             string[] strRegs = frame.StrRegisters;
             int pc = frame.ProgramCounter;

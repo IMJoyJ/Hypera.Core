@@ -583,7 +583,8 @@ public sealed partial class EmueraEngine : IDisposable
         {
             CallFrame frame = _callStack[i];
             int pc = Math.Max(0, frame.ProgramCounter - 1);
-            if (Module.SourceMap.TryLookup(pc, out SourceLocation loc))
+            SourceMap sourceMap = frame.CodeOverlay?.SourceMap ?? Module.SourceMap;
+            if (sourceMap.TryLookup(pc, out SourceLocation loc))
             {
                 locations.Add(loc);
             }
@@ -601,7 +602,8 @@ public sealed partial class EmueraEngine : IDisposable
         if (_callStack.Count == 0) return string.Empty;
         CallFrame frame = _callStack[^1];
         int pc = Math.Max(0, frame.ProgramCounter - 1);
-        if (Module.SourceMap.TryLookup(pc, out SourceLocation loc))
+        SourceMap sourceMap = frame.CodeOverlay?.SourceMap ?? Module.SourceMap;
+        if (sourceMap.TryLookup(pc, out SourceLocation loc))
         {
             return loc.DisplayName;
         }
@@ -616,7 +618,8 @@ public sealed partial class EmueraEngine : IDisposable
         if (_callStack.Count == 0) return 0L;
         CallFrame frame = _callStack[^1];
         int pc = Math.Max(0, frame.ProgramCounter - 1);
-        if (Module.SourceMap.TryLookup(pc, out SourceLocation loc))
+        SourceMap sourceMap = frame.CodeOverlay?.SourceMap ?? Module.SourceMap;
+        if (sourceMap.TryLookup(pc, out SourceLocation loc))
         {
             return loc.LineNo;
         }

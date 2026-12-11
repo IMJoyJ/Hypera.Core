@@ -80,6 +80,157 @@ public sealed partial class CharacterStore
             CowEpoch = _cowEpoch,
         };
 
+    internal int CountNonDefaultElements(int characterIndex, CharacterSlotSchema schema, int cap = int.MaxValue)
+    {
+        if ((uint)characterIndex >= (uint)_characters.Count)
+        {
+            return 0;
+        }
+
+        CharacterRecord rec = _characters[characterIndex];
+        int count = 0;
+        if (schema.ValueKind == VariableValueKind.Str)
+        {
+            string?[]? arr = rec.StrSlots[schema.DenseCharaVarIndex];
+            if (arr is null)
+            {
+                return 0;
+            }
+
+            int len = Math.Min(arr.Length, schema.TotalLength);
+            for (int i = 0; i < len; i++)
+            {
+                if (!string.IsNullOrEmpty(arr[i]) && ++count >= cap) return count;
+            }
+
+            return count;
+        }
+
+        long[]? intArr = rec.IntSlots[schema.DenseCharaVarIndex];
+        if (intArr is null)
+        {
+            if (schema.GlobalSlotId == RelationSlotId && _replaceConfig.RelationDef != 0L)
+            {
+                return Math.Min(schema.TotalLength, cap);
+            }
+
+            if (schema.GlobalSlotId == StainSlotId && HasNonZeroStainDefault())
+            {
+                IReadOnlyList<long> defs = _replaceConfig.StainDefault;
+                int len = Math.Min(defs.Count, schema.TotalLength);
+                for (int i = 0; i < len; i++)
+                {
+                    if (defs[i] != 0L && ++count >= cap) return count;
+                }
+            }
+
+            return count;
+        }
+
+        int intLen = Math.Min(intArr.Length, schema.TotalLength);
+        for (int i = 0; i < intLen; i++)
+        {
+            if (intArr[i] != 0L && ++count >= cap) return count;
+        }
+
+        if (schema.GlobalSlotId == RelationSlotId && _replaceConfig.RelationDef != 0L && intLen < schema.TotalLength)
+        {
+            count = Math.Min(cap, count + (schema.TotalLength - intLen));
+        }
+        else if (schema.GlobalSlotId == StainSlotId && intLen < _replaceConfig.StainDefault.Count)
+        {
+            int defLen = Math.Min(_replaceConfig.StainDefault.Count, schema.TotalLength);
+            for (int i = intLen; i < defLen; i++)
+            {
+                if (_replaceConfig.StainDefault[i] != 0L && ++count >= cap) return count;
+            }
+        }
+
+        return count;
+    }
+
+    internal void CollectNonDefaultFlatIndices(int characterIndex, CharacterSlotSchema schema, List<int> destination, int maxCount)
+    {
+        if (maxCount <= 0 || (uint)characterIndex >= (uint)_characters.Count)
+        {
+            return;
+        }
+
+        CharacterRecord rec = _characters[characterIndex];
+        if (schema.ValueKind == VariableValueKind.Str)
+        {
+            string?[]? arr = rec.StrSlots[schema.DenseCharaVarIndex];
+            if (arr is null)
+            {
+                return;
+            }
+
+            int len = Math.Min(arr.Length, schema.TotalLength);
+            for (int i = 0; i < len && destination.Count < maxCount; i++)
+            {
+                if (!string.IsNullOrEmpty(arr[i])) destination.Add(i);
+            }
+
+            return;
+        }
+
+        long[]? intArr = rec.IntSlots[schema.DenseCharaVarIndex];
+        if (intArr is null)
+        {
+            if (schema.GlobalSlotId == RelationSlotId && _replaceConfig.RelationDef != 0L)
+            {
+                int lim = Math.Min(schema.TotalLength, maxCount - destination.Count);
+                for (int i = 0; i < lim; i++) destination.Add(i);
+            }
+            else if (schema.GlobalSlotId == StainSlotId)
+            {
+                IReadOnlyList<long> defs = _replaceConfig.StainDefault;
+                int len = Math.Min(defs.Count, schema.TotalLength);
+                for (int i = 0; i < len && destination.Count < maxCount; i++)
+                {
+                    if (defs[i] != 0L) destination.Add(i);
+                }
+            }
+
+            return;
+        }
+
+        int intLen = Math.Min(intArr.Length, schema.TotalLength);
+        for (int i = 0; i < intLen && destination.Count < maxCount; i++)
+        {
+            if (intArr[i] != 0L) destination.Add(i);
+        }
+
+        if (destination.Count < maxCount && schema.GlobalSlotId == StainSlotId && intLen < _replaceConfig.StainDefault.Count)
+        {
+            int defLen = Math.Min(_replaceConfig.StainDefault.Count, schema.TotalLength);
+            for (int i = intLen; i < defLen && destination.Count < maxCount; i++)
+            {
+                if (_replaceConfig.StainDefault[i] != 0L) destination.Add(i);
+            }
+        }
+    }
+
+    internal long ReadFlatIntNoAlloc(int characterIndex, CharacterSlotSchema schema, int flat)
+    {
+        if ((uint)characterIndex >= (uint)_characters.Count || (uint)flat >= (uint)schema.TotalLength)
+        {
+            return 0L;
+        }
+
+        return ReadRecordInt(_characters[characterIndex], schema, flat);
+    }
+
+    internal string ReadFlatStrNoAlloc(int characterIndex, CharacterSlotSchema schema, int flat)
+    {
+        if ((uint)characterIndex >= (uint)_characters.Count || (uint)flat >= (uint)schema.TotalLength)
+        {
+            return string.Empty;
+        }
+
+        return GetResolvedCharaStr(characterIndex, schema, flat);
+    }
+
     private static void ApplyDefaultStainAndRelation(CharacterRecord record)
     {
         // RELATION (RelationDef) and STAIN (StainDefault) are served virtually when their slot arrays are null,

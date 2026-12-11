@@ -123,6 +123,11 @@ public sealed partial class VariableStore : IVariableStore
         ApplyDefaultSystemValues();
     }
 
+    internal IReadOnlyDictionary<string, CsvNameTable> CsvNameTables => _csvNameTables;
+    internal IReadOnlyDictionary<(string VarName, int Dim), Dictionary<long, string>> ErdIndexToName => _erdIndexToName;
+    internal IReadOnlyDictionary<string, int> LocalNameToSlot => _localNameToSlot;
+    internal BytecodeModule? BoundModule => _module;
+
     public CharacterStore Characters => _characters;
     public SfmtRandom Random { get; }
     public RegexCache Regexes { get; }

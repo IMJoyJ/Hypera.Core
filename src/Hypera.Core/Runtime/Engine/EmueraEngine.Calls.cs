@@ -362,8 +362,9 @@ public sealed partial class EmueraEngine
 
     internal void InvokeSharpPlugin(CallFrame caller, Instruction insn)
     {
-        string methodName = (uint)insn.Immediate < (uint)Module.StringConstants.Length
-            ? Module.StringConstants[insn.Immediate]
+        var strConsts = caller.CodeOverlay is { } overlay ? overlay.StringConstants : Module.StringConstants;
+        string methodName = (uint)insn.Immediate < (uint)strConsts.Length
+            ? strConsts[insn.Immediate]
             : caller.StrRegisters[insn.A];
 
         if (SharpPluginHost is null)

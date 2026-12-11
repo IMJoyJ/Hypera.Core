@@ -42,15 +42,45 @@ public sealed record UndoPreference(
 }
 
 /// <summary>
+/// Persisted desktop host screen post-processing filter preference under <c>"displayFilter"</c> in <c>config.json</c>.
+/// </summary>
+public sealed record DisplayFilterPreference(
+    string Preset = "None",
+    float Intensity = 1.0f,
+    float PixelScale = 2.0f,
+    string? CustomSkslPath = null)
+{
+    public static DisplayFilterPreference Default { get; } = new();
+
+    public Hypera.Rendering.ScreenFilterOptions ToScreenFilterOptions() =>
+        Hypera.Rendering.ScreenFilterOptions.FromPreference(Preset, Intensity, PixelScale, CustomSkslPath);
+
+    public static DisplayFilterPreference FromScreenFilterOptions(Hypera.Rendering.ScreenFilterOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new DisplayFilterPreference(
+            Preset: options.Preset.ToString(),
+            Intensity: options.NormalizedIntensity,
+            PixelScale: options.NormalizedPixelScale,
+            CustomSkslPath: options.CustomSkslPath);
+    }
+}
+
+/// <summary>
 /// Extensible root desktop host configuration persisted in <c>config.json</c>.
-/// Keeps window layout under <c>"window"</c> and rollback preferences under <c>"undo"</c>
-/// so future options can be added cleanly alongside them without breaking existing user files.
+/// Keeps window layout under <c>"window"</c>, rollback preferences under <c>"undo"</c>, and
+/// screen filter preferences under <c>"displayFilter"</c> so future options can be added cleanly
+/// alongside them without breaking existing user files.
 /// </summary>
 public sealed record HyperaHostConfig(
     WindowStatePreference? Window = null,
-    UndoPreference? Undo = null)
+    UndoPreference? Undo = null,
+    DisplayFilterPreference? DisplayFilter = null)
 {
-    public static HyperaHostConfig Default { get; } = new(WindowStatePreference.Default, UndoPreference.Default);
+    public static HyperaHostConfig Default { get; } = new(
+        WindowStatePreference.Default,
+        UndoPreference.Default,
+        DisplayFilterPreference.Default);
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
@@ -169,8 +199,40 @@ public static class WindowStatePreferenceStore
             {
                 Window = config.Window ?? WindowStatePreference.Default,
                 Undo = config.Undo ?? UndoPreference.Default,
+                DisplayFilter = config.DisplayFilter ?? DisplayFilterPreference.Default,
             };
             string json = JsonSerializer.Serialize(normalized, WindowStatePreferenceJsonContext.Default.HyperaHostConfig);
+            WriteAtomicUtf8(fullPath, json);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool TrySaveDisplayFilter(string filePath, DisplayFilterPreference preference)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return false;
+        }
+
+        ArgumentNullException.ThrowIfNull(preference);
+
+        try
+        {
+            string fullPath = Path.GetFullPath(filePath);
+            string? parentDir = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            JsonObject root = TryReadExistingRootObjectRaw(fullPath) ?? new JsonObject();
+            RemoveKeyIgnoreCase(root, "displayFilter");
+            root["displayFilter"] = JsonSerializer.SerializeToNode(preference, WindowStatePreferenceJsonContext.Default.DisplayFilterPreference);
+            string json = root.ToJsonString(s_jsonOptions);
             WriteAtomicUtf8(fullPath, json);
             return true;
         }
@@ -198,16 +260,17 @@ public static class WindowStatePreferenceStore
                     ? windowElem.Deserialize(WindowStatePreferenceJsonContext.Default.WindowStatePreference)
                     : WindowStatePreference.Default;
                 UndoPreference undo = parsed?.Undo ?? UndoPreference.Default;
+                DisplayFilterPreference displayFilter = parsed?.DisplayFilter ?? DisplayFilterPreference.Default;
                 return parsed is not null
-                    ? parsed with { Window = win ?? WindowStatePreference.Default, Undo = undo }
-                    : new HyperaHostConfig(win ?? WindowStatePreference.Default, undo);
+                    ? parsed with { Window = win ?? WindowStatePreference.Default, Undo = undo, DisplayFilter = displayFilter }
+                    : new HyperaHostConfig(win ?? WindowStatePreference.Default, undo, displayFilter);
             }
 
             // Defensively support flat legacy schema if a user renamed hypera.window.json -> config.json.
             if (LooksLikeFlatWindowSchema(doc.RootElement))
             {
                 WindowStatePreference? flat = doc.RootElement.Deserialize(WindowStatePreferenceJsonContext.Default.WindowStatePreference);
-                return new HyperaHostConfig(flat ?? WindowStatePreference.Default, UndoPreference.Default);
+                return new HyperaHostConfig(flat ?? WindowStatePreference.Default, UndoPreference.Default, DisplayFilterPreference.Default);
             }
 
             HyperaHostConfig? rootOnly = JsonSerializer.Deserialize(json, WindowStatePreferenceJsonContext.Default.HyperaHostConfig);
@@ -216,6 +279,7 @@ public static class WindowStatePreferenceStore
                 {
                     Window = rootOnly.Window ?? WindowStatePreference.Default,
                     Undo = rootOnly.Undo ?? UndoPreference.Default,
+                    DisplayFilter = rootOnly.DisplayFilter ?? DisplayFilterPreference.Default,
                 }
                 : HyperaHostConfig.Default;
         }
@@ -248,6 +312,41 @@ public static class WindowStatePreferenceStore
         {
             return null;
         }
+    }
+
+    private static JsonObject? TryReadExistingRootObjectRaw(string fullPath)
+    {
+        if (!File.Exists(fullPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            string existing = File.ReadAllText(fullPath, Encoding.UTF8);
+            if (JsonNode.Parse(existing) is JsonObject obj)
+            {
+                if (!ContainsKeyIgnoreCase(obj, "window") && LooksLikeFlatWindowObject(obj))
+                {
+                    WindowStatePreference? flat = TryParseWindowPreference(fullPath);
+                    var migrated = new JsonObject();
+                    if (flat is not null)
+                    {
+                        migrated["window"] = JsonSerializer.SerializeToNode(flat, WindowStatePreferenceJsonContext.Default.WindowStatePreference);
+                    }
+
+                    return migrated;
+                }
+
+                return obj;
+            }
+        }
+        catch
+        {
+            // Ignore malformed JSON on write and overwrite cleanly.
+        }
+
+        return null;
     }
 
     private static JsonObject? TryReadExistingRootObject(string fullPath)
@@ -375,5 +474,6 @@ public static class WindowStatePreferenceStore
     WriteIndented = true)]
 [JsonSerializable(typeof(WindowStatePreference))]
 [JsonSerializable(typeof(UndoPreference))]
+[JsonSerializable(typeof(DisplayFilterPreference))]
 [JsonSerializable(typeof(HyperaHostConfig))]
 internal sealed partial class WindowStatePreferenceJsonContext : JsonSerializerContext;
