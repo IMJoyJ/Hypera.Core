@@ -7,6 +7,7 @@ using Hypera.Diagnostics;
 using Hypera.Persistence;
 using Hypera.Rendering;
 using Hypera.Runtime.Database;
+using Hypera.Runtime.Determinism;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime;
@@ -59,7 +60,8 @@ public sealed partial class EmueraEngine : IDisposable
         ICharacterStore? characters = null,
         IAudioBackend? audio = null,
         IDisplaySnapshotSink? displaySink = null,
-        IDatabaseBackendFactory? databaseBackendFactory = null)
+        IDatabaseBackendFactory? databaseBackendFactory = null,
+        INondeterministicBoundary? boundary = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(fileSystem);
@@ -68,6 +70,7 @@ public sealed partial class EmueraEngine : IDisposable
         FileSystem = fileSystem;
         Options = options ?? RuntimeOptions.Default;
         _databaseBackendFactory = databaseBackendFactory;
+        _boundary = boundary ?? SystemNondeterministicBoundary.Default;
 
         CharacterStore? concreteChars = characters as CharacterStore;
         VariableStore? concreteVars = variables as VariableStore;
@@ -75,13 +78,13 @@ public sealed partial class EmueraEngine : IDisposable
         if (variables is null && characters is null)
         {
             concreteChars = new CharacterStore(module.CompilerOptions, module.ReplaceConfig);
-            concreteVars = new VariableStore(module, concreteChars);
+            concreteVars = new VariableStore(module, concreteChars, _boundary.ReadInitialRandomSeed());
             Variables = concreteVars;
             Characters = concreteChars;
         }
         else if (variables is null && concreteChars is not null)
         {
-            concreteVars = new VariableStore(module, concreteChars);
+            concreteVars = new VariableStore(module, concreteChars, _boundary.ReadInitialRandomSeed());
             Variables = concreteVars;
             Characters = concreteChars;
         }
@@ -102,6 +105,7 @@ public sealed partial class EmueraEngine : IDisposable
 
         if (concreteVars is not null)
         {
+            concreteVars.BindBoundary(_boundary);
             concreteVars.CurrentFileProvider = ResolveCurrentSourceFile;
             concreteVars.CurrentLineProvider = ResolveCurrentSourceLine;
             concreteVars.CurrentFunctionProvider = () => _callStack.Count > 0 ? _callStack[^1].FunctionName : string.Empty;
@@ -504,9 +508,14 @@ public sealed partial class EmueraEngine : IDisposable
             ApplyHitTestColorSlots(FastVariables, response.HitTest);
         }
 
+        InputRequest acceptedRequest = PendingInputRequest;
+
         if (SystemFlow.IsAwaitingSystemInput)
         {
             CommitUndoCheckpoint(uncommittedCheckpoint);
+            LastAcceptedInputRequest = acceptedRequest;
+            LastAcceptedInput = response;
+            InputAccepted?.Invoke(acceptedRequest, response);
             PendingInputRequest = null;
             _pendingScriptInputMeta = null;
             AdvanceButtonGeneration();
@@ -533,6 +542,9 @@ public sealed partial class EmueraEngine : IDisposable
         }
 
         CommitUndoCheckpoint(uncommittedCheckpoint);
+        LastAcceptedInputRequest = acceptedRequest;
+        LastAcceptedInput = response;
+        InputAccepted?.Invoke(acceptedRequest, response);
 
         bool shouldAdvanceGeneration = _pendingScriptInputMeta?.Kind != InputRequestKind.TimedWait;
         PendingInputRequest = null;

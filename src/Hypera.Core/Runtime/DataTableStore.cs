@@ -14,7 +14,9 @@ public sealed class DataTableStore
     private readonly HashSet<string> _savedataKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _globalKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _staticKeys = new(StringComparer.Ordinal);
-    private long _lastRowId = DateTime.UtcNow.Ticks;
+    private long _lastRowId;
+
+    internal Func<long, long>? RowIdProvider { get; set; }
 
     public int Count => _tables.Count;
 
@@ -858,6 +860,14 @@ public sealed class DataTableStore
 
     private long NextUniqueRowId()
     {
+        Func<long, long>? provider = RowIdProvider;
+        if (provider is not null)
+        {
+            long provided = provider(_lastRowId);
+            _lastRowId = provided;
+            return provided;
+        }
+
         long candidate = DateTime.UtcNow.Ticks;
         _lastRowId = candidate > _lastRowId ? candidate : _lastRowId + 1;
         return _lastRowId;

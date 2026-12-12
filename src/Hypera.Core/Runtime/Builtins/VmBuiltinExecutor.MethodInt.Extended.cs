@@ -1,6 +1,7 @@
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Rendering;
+using Hypera.Runtime.Determinism;
 
 namespace Hypera.Runtime;
 
@@ -306,10 +307,10 @@ internal static partial class VmBuiltinExecutor
                 return EvalVarSetEx(engine, frame, w);
 
             case BuiltinMethodKind.MOUSESKIP:
-                return engine.IsMouseSkip ? 1L : 0L;
+                return engine.Boundary.ReadSkipFlag(BoundarySkipKind.MouseSkip, engine.IsMouseSkip) ? 1L : 0L;
 
             case BuiltinMethodKind.MESSKIP:
-                return (engine.IsMessageSkip || engine.IsSkipDisplay) ? 1L : 0L;
+                return (engine.IsSkipDisplay || engine.Boundary.ReadSkipFlag(BoundarySkipKind.MessageSkip, engine.IsMessageSkip)) ? 1L : 0L;
 
             case BuiltinMethodKind.CHKVARDATA:
             {
@@ -369,7 +370,7 @@ internal static partial class VmBuiltinExecutor
                     (int)w.GetInt(1),
                     (int)w.GetInt(2),
                     engine.Graphics,
-                    engine.ElapsedAnimationMs);
+                    engine.Boundary.ReadElapsedAnimationMs(engine.ElapsedAnimationMs));
 
             case BuiltinMethodKind.GGETTEXTSIZE:
                 return EvalGraphicsGetTextSize(engine, vars, w);
@@ -391,19 +392,25 @@ internal static partial class VmBuiltinExecutor
                 return 0L;
 
             case BuiltinMethodKind.GETKEY:
-                return engine.IsKeyDown((int)w.GetInt(0)) ? 1L : 0L;
+            {
+                int vk = (int)w.GetInt(0);
+                return engine.Boundary.ReadKeyState(vk, isTriggeredQuery: false, engine.IsKeyDown(vk)) ? 1L : 0L;
+            }
 
             case BuiltinMethodKind.GETKEYTRIGGERED:
-                return engine.ConsumeKeyTriggered((int)w.GetInt(0)) ? 1L : 0L;
+            {
+                int vk = (int)w.GetInt(0);
+                return engine.Boundary.ReadKeyState(vk, isTriggeredQuery: true, engine.ConsumeKeyTriggered(vk)) ? 1L : 0L;
+            }
 
             case BuiltinMethodKind.MOUSEX:
-                return engine.MouseX;
+                return engine.Boundary.ReadMouseCoordinate(isY: false, engine.MouseX);
 
             case BuiltinMethodKind.MOUSEY:
-                return engine.MouseY;
+                return engine.Boundary.ReadMouseCoordinate(isY: true, engine.MouseY);
 
             case BuiltinMethodKind.ISACTIVE:
-                return engine.IsWindowActive ? 1L : 0L;
+                return engine.Boundary.ReadWindowActive(engine.IsWindowActive) ? 1L : 0L;
 
             case BuiltinMethodKind.MOVETEXTBOX:
                 engine.TextBoxBounds = ((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2));
@@ -418,7 +425,7 @@ internal static partial class VmBuiltinExecutor
                 return 1L;
 
             case BuiltinMethodKind.GETMEMORYUSAGE:
-                return GC.GetTotalMemory(forceFullCollection: false);
+                return engine.Boundary.ReadMemoryUsageBytes();
 
             case BuiltinMethodKind.CLEARMEMORY:
                 return EvalClearMemory();

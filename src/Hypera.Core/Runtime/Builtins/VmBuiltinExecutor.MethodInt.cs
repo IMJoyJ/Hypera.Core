@@ -492,14 +492,14 @@ internal static partial class VmBuiltinExecutor
                 return engine.Options.SaveDataNos;
 
             case BuiltinMethodKind.GETMILLISECOND:
-                return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                return engine.Boundary.ReadUnixTimeMilliseconds();
 
             case BuiltinMethodKind.GETSECOND:
-                return DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                return engine.Boundary.ReadUnixTimeSeconds();
 
             case BuiltinMethodKind.GETTIME:
             {
-                DateTime now = DateTime.Now;
+                DateTime now = engine.Boundary.ReadLocalNow();
                 long packed = now.Year;
                 packed = (packed * 100) + now.Month;
                 packed = (packed * 100) + now.Day;

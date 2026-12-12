@@ -2,6 +2,7 @@ using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
+using Hypera.Runtime.Determinism;
 
 namespace Hypera.Runtime;
 
@@ -112,7 +113,9 @@ public sealed partial class VariableStore : IVariableStore
         _characters = characterStore ?? new CharacterStore(_compilerOptions, _replaceConfig);
         _characters.BindVariableStore(this, _compilerOptions, _replaceConfig);
 
-        Random = randomSeed.HasValue ? new SfmtRandom(randomSeed.Value) : new SfmtRandom();
+        long effectiveSeed = randomSeed ?? SystemNondeterministicBoundary.Default.ReadInitialRandomSeed();
+        InitialRandomSeed = effectiveSeed;
+        Random = new SfmtRandom(effectiveSeed);
         Random.UseNewRandom = _compilerOptions.UseNewRandom;
         Regexes = new RegexCache();
         DataTables = new DataTableStore();
@@ -129,11 +132,19 @@ public sealed partial class VariableStore : IVariableStore
     internal BytecodeModule? BoundModule => _module;
 
     public CharacterStore Characters => _characters;
+    public long InitialRandomSeed { get; }
     public SfmtRandom Random { get; }
     public RegexCache Regexes { get; }
     public DataTableStore DataTables { get; }
     public XmlStore Xmls { get; }
     public MapStore Maps { get; }
+
+    internal void BindBoundary(INondeterministicBoundary boundary)
+    {
+        ArgumentNullException.ThrowIfNull(boundary);
+        Random.Boundary = boundary;
+        DataTables.RowIdProvider = boundary.ReadDataTableRowId;
+    }
 
     public CompilerOptions CompilerOptions => _compilerOptions;
     public ReplaceConfiguration ReplaceConfig => _replaceConfig;

@@ -318,7 +318,7 @@ internal static partial class VmBuiltinExecutor
 
             // RNG & Data Reset / Save / Load
             case BuiltinInstructionKind.RANDOMIZE:
-                vars.Random.Randomize(w.HasArg(0) ? w.GetInt(0) : Environment.TickCount64);
+                vars.Random.Randomize(w.HasArg(0) ? w.GetInt(0) : engine.Boundary.ReadUnseededRandomizeSeed());
                 return null;
 
             case BuiltinInstructionKind.DUMPRAND:
@@ -440,7 +440,7 @@ internal static partial class VmBuiltinExecutor
 
             case BuiltinInstructionKind.GETTIME:
             {
-                DateTime now = DateTime.Now;
+                DateTime now = engine.Boundary.ReadLocalNow();
                 long packed = now.Year;
                 packed = (packed * 100) + now.Month;
                 packed = (packed * 100) + now.Day;

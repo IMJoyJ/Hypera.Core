@@ -108,7 +108,7 @@ internal static partial class VmBuiltinExecutor
                     vars.ReplaceConfig.MoneyFirst);
 
             case BuiltinMethodKind.GETTIMES:
-                return DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture);
+                return engine.Boundary.ReadLocalNow().ToString("yyyy/MM/dd HH:mm:ss", CultureInfo.InvariantCulture);
 
             case BuiltinMethodKind.GETFONT:
                 return engine.CurrentFontName;

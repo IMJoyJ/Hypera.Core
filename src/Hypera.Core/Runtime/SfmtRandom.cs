@@ -1,3 +1,5 @@
+using Hypera.Runtime.Determinism;
+
 namespace Hypera.Runtime;
 
 /// <summary>
@@ -35,11 +37,14 @@ public sealed class SfmtRandom
 
     public SfmtRandom(long seed)
     {
+        InitialSeed = seed;
         _newRandom = new Random(unchecked((int)seed));
         Randomize(seed);
     }
 
+    public long InitialSeed { get; }
     public bool UseNewRandom { get; set; }
+    internal INondeterministicBoundary? Boundary { get; set; }
 
     public void Randomize(long seed)
     {
@@ -110,6 +115,19 @@ public sealed class SfmtRandom
             throw new ArgumentOutOfRangeException(nameof(max), max, "RAND maximum must be positive.");
         }
 
+        INondeterministicBoundary? boundary = Boundary;
+        if (boundary is not null && boundary.InterceptsNewRandomDraws)
+        {
+            if (boundary.TryReplayNewRandomDraw(out long replayed))
+            {
+                return replayed;
+            }
+
+            long sampled = _newRandom.NextInt64(max);
+            boundary.RecordNewRandomDraw(sampled);
+            return sampled;
+        }
+
         return _newRandom.NextInt64(max);
     }
 
@@ -119,6 +137,20 @@ public sealed class SfmtRandom
         if (max <= min)
         {
             throw new ArgumentOutOfRangeException(nameof(max), max, "RAND maximum must be strictly greater than minimum.");
+        }
+
+        INondeterministicBoundary? boundary = Boundary;
+        if (boundary is not null && boundary.InterceptsNewRandomDraws)
+        {
+            if (boundary.TryReplayNewRandomDraw(out long replayed))
+            {
+                return replayed;
+            }
+
+            ulong spanBounded = unchecked((ulong)(max - min));
+            long sampled = min + (long)((ulong)_newRandom.NextInt64() % spanBounded);
+            boundary.RecordNewRandomDraw(sampled);
+            return sampled;
         }
 
         ulong span = unchecked((ulong)(max - min));

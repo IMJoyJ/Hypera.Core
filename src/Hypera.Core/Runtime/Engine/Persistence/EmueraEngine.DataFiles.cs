@@ -358,7 +358,8 @@ public sealed partial class EmueraEngine
             var sb = new StringBuilder();
             if (!hideTimestamp)
             {
-                sb.AppendLine($"=== OutputLog {DateTime.Now:yyyy/MM/dd HH:mm:ss} ===");
+                DateTime now = Boundary.ReadLocalNow();
+                sb.AppendLine($"=== OutputLog {now:yyyy/MM/dd HH:mm:ss} ===");
             }
 
             foreach (string line in lines)

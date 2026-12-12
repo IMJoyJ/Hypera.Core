@@ -1,6 +1,7 @@
 using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Rendering;
+using Hypera.Runtime.Determinism;
 
 namespace Hypera.Runtime;
 
@@ -68,6 +69,7 @@ public sealed partial class EmueraEngine
             AllowMouseHitTest: Options.UseMouse,
             ActiveButtons: SnapshotActiveButtonsForGeneration());
         Status = EngineStepStatus.WaitingInput;
+        InputRequested?.Invoke(PendingInputRequest);
         NotifyRedrawFlush();
         EmitSnapshotInternal(DisplayFrameReason.WaitingInput);
     }
@@ -101,7 +103,7 @@ public sealed partial class EmueraEngine
         // Must run BEFORE SnapshotActiveButtonsForGeneration, BINPUT scanning, countdown rendering,
         // generation increment, or PendingInputRequest allocation.
         if (skipWithDefault &&
-            (IsSkipDisplay || IsMessageSkip || IsMouseSkip) &&
+            (IsSkipDisplay || Boundary.ReadSkipFlag(BoundarySkipKind.MessageOrMouseSkip, IsMessageSkip || IsMouseSkip)) &&
             kind is InputRequestKind.IntValue or InputRequestKind.OneInt or InputRequestKind.StringValue or InputRequestKind.OneString)
         {
             ApplySkipDefaultScriptInput(kind, defInt, defStr, mouseExtended, targetReg);
@@ -207,6 +209,7 @@ public sealed partial class EmueraEngine
             SkipWithDefault: skipWithDefault,
             IsButtonOnly: isButtonOnly);
         Status = EngineStepStatus.WaitingInput;
+        InputRequested?.Invoke(PendingInputRequest);
         NotifyRedrawFlush();
         EmitSnapshotInternal(DisplayFrameReason.WaitingInput);
         return true;

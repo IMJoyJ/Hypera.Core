@@ -7,6 +7,7 @@ using Hypera.Data;
 using Hypera.Persistence;
 using Hypera.Rendering;
 using Hypera.Runtime.Database;
+using Hypera.Runtime.Determinism;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime;
@@ -121,6 +122,17 @@ public sealed class HyperaGameLoadOptions
     public long? RandomSeed { get; init; }
 
     /// <summary>
+    /// Optional wall-clock <see cref="ITimeProvider"/> used when <see cref="Boundary"/> is not explicitly supplied.
+    /// </summary>
+    public ITimeProvider? TimeProvider { get; init; }
+
+    /// <summary>
+    /// Optional unified <see cref="INondeterministicBoundary"/> intercepting all script-visible external time,
+    /// unseeded RNG, and host-environment reads.
+    /// </summary>
+    public INondeterministicBoundary? Boundary { get; init; }
+
+    /// <summary>
     /// When true, enables <c>[IF_DEBUG]</c> and <c>;!;</c> debug compilation directives.
     /// </summary>
     public bool IsDebugMode { get; init; }
@@ -172,6 +184,7 @@ public sealed class HyperaGameHost : IDisposable
     public const string LegacyEmbeddedBytecodePath = "__hypera/module.heb";
 
     private readonly bool _ownsVfs;
+    private readonly SymbolTable? _sharedSymbols;
     private bool _disposed;
 
     private HyperaGameHost(
@@ -183,7 +196,8 @@ public sealed class HyperaGameHost : IDisposable
         RuntimeDynamicCompiler dynamicCompiler,
         WritableSaveDirectory? saveDirectory,
         IWritableUserStorage? writableStorage,
-        bool loadedFromPrebuiltBytecode)
+        bool loadedFromPrebuiltBytecode,
+        SymbolTable? sharedSymbols)
     {
         Engine = engine;
         FileSystem = fileSystem;
@@ -194,6 +208,7 @@ public sealed class HyperaGameHost : IDisposable
         SaveDirectory = saveDirectory;
         WritableStorage = writableStorage;
         LoadedFromPrebuiltBytecode = loadedFromPrebuiltBytecode;
+        _sharedSymbols = sharedSymbols;
     }
 
     public EmueraEngine Engine { get; }
@@ -205,6 +220,27 @@ public sealed class HyperaGameHost : IDisposable
     public WritableSaveDirectory? SaveDirectory { get; }
     public IWritableUserStorage? WritableStorage { get; }
     public bool LoadedFromPrebuiltBytecode { get; }
+
+    /// <summary>
+    /// Returns a reusable read-only <see cref="SharedGamePackage"/> wrapping this host's already-loaded
+    /// <see cref="BytecodeModule"/>, <see cref="Config"/>, and <see cref="GameData"/> so replay playback
+    /// or fresh restarts can construct clean <see cref="EmueraEngine"/> instances in milliseconds without recompiling.
+    /// </summary>
+    public SharedGamePackage CreateSharedPackage()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        SymbolTable symbols = _sharedSymbols ?? RuntimeDynamicCompiler.CreateSharedSymbolTable(
+            Module,
+            CompilerExternalContext.FromGameData(GameData, Module.CompilerOptions.IgnoreCase));
+        return new SharedGamePackage
+        {
+            Module = Module,
+            Config = Config,
+            GameData = GameData,
+            SharedSymbols = symbols,
+            LoadedFromPrebuiltBytecode = LoadedFromPrebuiltBytecode,
+        };
+    }
 
     /// <summary>
     /// Auto-detects and loads a raw game directory, <c>.hep</c> package, <c>.zip</c> archive, or standalone <c>.heb</c> file.
@@ -546,13 +582,19 @@ public sealed class HyperaGameHost : IDisposable
         ct.ThrowIfCancellationRequested();
 
         // 4. Construct isolated stores & engine
+        INondeterministicBoundary effectiveBoundary = opts.Boundary
+            ?? (opts.TimeProvider is not null
+                ? new SystemNondeterministicBoundary(opts.TimeProvider)
+                : SystemNondeterministicBoundary.Default);
+        long effectiveSeed = opts.RandomSeed ?? effectiveBoundary.ReadInitialRandomSeed();
+
         int totalStaticVars = module.StaticVariables.Length;
         Report(progress, 88, "Allocating runtime variables...", totalStaticVars > 0 ? $"0 / {totalStaticVars:N0} slots" : null);
         var characters = new CharacterStore(module.CompilerOptions, gameData.ReplaceConfig);
         var variables = new VariableStore(
             module,
             characters,
-            opts.RandomSeed,
+            effectiveSeed,
             progress is null
                 ? null
                 : (done, total) =>
@@ -572,7 +614,8 @@ public sealed class HyperaGameHost : IDisposable
             characters,
             opts.AudioBackend,
             opts.DisplaySink,
-            opts.DatabaseBackendFactory);
+            opts.DatabaseBackendFactory,
+            effectiveBoundary);
         if (opts.MaxSpriteCacheBytes.HasValue)
         {
             engine.Sprites.MaxDecodedCacheBytes = opts.MaxSpriteCacheBytes.Value;
@@ -639,7 +682,8 @@ public sealed class HyperaGameHost : IDisposable
             dynamicCompiler,
             writableStorage as WritableSaveDirectory,
             writableStorage,
-            loadedPrebuilt);
+            loadedPrebuilt,
+            dynamicSymbols);
     }
 
     private static bool HasPrebuiltBytecode(IVirtualFileSystem vfs)
