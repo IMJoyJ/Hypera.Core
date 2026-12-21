@@ -52,28 +52,36 @@ public sealed class ConfigLoader
     {
         var values = CreateDefaultValues();
         var fixedKeys = new HashSet<ConfigCode>();
+        var explicitKeys = new HashSet<ConfigCode>();
 
         // Tier 1: csv/_default.config
         if (!string.IsNullOrEmpty(defaultConfigText))
         {
-            ApplyConfigText(defaultConfigText, values, fixedKeys, lockParsedKeys: false, respectLocks: false);
+            ApplyConfigText(defaultConfigText, values, fixedKeys, explicitKeys, lockParsedKeys: false, respectLocks: false);
         }
 
         // Tier 2: emuera.config (user overrides)
         if (!string.IsNullOrEmpty(userConfigText))
         {
-            ApplyConfigText(userConfigText, values, fixedKeys, lockParsedKeys: false, respectLocks: true);
+            ApplyConfigText(userConfigText, values, fixedKeys, explicitKeys, lockParsedKeys: false, respectLocks: true);
         }
 
         // Tier 3: csv/_fixed.config (authoritative locked overrides)
         if (!string.IsNullOrEmpty(fixedConfigText))
         {
-            ApplyConfigText(fixedConfigText, values, fixedKeys, lockParsedKeys: true, respectLocks: false);
+            ApplyConfigText(fixedConfigText, values, fixedKeys, explicitKeys, lockParsedKeys: true, respectLocks: false);
         }
 
         SettingJsonData settingJson = ParseSettingJson(settingJsonText);
+        if (!explicitKeys.Contains(ConfigCode.ValidExtension) && settingJson.HasExplicitValidExtensions)
+        {
+            values[ConfigCode.ValidExtension] = settingJson.ValidExtensions is string[] arr
+                ? arr
+                : [.. settingJson.ValidExtensions];
+        }
+
         CompilerOptions compilerOptions = BuildCompilerOptions(values, settingJson);
-        RuntimeOptions runtimeOptions = BuildRuntimeOptions(values, settingJson);
+        RuntimeOptions runtimeOptions = BuildRuntimeOptions(values);
 
         return new ConfigLoadResult(compilerOptions, runtimeOptions, values, fixedKeys, settingJson);
     }
@@ -90,12 +98,12 @@ public sealed class ConfigLoader
 
         if (!string.IsNullOrEmpty(userOverrideText))
         {
-            ApplyConfigText(userOverrideText, values, fixedKeys, lockParsedKeys: false, respectLocks: true);
+            ApplyConfigText(userOverrideText, values, fixedKeys, explicitKeys: null, lockParsedKeys: false, respectLocks: true);
         }
 
         return new ConfigLoadResult(
             BuildCompilerOptions(values, current.SettingJson),
-            BuildRuntimeOptions(values, current.SettingJson),
+            BuildRuntimeOptions(values),
             values,
             fixedKeys,
             current.SettingJson);
@@ -120,6 +128,7 @@ public sealed class ConfigLoader
         string text,
         Dictionary<ConfigCode, object> values,
         HashSet<ConfigCode> fixedKeys,
+        HashSet<ConfigCode>? explicitKeys,
         bool lockParsedKeys,
         bool respectLocks)
     {
@@ -155,6 +164,7 @@ public sealed class ConfigLoader
             if (TryParseValue(code, rawValue, out object? parsed) && parsed is not null)
             {
                 values[code] = parsed;
+                explicitKeys?.Add(code);
                 if (lockParsedKeys)
                 {
                     fixedKeys.Add(code);
@@ -187,14 +197,15 @@ public sealed class ConfigLoader
             bool useScoped = ReadBoolProperty(root, "UseScopedVariableInstruction", false);
             bool useNewRandom = ReadBoolProperty(root, "UseNewRandom", false);
             bool useBtnFocusBg = ReadBoolProperty(root, "UseButtonFocusBackgroundColor", false);
-            IReadOnlyList<string> validExtensions = ReadStringArrayProperty(root, "ValidExtension", "ValidExtensions") ?? ["txt"];
+            IReadOnlyList<string>? parsedValidExtensions = ReadStringArrayProperty(root, "ValidExtension", "ValidExtensions");
 
             return new SettingJsonData
             {
                 UseScopedVariableInstruction = useScoped,
                 UseNewRandom = useNewRandom,
                 UseButtonFocusBackgroundColor = useBtnFocusBg,
-                ValidExtensions = validExtensions,
+                ValidExtensions = parsedValidExtensions ?? ["txt"],
+                HasExplicitValidExtensions = parsedValidExtensions is not null,
             };
         }
         catch (JsonException)
@@ -233,14 +244,16 @@ public sealed class ConfigLoader
                 if (prop.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.Array)
                 {
                     var list = new List<string>();
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (JsonElement item in prop.Value.EnumerateArray())
                     {
                         if (item.ValueKind == JsonValueKind.String)
                         {
                             string? val = item.GetString();
-                            if (!string.IsNullOrWhiteSpace(val))
+                            string normalized = NormalizeExtensionToken(val);
+                            if (normalized.Length > 0 && seen.Add(normalized))
                             {
-                                list.Add(val.Trim().TrimStart('.'));
+                                list.Add(normalized);
                             }
                         }
                     }
@@ -275,6 +288,9 @@ public sealed class ConfigLoader
             ReduceArgumentOnLoad = GetEnum(values, ConfigCode.ReduceArgumentOnLoad, ReduceArgumentOnLoadFlag.NO),
             IgnoreUncalledFunction = GetBool(values, ConfigCode.IgnoreUncalledFunction, true),
             FunctionNotFoundWarning = GetEnum(values, ConfigCode.FunctionNotFoundWarning, DisplayWarningFlag.IGNORE),
+            FunctionNotCalledWarning = GetEnum(values, ConfigCode.FunctionNotCalledWarning, DisplayWarningFlag.IGNORE),
+            DisplayWarningLevel = Math.Clamp(GetInt(values, ConfigCode.DisplayWarningLevel, 1), 0, 3),
+            WarnBackCompatibility = GetBool(values, ConfigCode.WarnBackCompatibility, true),
             AllowFunctionOverloading = GetBool(values, ConfigCode.AllowFunctionOverloading, true),
             WarnFunctionOverloading = GetBool(values, ConfigCode.WarnFunctionOverloading, true),
             WarnNormalFunctionOverloading = GetBool(values, ConfigCode.WarnNormalFunctionOverloading, false),
@@ -290,7 +306,7 @@ public sealed class ConfigLoader
             UseButtonFocusBackgroundColor = settingJson.UseButtonFocusBackgroundColor,
         };
 
-    private static RuntimeOptions BuildRuntimeOptions(Dictionary<ConfigCode, object> values, SettingJsonData settingJson)
+    private static RuntimeOptions BuildRuntimeOptions(Dictionary<ConfigCode, object> values)
     {
         UseLanguage lang = values.TryGetValue(ConfigCode.useLanguage, out object? langObj) && langObj is UseLanguage l
             ? l
@@ -334,7 +350,7 @@ public sealed class ConfigLoader
             UseSaveFolder = GetBool(values, ConfigCode.UseSaveFolder, false),
             SystemSaveInBinary = GetBool(values, ConfigCode.SystemSaveInBinary, false),
             ZipSaveData = GetBool(values, ConfigCode.ZipSaveData, false),
-            ValidExtensions = settingJson.ValidExtensions,
+            ValidExtensions = GetStringList(values, ConfigCode.ValidExtension, ["txt"]),
             LanguageCodePage = codePage,
         };
     }
@@ -363,6 +379,9 @@ public sealed class ConfigLoader
 
     private static string GetString(Dictionary<ConfigCode, object> values, ConfigCode code, string fallback) =>
         values.TryGetValue(code, out object? v) && v is string s ? s : fallback;
+
+    private static IReadOnlyList<string> GetStringList(Dictionary<ConfigCode, object> values, ConfigCode code, IReadOnlyList<string> fallback) =>
+        values.TryGetValue(code, out object? v) && v is IReadOnlyList<string> list ? list : fallback;
 
     private static TEnum GetEnum<TEnum>(Dictionary<ConfigCode, object> values, ConfigCode code, TEnum fallback)
         where TEnum : struct, Enum =>
@@ -424,9 +443,28 @@ public sealed class ConfigLoader
             case ConfigCode.BackColor:
             case ConfigCode.FocusColor:
             case ConfigCode.LogColor:
+            case ConfigCode.RikaiColorBack:
+            case ConfigCode.RikaiColorText:
                 if (TryParseColorRgba(raw, out uint rgba))
                 {
                     parsed = rgba;
+                    return true;
+                }
+                parsed = null;
+                return false;
+
+            // String list (comma-separated file extensions)
+            case ConfigCode.ValidExtension:
+                parsed = ParseExtensionList(raw);
+                return true;
+
+            // Int64 list (slash-separated in upstream _Replace.csv / ConfigItem, also accepting commas)
+            case ConfigCode.StainDefault:
+            case ConfigCode.ExpLvDef:
+            case ConfigCode.PalamLvDef:
+                if (TryParseLongList(raw, out long[] longList))
+                {
+                    parsed = longList;
                     return true;
                 }
                 parsed = null;
@@ -571,6 +609,63 @@ public sealed class ConfigLoader
         return false;
     }
 
+    internal static string NormalizeExtensionToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        return raw.Trim().TrimStart('.').ToLowerInvariant();
+    }
+
+    internal static string[] ParseExtensionList(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        string[] parts = raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var list = new List<string>(parts.Length);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string part in parts)
+        {
+            string normalized = NormalizeExtensionToken(part);
+            if (normalized.Length > 0 && seen.Add(normalized))
+            {
+                list.Add(normalized);
+            }
+        }
+
+        return [.. list];
+    }
+
+    internal static bool TryParseLongList(string raw, out long[] values)
+    {
+        string[] parts = raw.Split(['/', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            values = [];
+            return false;
+        }
+
+        var list = new long[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (!long.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out long n))
+            {
+                values = [];
+                return false;
+            }
+
+            list[i] = n;
+        }
+
+        values = list;
+        return true;
+    }
+
     private static Dictionary<ConfigCode, object> CreateDefaultValues() => new()
     {
         [ConfigCode.IgnoreCase] = true,
@@ -690,6 +785,14 @@ public sealed class ConfigLoader
         [ConfigCode.TimeupLabel] = "時間切れ",
         [ConfigCode.pbandDef] = 4L,
         [ConfigCode.RelationDef] = 0L,
+        [ConfigCode.ValidExtension] = new[] { "txt" },
+        [ConfigCode.UseImageBuffer] = true,
+        [ConfigCode.RikaiColorBack] = 0x00008BFFu,
+        [ConfigCode.RikaiColorText] = 0xFFFFFFFFu,
+        [ConfigCode.StainDefault] = new long[] { 0L, 0L, 2L, 1L, 8L },
+        [ConfigCode.ExpLvDef] = new long[] { 0L, 1L, 4L, 20L, 50L, 200L },
+        [ConfigCode.PalamLvDef] = new long[] { 0L, 100L, 500L, 3000L, 10000L, 30000L, 60000L, 100000L, 150000L, 250000L },
+        [ConfigCode.SystemSaveInUTF8] = true,
     };
 
     private static Dictionary<string, ConfigCode> BuildKeyMap()
@@ -763,7 +866,7 @@ public sealed class ConfigLoader
         Register(ConfigCode.SystemAllowFullSpace, "全角スペースをホワイトスペースに含める", "使用全角空格填充空白区域", "Whitespace includes full-width space");
         Register(ConfigCode.CompatiLinefeedAs1739, "ver1739以前の非ボタン折り返しを再現する", "重现ver1739前的非按钮折返", "Reproduce wrapping behavior like in pre ver1739");
         Register(ConfigCode.useLanguage, "内部で使用する東アジア言語", "内部使用东亚语言", "Default ANSI encoding");
-        Register(ConfigCode.AllowLongInputByMouse, "ONEINPUT系命令でマウスによる2文字以上の入力を許可する", "Allow long input by mouse for ONEINPUT");
+        Register(ConfigCode.AllowLongInputByMouse, "ONEINPUT系命令でマウスによる2文字以上の入力を許可する", "允许ONEINPUT系命令通过鼠标输入多字符", "Allow long input by mouse for ONEINPUT");
         Register(ConfigCode.CompatiCallEvent, "イベント関数のCALLを許可する", "允许CALL调用事件函数", "Allow CALL on event functions");
         Register(ConfigCode.CompatiSPChara, "SPキャラを使用する", "使用SP角色", "Allow SP characters");
         Register(ConfigCode.SystemSaveInBinary, "セーブデータをバイナリ形式で保存する", "以二进制形式保存存档", "Use the binary format for saving data");
@@ -773,34 +876,36 @@ public sealed class ConfigLoader
         Register(ConfigCode.TimesNotRigorousCalculation, "TIMESの計算をeramakerにあわせる", "TIMES的计算符合eramaker规范", "Imitate behavior for TIMES");
         Register(ConfigCode.SystemNoTarget, "キャラクタ変数の引数を補完しない", "禁用角色变量的参数自动补全", "Do not auto-complete arguments for character variables");
         Register(ConfigCode.SystemIgnoreStringSet, "文字列変数の代入に文字列式を強制する", "字符串变量赋值时强制使用字符串", "String variable assignment on valid with string expression");
-        Register(ConfigCode.ForbidUpdateCheck, "UPDATECHECKを許可しない", "Disallow UPDATECHECK");
-        Register(ConfigCode.UseERD, "ERD機能を利用する", "Use ERD");
-        Register(ConfigCode.VarsizeDimConfig, "VARSIZEの次元指定をERD機能に合わせる", "Imitate ERD to VARSIZE dimension specification");
-        Register(ConfigCode.CheckDuplicateIdentifier, "ERDで定義した識別子とローカル変数の重複を確認する", "Check duplicate ERD identifier and private variablea", "Check duplicate ERD identifier and private variables");
-        Register(ConfigCode.ReplaceContinuationBR, "行連結の改行コードの置換文字列", "String of replacing new line code inside continuation");
-        Register(ConfigCode.PluginAvailableWarn, "外部プラグインが有効時に警告を表示する", "If available pllugins, Show warning", "If available plugins, Show warning");
+        Register(ConfigCode.ForbidUpdateCheck, "UPDATECHECKを許可しない", "禁止UPDATECHECK", "Disallow UPDATECHECK");
+        Register(ConfigCode.UseERD, "ERD機能を利用する", "启用ERD功能", "Use ERD");
+        Register(ConfigCode.VarsizeDimConfig, "VARSIZEの次元指定をERD機能に合わせる", "VARSIZE维度指定符合ERD规范", "Imitate ERD to VARSIZE dimension specification");
+        Register(ConfigCode.CheckDuplicateIdentifier, "ERDで定義した識別子とローカル変数の重複を確認する", "检查ERD标识符与局部变量的重复", "Check duplicate ERD identifier and private variablea", "Check duplicate ERD identifier and private variables");
+        Register(ConfigCode.ReplaceContinuationBR, "行連結の改行コードの置換文字列", "行连接换行符替换字符串", "String of replacing new line code inside continuation");
+        Register(ConfigCode.PluginAvailableWarn, "外部プラグインが有効時に警告を表示する", "外部插件可用时显示警告", "Plugin available warning", "If available pllugins, Show warning", "If available plugins, Show warning");
         Register(ConfigCode.ZipSaveData, "セーブデータを圧縮して保存する", "压缩保存存档", "Compress save data");
-        Register(ConfigCode.EnglishConfigOutput, "CONFIGファイルの内容を英語で保存する", "Output English items in the config file");
-        Register(ConfigCode.EmueraLang, "Emueraの表示言語", "Emuera interface language");
-        Register(ConfigCode.EmueraIcon, "Emueraのアイコンのパス", "Path to a custom window icon");
-        Register(ConfigCode.CBUseClipboard, "表示したテキストをクリップボードにコピーする", "Clipboard- Copy text to Clipboard during Game");
-        Register(ConfigCode.CBIgnoreTags, "テキスト中の<>タグを無視する", "Clipboard- ignore <> tags in text");
-        Register(ConfigCode.CBReplaceTags, "<>を次の文で置き換える", "Clipboard- Replace <> with this");
-        Register(ConfigCode.CBNewLinesOnly, "新しい行のみコピーする", "Clipboard- Show new lines only");
-        Register(ConfigCode.CBClearBuffer, "画面のリフレッシュ時にクリップボードとバッファを消去する", "Clipboard- Clear Buffer when game clears screen");
-        Register(ConfigCode.CBTriggerLeftClick, "左クリックをトリガーにする", "Clipboard- LeftClick Trigger");
-        Register(ConfigCode.CBTriggerMiddleClick, "ホイールクリックをトリガーにする", "Clipboard- MiddleClick Trigger");
-        Register(ConfigCode.CBTriggerDoubleLeftClick, "ダブルクリックをトリガーにする", "Clipboard- Double Left Click Trigger");
-        Register(ConfigCode.CBTriggerAnyKeyWait, "WAITをトリガーにする", "Clipboard- AnyKey Wait Trigger");
-        Register(ConfigCode.CBTriggerInputWait, "INPUTをトリガーにする", "Clipboard- Wait for Input Trigger");
-        Register(ConfigCode.CBMaxCB, "クリップボードに貼り付ける行数", "Clipboard- Length of Clipboard");
-        Register(ConfigCode.CBBufferSize, "総バッファサイズ", "Clipboard- Buffer Size");
-        Register(ConfigCode.CBScrollCount, "スクロールの行数", "Clipboard- Scrolled Lines per Key");
-        Register(ConfigCode.CBMinTimer, "クリップボードの更新間隔(ミリ秒)", "Clipboard- min time between pastes");
-        Register(ConfigCode.RikaiEnabled, "Rikaichanを使用する", "Rikai- Enabled");
-        Register(ConfigCode.RikaiFilename, "Rikaichanのファイルパス", "Rikai- Dictionary Filename");
-        Register(ConfigCode.RikaiUseSeparateBoxes, "翻訳中の語句を強調表示する", "Rikai- Use Separate Boxes");
-        Register(ConfigCode.Ctrl_Z_Enabled, "Ctrl-Zで元に戻す機能を有効にする", "Enable undo with ctrl-z");
+        Register(ConfigCode.EnglishConfigOutput, "CONFIGファイルの内容を英語で保存する", "以英文保存CONFIG文件内容", "Output English items in the config file");
+        Register(ConfigCode.EmueraLang, "Emueraの表示言語", "Emuera显示语言", "Emuera interface language");
+        Register(ConfigCode.EmueraIcon, "Emueraのアイコンのパス", "Emuera图标路径", "Path to a custom window icon");
+        Register(ConfigCode.CBUseClipboard, "表示したテキストをクリップボードにコピーする", "将显示文本复制到剪贴板", "Clipboard- Copy text to Clipboard during Game");
+        Register(ConfigCode.CBIgnoreTags, "テキスト中の<>タグを無視する", "忽略文本中的<>标签", "Clipboard- ignore <> tags in text");
+        Register(ConfigCode.CBReplaceTags, "<>を次の文で置き換える", "将<>替换为指定文本", "Clipboard- Replace <> with this");
+        Register(ConfigCode.CBNewLinesOnly, "新しい行のみコピーする", "仅复制新输出的行", "Clipboard- Show new lines only");
+        Register(ConfigCode.CBClearBuffer, "画面のリフレッシュ時にクリップボードとバッファを消去する", "刷新画面时清空剪贴板与缓冲区", "Clipboard- Clear Buffer when game clears screen");
+        Register(ConfigCode.CBTriggerLeftClick, "左クリックをトリガーにする", "左键点击触发复制", "Clipboard- LeftClick Trigger");
+        Register(ConfigCode.CBTriggerMiddleClick, "ホイールクリックをトリガーにする", "中键点击触发复制", "Clipboard- MiddleClick Trigger");
+        Register(ConfigCode.CBTriggerDoubleLeftClick, "ダブルクリックをトリガーにする", "左键双击触发复制", "Clipboard- Double Left Click Trigger");
+        Register(ConfigCode.CBTriggerAnyKeyWait, "WAITをトリガーにする", "WAIT时触发复制", "Clipboard- AnyKey Wait Trigger");
+        Register(ConfigCode.CBTriggerInputWait, "INPUTをトリガーにする", "INPUT时触发复制", "Clipboard- Wait for Input Trigger");
+        Register(ConfigCode.CBMaxCB, "クリップボードに貼り付ける行数", "复制到剪贴板的行数", "Clipboard- Length of Clipboard");
+        Register(ConfigCode.CBBufferSize, "総バッファサイズ", "剪贴板总缓冲区大小", "Clipboard- Buffer Size");
+        Register(ConfigCode.CBScrollCount, "スクロールの行数", "每次滚动的行数", "Clipboard- Scrolled Lines per Key");
+        Register(ConfigCode.CBMinTimer, "クリップボードの更新間隔(ミリ秒)", "剪贴板更新间隔(毫秒)", "Clipboard- min time between pastes");
+        Register(ConfigCode.RikaiEnabled, "Rikaichanを使用する", "启用Rikaichan", "Rikai- Enabled");
+        Register(ConfigCode.RikaiFilename, "Rikaichanのファイルパス", "Rikaichan词典文件路径", "Rikai- Dictionary Filename");
+        Register(ConfigCode.RikaiColorBack, "ポップアップの背景色", "Rikai弹窗背景色", "Rikai- Back Color");
+        Register(ConfigCode.RikaiColorText, "ポップアップの文字色", "Rikai弹窗文字色", "Rikai- Text Color");
+        Register(ConfigCode.RikaiUseSeparateBoxes, "翻訳中の語句を強調表示する", "高亮显示翻译中的词句", "Rikai- Use Separate Boxes");
+        Register(ConfigCode.Ctrl_Z_Enabled, "Ctrl-Zで元に戻す機能を有効にする", "启用Ctrl-Z撤销功能", "Enable undo with ctrl-z");
         Register(ConfigCode.DebugShowWindow, "起動時にデバッグウインドウを表示する", "启动时显示调试窗口", "Show debug window on startup");
         Register(ConfigCode.DebugWindowTopMost, "デバッグウインドウを最前面に表示する", "启动窗口最前端显示", "Debug window always on top");
         Register(ConfigCode.DebugWindowWidth, "デバッグウィンドウ幅", "调试窗口宽度", "Debug window width");
@@ -811,20 +916,26 @@ public sealed class ConfigLoader
         Register(ConfigCode.ForeColor, "文字色", "文字颜色", "Text color");
         Register(ConfigCode.BackColor, "背景色", "背景颜色", "Background color");
         Register(ConfigCode.FocusColor, "選択中文字色", "选中文字颜色", "Highlight color");
-        Register(ConfigCode.LogColor, "履歴文字色", "历史文字颜色", "History text color");
+        Register(ConfigCode.LogColor, "履歴文字色", "历史文字颜色", "History log color", "History text color");
         Register(ConfigCode.MoneyLabel, "お金の単位", "金钱单位", "Currency symbol");
         Register(ConfigCode.MoneyFirst, "単位の位置", "单位位置", "Currency symbol position");
         Register(ConfigCode.LoadLabel, "起動時簡略表示", "启动时显示文字", "Loading message");
         Register(ConfigCode.MaxShopItem, "販売アイテム数", "出售物品数", "Max shop item storage");
-        Register(ConfigCode.DrawLineString, "DRAWLINE文字", "DRAWLINE character");
-        Register(ConfigCode.BarChar1, "BAR文字1", "BAR character 1");
-        Register(ConfigCode.BarChar2, "BAR文字2", "BAR character 2");
+        Register(ConfigCode.DrawLineString, "DRAWLINE文字", "DRAWLINE字符", "DRAWLINE character");
+        Register(ConfigCode.BarChar1, "BAR文字1", "BAR字符1", "BAR character 1");
+        Register(ConfigCode.BarChar2, "BAR文字2", "BAR字符2", "BAR character 2");
         Register(ConfigCode.TitleMenuString0, "システムメニュー0", "系统菜单0", "System menu 0");
         Register(ConfigCode.TitleMenuString1, "システムメニュー1", "系统菜单1", "System menu 1");
         Register(ConfigCode.ComAbleDefault, "COM_ABLE初期値", "COM_ABLE初始值", "Default COM_ABLE");
+        Register(ConfigCode.StainDefault, "汚れの初期値", "污垢初始值", "Default Stain");
         Register(ConfigCode.TimeupLabel, "時間切れ表示", "超时显示", "Time up message");
+        Register(ConfigCode.ExpLvDef, "EXPLVの初期値", "EXPLV初始值", "Default EXPLV");
+        Register(ConfigCode.PalamLvDef, "PALAMLVの初期値", "PALAMLV初始值", "Default PALAMLV");
         Register(ConfigCode.pbandDef, "PBANDの初期値", "PBAND初始值", "Default PBAND");
         Register(ConfigCode.RelationDef, "RELATIONの初期値", "RELATION初始值", "Default RELATION");
+        Register(ConfigCode.ValidExtension, "LOADTEXTとSAVETEXTで使える拡張子", "LOADTEXT与SAVETEXT可用扩展名", "Valid extensions for LOADTEXT and SAVETEXT");
+        Register(ConfigCode.UseImageBuffer, "イメージバッファを使用する", "イメージバッファを使用", "使用图像缓冲区", "Use image buffer");
+        Register(ConfigCode.SystemSaveInUTF8, "セーブデータをUTF-8で保存する", "以UTF-8格式保存存档", "Use UTF-8 for save data", "Save data in UTF-8");
 
         return map;
     }

@@ -3,7 +3,7 @@ using Hypera.Configuration;
 namespace Hypera.Data;
 
 /// <summary>
-/// Full upstream Emuera ConfigCode enumeration (113 items from upstream-catalog.md Section 4.1).
+/// Full upstream Emuera (EM+EE + legacy 1824) ConfigCode enumeration (125 items from upstream-catalog.md Section 4.1).
 /// </summary>
 public enum ConfigCode
 {
@@ -124,6 +124,14 @@ public enum ConfigCode
     TimeupLabel,
     pbandDef,
     RelationDef,
+    ValidExtension,
+    UseImageBuffer,
+    RikaiColorBack,
+    RikaiColorText,
+    StainDefault,
+    ExpLvDef,
+    PalamLvDef,
+    SystemSaveInUTF8,
 }
 
 public enum TextDrawingMode
@@ -173,6 +181,7 @@ public sealed record SettingJsonData
     public bool UseNewRandom { get; init; }
     public bool UseButtonFocusBackgroundColor { get; init; }
     public IReadOnlyList<string> ValidExtensions { get; init; } = ["txt"];
+    public bool HasExplicitValidExtensions { get; init; }
 }
 
 /// <summary>

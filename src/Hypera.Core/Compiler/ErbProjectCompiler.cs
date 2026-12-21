@@ -227,11 +227,56 @@ public sealed partial class ErbProjectCompiler
         var deferredMissingFuncWarnings = _options.FunctionNotFoundWarning == DisplayWarningFlag.LATER
             ? new List<Diagnostic>()
             : null;
+        var uncalledWarnedFiles = _options.FunctionNotCalledWarning == DisplayWarningFlag.ONCE
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : null;
+        var deferredUncalledWarnings = _options.FunctionNotCalledWarning == DisplayWarningFlag.LATER
+            ? new List<Diagnostic>()
+            : null;
+        var reportedUncalledFunctions = _options.FunctionNotCalledWarning != DisplayWarningFlag.IGNORE
+            ? new HashSet<UserFunctionSymbol>()
+            : null;
 
         foreach (ParsedFunctionUnit unit in parsedUnits)
         {
             UserFunctionSymbol fn = unit.Symbol;
-            bool skipBody = reachableSet is not null && !reachableSet.Contains(fn);
+            bool isUncalled = reachableSet is not null && !reachableSet.Contains(fn);
+            if (isUncalled
+                && !fn.IsEvent
+                && !fn.IsSystem
+                && reportedUncalledFunctions is not null
+                && reportedUncalledFunctions.Add(fn))
+            {
+                string fileKey = fn.FilePath ?? string.Empty;
+                var uncalledDiag = new Diagnostic(
+                    "ERA1707",
+                    DiagnosticSeverity.Warning,
+                    $"Function '@{fn.Name}' is never called.",
+                    fn.HeaderSpan,
+                    fn.FilePath,
+                    null,
+                    [fn.Name]);
+
+                switch (_options.FunctionNotCalledWarning)
+                {
+                    case DisplayWarningFlag.ONCE:
+                        if (uncalledWarnedFiles!.Add(fileKey))
+                        {
+                            diagnostics.Add(uncalledDiag);
+                        }
+                        break;
+
+                    case DisplayWarningFlag.LATER:
+                        deferredUncalledWarnings!.Add(uncalledDiag);
+                        break;
+
+                    case DisplayWarningFlag.DISPLAY:
+                        diagnostics.Add(uncalledDiag);
+                        break;
+                }
+            }
+
+            bool skipBody = _options.IgnoreUncalledFunction && isUncalled;
             descriptorsById[fn.FunctionId] = CompileFunctionUnit(
                 unit,
                 skipBody,
@@ -253,9 +298,22 @@ public sealed partial class ErbProjectCompiler
             }
         }
 
+        if (deferredUncalledWarnings is not null)
+        {
+            foreach (Diagnostic w in deferredUncalledWarnings)
+            {
+                diagnostics.Add(w);
+            }
+        }
+
         if (_options.CompatiErrorLine && diagnostics.HasErrors)
         {
             diagnostics.DowngradeErrorsFrom(0);
+        }
+
+        if (_options.DisplayWarningLevel >= 3)
+        {
+            diagnostics.RemoveWarnings();
         }
 
         if (throwOnError)

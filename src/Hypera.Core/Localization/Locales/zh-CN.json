@@ -256,6 +256,7 @@
   "diag.ERA1704": "函数 '@{0}' 中的 '{1}' 块未闭合（缺少 'CATCH'/'ENDCATCH'）。",
   "diag.ERA1705": "函数 '@{0}' 中的 'NOSKIP' 块未闭合（缺少 'ENDNOSKIP'）。",
   "diag.ERA1706": "未匹配的 'ENDNOSKIP'，缺少对应的 'NOSKIP'。",
+  "diag.ERA1707": "函数 '@{0}' 从未被调用。",
   "diag.ERA1710": "'SELECTCASE' 与第一个 'CASE' 或 'CASEELSE' 之间不能出现语句。",
   "diag.ERA1720": "'{0}' 只能出现在 'TRYCALLLIST'/'TRYJUMPLIST'/'TRYGOTOLIST' 块内。",
   "diag.ERA1721": "'{0}' 只能出现在 'PRINTDATA*' 或 'STRDATA' 块内。",

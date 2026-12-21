@@ -249,7 +249,7 @@ public sealed partial class ErbProjectCompiler
                 }
 
                 SourceSpan opSpan = line.CreateSpan((col1Based - line.StartColumn) + opIdx, opLen);
-                if (scannedOp == OperatorKind.Equal)
+                if (scannedOp == OperatorKind.Equal && _options.WarnBackCompatibility)
                 {
                     _diagnostics.ReportWarning("ERA1555", "Using '==' as an assignment operator; prefer '='.", opSpan, _fn.FilePath);
                 }
@@ -331,7 +331,11 @@ public sealed partial class ErbProjectCompiler
 
             if (assignOp == OperatorKind.Equal)
             {
-                _diagnostics.ReportWarning("ERA1555", "Using '==' as an assignment operator; prefer '='.", opTok.Span, _fn.FilePath);
+                if (_options.WarnBackCompatibility)
+                {
+                    _diagnostics.ReportWarning("ERA1555", "Using '==' as an assignment operator; prefer '='.", opTok.Span, _fn.FilePath);
+                }
+
                 assignOp = OperatorKind.Assign;
             }
 

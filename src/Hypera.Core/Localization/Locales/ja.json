@@ -256,6 +256,7 @@
   "diag.ERA1704": "関数 '@{0}' の '{1}' ブロックが閉じられていません（'CATCH'/'ENDCATCH' がありません）。",
   "diag.ERA1705": "関数 '@{0}' の 'NOSKIP' ブロックが閉じられていません（'ENDNOSKIP' がありません）。",
   "diag.ERA1706": "対応する 'NOSKIP' がない 'ENDNOSKIP' です。",
+  "diag.ERA1707": "関数 '@{0}' はどこからも呼び出されていません。",
   "diag.ERA1710": "'SELECTCASE' と最初の 'CASE'/'CASEELSE' の間に文を記述することはできません。",
   "diag.ERA1720": "'{0}' は 'TRYCALLLIST'/'TRYJUMPLIST'/'TRYGOTOLIST' ブロック内でのみ使用できます。",
   "diag.ERA1721": "'{0}' は 'PRINTDATA*' または 'STRDATA' ブロック内でのみ使用できます。",

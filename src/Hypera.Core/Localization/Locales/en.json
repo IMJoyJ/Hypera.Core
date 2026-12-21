@@ -256,6 +256,7 @@
   "diag.ERA1704": "Unclosed '{1}' block in function '@{0}' (missing 'CATCH'/'ENDCATCH').",
   "diag.ERA1705": "Unclosed 'NOSKIP' block in function '@{0}' (missing 'ENDNOSKIP').",
   "diag.ERA1706": "Unmatched 'ENDNOSKIP' without corresponding 'NOSKIP'.",
+  "diag.ERA1707": "Function '@{0}' is never called.",
   "diag.ERA1710": "Statements cannot appear between 'SELECTCASE' and the first 'CASE' or 'CASEELSE'.",
   "diag.ERA1720": "'{0}' can only appear inside a 'TRYCALLLIST'/'TRYJUMPLIST'/'TRYGOTOLIST' block.",
   "diag.ERA1721": "'{0}' can only appear inside a 'PRINTDATA*' or 'STRDATA' block.",

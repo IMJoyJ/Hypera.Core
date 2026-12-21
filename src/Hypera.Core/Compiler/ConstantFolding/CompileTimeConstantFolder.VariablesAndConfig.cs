@@ -356,6 +356,9 @@ public sealed partial class CompileTimeConstantFolder
             case ConfigCode.SystemIgnoreStringSet: value = comp.SystemIgnoreStringSet ? 1L : 0L; return true;
             case ConfigCode.ReduceArgumentOnLoad: value = (long)comp.ReduceArgumentOnLoad; return true;
             case ConfigCode.FunctionNotFoundWarning: value = (long)comp.FunctionNotFoundWarning; return true;
+            case ConfigCode.FunctionNotCalledWarning: value = (long)comp.FunctionNotCalledWarning; return true;
+            case ConfigCode.DisplayWarningLevel: value = comp.DisplayWarningLevel; return true;
+            case ConfigCode.WarnBackCompatibility: value = comp.WarnBackCompatibility ? 1L : 0L; return true;
             case ConfigCode.UseERD: value = comp.UseERD ? 1L : 0L; return true;
             case ConfigCode.VarsizeDimConfig: value = comp.VarsizeDimConfig ? 1L : 0L; return true;
             case ConfigCode.CheckDuplicateIdentifier: value = comp.CheckDuplicateIdentifier ? 1L : 0L; return true;
@@ -416,9 +419,14 @@ public sealed partial class CompileTimeConstantFolder
             case ConfigCode.TitleMenuString0: value = rep.TitleMenuString0; return true;
             case ConfigCode.TitleMenuString1: value = rep.TitleMenuString1; return true;
             case ConfigCode.TimeupLabel: value = rep.TimeupLabel; return true;
+            case ConfigCode.StainDefault: value = string.Join("/", rep.StainDefault); return true;
+            case ConfigCode.ExpLvDef: value = string.Join("/", rep.ExpLvDef); return true;
+            case ConfigCode.PalamLvDef: value = string.Join("/", rep.PalamLvDef); return true;
+            case ConfigCode.ValidExtension: value = string.Join(",", rt.ValidExtensions); return true;
             case ConfigCode.ReplaceContinuationBR: value = _symbols.Options.ReplaceContinuationBR; return true;
             case ConfigCode.ReduceArgumentOnLoad: value = _symbols.Options.ReduceArgumentOnLoad.ToString(); return true;
             case ConfigCode.FunctionNotFoundWarning: value = _symbols.Options.FunctionNotFoundWarning.ToString(); return true;
+            case ConfigCode.FunctionNotCalledWarning: value = _symbols.Options.FunctionNotCalledWarning.ToString(); return true;
         }
 
         object? raw = null;
@@ -436,6 +444,8 @@ public sealed partial class CompileTimeConstantFolder
             case string s: value = s; return true;
             case char c: value = c.ToString(); return true;
             case Enum e: value = e.ToString(); return true;
+            case IReadOnlyList<string> strList: value = string.Join(",", strList); return true;
+            case IReadOnlyList<long> longList: value = string.Join("/", longList); return true;
             default:
                 error = $"GETCONFIGS key '{key}' does not have a string value (use GETCONFIG)";
                 return false;

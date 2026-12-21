@@ -145,6 +145,8 @@ public sealed partial class CsvGameDataLoader
                     }
                     break;
                 case "DRAWLINE文字":
+                case "DRAWLINE字符":
+                case "DRAWLINE character":
                 case "DrawLineString":
                     if (val.Length > 0)
                     {
@@ -152,6 +154,8 @@ public sealed partial class CsvGameDataLoader
                     }
                     break;
                 case "BAR文字1":
+                case "BAR字符1":
+                case "BAR character 1":
                 case "BarChar1":
                     if (val.Length > 0)
                     {
@@ -159,6 +163,8 @@ public sealed partial class CsvGameDataLoader
                     }
                     break;
                 case "BAR文字2":
+                case "BAR字符2":
+                case "BAR character 2":
                 case "BarChar2":
                     if (val.Length > 0)
                     {
@@ -184,6 +190,8 @@ public sealed partial class CsvGameDataLoader
                     }
                     break;
                 case "汚れの初期値":
+                case "污垢初始值":
+                case "Default Stain":
                 case "StainDefault":
                     if (TryParseLongList(val, out long[] stains))
                     {
@@ -192,10 +200,13 @@ public sealed partial class CsvGameDataLoader
                     break;
                 case "時間切れ表示":
                 case "超时显示":
+                case "Time up message":
                 case "TimeupLabel":
                     cfg = cfg with { TimeupLabel = val };
                     break;
                 case "EXPLVの初期値":
+                case "EXPLV初始值":
+                case "Default EXPLV":
                 case "ExpLvDef":
                     if (TryParseLongList(val, out long[] expLv))
                     {
@@ -203,6 +214,8 @@ public sealed partial class CsvGameDataLoader
                     }
                     break;
                 case "PALAMLVの初期値":
+                case "PALAMLV初始值":
+                case "Default PALAMLV":
                 case "PalamLvDef":
                     if (TryParseLongList(val, out long[] palamLv))
                     {

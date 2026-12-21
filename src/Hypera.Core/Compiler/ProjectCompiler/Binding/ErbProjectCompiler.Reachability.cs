@@ -1,3 +1,5 @@
+using Hypera.Data;
+
 namespace Hypera.Compiler;
 
 public sealed partial class ErbProjectCompiler
@@ -6,7 +8,7 @@ public sealed partial class ErbProjectCompiler
         List<ParsedFunctionUnit> units,
         SymbolTable symbols)
     {
-        if (!_options.IgnoreUncalledFunction || units.Count == 0)
+        if ((!_options.IgnoreUncalledFunction && _options.FunctionNotCalledWarning == DisplayWarningFlag.IGNORE) || units.Count == 0)
         {
             return null;
         }

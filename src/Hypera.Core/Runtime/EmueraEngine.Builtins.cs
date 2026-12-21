@@ -340,6 +340,10 @@ public sealed partial class EmueraEngine
             case ConfigCode.TitleMenuString0: return rep.TitleMenuString0;
             case ConfigCode.TitleMenuString1: return rep.TitleMenuString1;
             case ConfigCode.TimeupLabel: return rep.TimeupLabel;
+            case ConfigCode.StainDefault: return string.Join("/", rep.StainDefault);
+            case ConfigCode.ExpLvDef: return string.Join("/", rep.ExpLvDef);
+            case ConfigCode.PalamLvDef: return string.Join("/", rep.PalamLvDef);
+            case ConfigCode.ValidExtension: return string.Join(",", Options.ValidExtensions);
             case ConfigCode.ReplaceContinuationBR: return Module.CompilerOptions.ReplaceContinuationBR;
             case ConfigCode.ReduceArgumentOnLoad: return Module.CompilerOptions.ReduceArgumentOnLoad.ToString();
             case ConfigCode.FunctionNotFoundWarning: return Module.CompilerOptions.FunctionNotFoundWarning.ToString();
@@ -360,6 +364,8 @@ public sealed partial class EmueraEngine
             string s => s,
             char c => c.ToString(),
             Enum e => e.ToString(),
+            IReadOnlyList<string> strList => string.Join(",", strList),
+            IReadOnlyList<long> longList => string.Join("/", longList),
             _ => string.Empty,
         };
     }

@@ -70,6 +70,9 @@ public sealed record CompilerOptions
     public ReduceArgumentOnLoadFlag ReduceArgumentOnLoad { get; init; } = ReduceArgumentOnLoadFlag.NO;
     public bool IgnoreUncalledFunction { get; init; } = true;
     public DisplayWarningFlag FunctionNotFoundWarning { get; init; } = DisplayWarningFlag.IGNORE;
+    public DisplayWarningFlag FunctionNotCalledWarning { get; init; } = DisplayWarningFlag.IGNORE;
+    public int DisplayWarningLevel { get; init; } = 1;
+    public bool WarnBackCompatibility { get; init; } = true;
     public bool AllowFunctionOverloading { get; init; } = true;
     public bool WarnFunctionOverloading { get; init; } = true;
     public bool WarnNormalFunctionOverloading { get; init; }

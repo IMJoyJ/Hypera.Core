@@ -1,6 +1,11 @@
 using System.Text;
+using Hypera.Bytecode;
+using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
+using Hypera.Diagnostics;
+using Hypera.Localization;
+using Hypera.Runtime;
 using Hypera.VirtualFs;
 using Xunit;
 
@@ -373,6 +378,299 @@ public sealed class ConfigAndCsvLoaderTests
             null);
 
         Assert.Equal(DisplayWarningFlag.DISPLAY, res.CompilerOptions.FunctionNotFoundWarning);
+    }
+
+    [Fact]
+    public void ConfigLoader_ValidExtension_SupportsThreeTierCascadeLocksMultilingualKeysAndSettingJsonFallback()
+    {
+        // 1. Default without config or setting.json is ["txt"]
+        ConfigLoadResult def = ConfigLoader.Default.LoadFromText(null, null, null);
+        Assert.Equal(["txt"], def.RuntimeOptions.ValidExtensions);
+
+        // 2. Three-tier cascade with JP / EN / ZH keys + normalization (case, leading dot, whitespace, dedup)
+        ConfigLoadResult cascaded = ConfigLoader.Default.LoadFromText(
+            "LOADTEXTとSAVETEXTで使える拡張子: .TXT , xml\n",
+            "Valid extensions for LOADTEXT and SAVETEXT: txt, .XML, CSV, xml\n",
+            null,
+            """{"ValidExtension": ["json"]}""");
+
+        // .config explicitly set ValidExtension -> wins over setting.json fallback
+        Assert.Equal(["txt", "xml", "csv"], cascaded.RuntimeOptions.ValidExtensions);
+        Assert.Equal(["txt", "xml", "csv"], Assert.IsType<string[]>(cascaded.RawValues[ConfigCode.ValidExtension]));
+
+        // 3. _fixed.config locks ValidExtension against user overrides
+        ConfigLoadResult locked = ConfigLoader.Default.LoadFromText(
+            "LOADTEXTとSAVETEXTで使える拡張子:txt,csv\n",
+            "LOADTEXT与SAVETEXT可用扩展名:txt,csv,xml\n",
+            "LOADTEXTとSAVETEXTで使える拡張子:txt,xml\n");
+
+        Assert.Equal(["txt", "xml"], locked.RuntimeOptions.ValidExtensions);
+        Assert.Contains(ConfigCode.ValidExtension, locked.FixedKeys);
+
+        ConfigLoadResult afterOverride = ConfigLoader.Default.ApplyUserOverride(
+            locked,
+            "Valid extensions for LOADTEXT and SAVETEXT:txt,json\n");
+        Assert.Equal(["txt", "xml"], afterOverride.RuntimeOptions.ValidExtensions);
+
+        // 4. setting.json fallback applies when .config does not explicitly set ValidExtension
+        ConfigLoadResult jsonFallback = ConfigLoader.Default.LoadFromText(
+            "ウィンドウ幅:900\n",
+            null,
+            null,
+            """{"ValidExtensions": [".TXT", "XML", "txt"]}""");
+        Assert.Equal(["txt", "xml"], jsonFallback.RuntimeOptions.ValidExtensions);
+        Assert.Equal(["txt", "xml"], Assert.IsType<string[]>(jsonFallback.RawValues[ConfigCode.ValidExtension]));
+
+        // 5. Incremental user override updates ValidExtension when not locked
+        ConfigLoadResult updated = ConfigLoader.Default.ApplyUserOverride(
+            jsonFallback,
+            "LOADTEXT与SAVETEXT可用扩展名: txt, csv, dat\n");
+        Assert.Equal(["txt", "csv", "dat"], updated.RuntimeOptions.ValidExtensions);
+    }
+
+    [Fact]
+    public void ConfigLoader_ValidExtension_EndToEnd_AllowsSaveLoadTextAndGetConfigS()
+    {
+        using var hepStream = new MemoryStream();
+        HepPackageWriter.PackEntries(
+            [
+                ("csv/_default.config", Utf8("LOADTEXTとSAVETEXTで使える拡張子:txt,xml\n")),
+                ("erb/MAIN.ERB", Utf8("""
+                    @SYSTEM_TITLE
+                    #DIMS CONST COMPILE_EXTS = GETCONFIGS("LOADTEXTとSAVETEXTで使える拡張子")
+                    RESULTS:0 '= COMPILE_EXTS
+                    RESULTS:1 '= GETCONFIGS("Valid extensions for LOADTEXT and SAVETEXT")
+                    RESULTS:2 '= GETCONFIGS("LOADTEXT与SAVETEXT可用扩展名")
+                    SAVETEXT "hello-xml", "custom.xml", 1, 1
+                    RESULTS:3 '= LOADTEXT("custom.xml", 1, 1)
+                    QUIT
+                    """)),
+            ],
+            hepStream);
+        hepStream.Position = 0;
+        using var vfs = new HepArchiveVfs(hepStream, "valid_ext.hep");
+
+        ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
+        Assert.Equal(["txt", "xml"], config.RuntimeOptions.ValidExtensions);
+
+        GameData gameData = CsvGameDataLoader.Default.Load(vfs, config.CompilerOptions);
+        CompilerExternalContext ext = CompilerExternalContext.FromGameData(gameData, config.CompilerOptions.IgnoreCase);
+        BytecodeModule module = new ErbProjectCompiler(config.CompilerOptions, ext, config, gameData)
+            .CompileProject(vfs, throwOnError: true).Module;
+
+        using var engine = new EmueraEngine(module, vfs, config.RuntimeOptions);
+        engine.ConfigureConfigValues(config.RawValues);
+        engine.ApplyGameData(gameData);
+        engine.PushEntryFrame(module.Functions.First(static f => f.Name.Equals("SYSTEM_TITLE", StringComparison.OrdinalIgnoreCase)));
+
+        while (engine.Step() == EngineStepStatus.Yielded) { }
+
+        Assert.Equal("txt,xml", engine.FastVariables!.GetStr("RESULTS", 0));
+        Assert.Equal("txt,xml", engine.FastVariables.GetStr("RESULTS", 1));
+        Assert.Equal("txt,xml", engine.FastVariables.GetStr("RESULTS", 2));
+        Assert.Equal("hello-xml", engine.FastVariables.GetStr("RESULTS", 3));
+    }
+
+    [Fact]
+    public void ConfigLoader_OfficialEmEeItemsAndLegacyKeys_All125ConfigCodesComplete()
+    {
+        ConfigCode[] allCodes = Enum.GetValues<ConfigCode>();
+        Assert.Equal(125, allCodes.Length);
+
+        IReadOnlyDictionary<ConfigCode, object> defaults = ConfigLoader.CreateDefaultConfigValues();
+        foreach (ConfigCode code in allCodes)
+        {
+            Assert.True(defaults.ContainsKey(code), $"Missing default value for ConfigCode.{code}");
+            Assert.True(ConfigLoader.TryResolveConfigCode(code.ToString(), out ConfigCode resolved), $"Missing enum name mapping for ConfigCode.{code}");
+            Assert.Equal(code, resolved);
+        }
+
+        // Official EM+EE missing items + official EN fixes + legacy 1824 + Chinese aliases
+        (string Key, ConfigCode Expected)[] checks =
+        [
+            ("LOADTEXTとSAVETEXTで使える拡張子", ConfigCode.ValidExtension),
+            ("Valid extensions for LOADTEXT and SAVETEXT", ConfigCode.ValidExtension),
+            ("LOADTEXT与SAVETEXT可用扩展名", ConfigCode.ValidExtension),
+            ("ポップアップの背景色", ConfigCode.RikaiColorBack),
+            ("Rikai- Back Color", ConfigCode.RikaiColorBack),
+            ("Rikai弹窗背景色", ConfigCode.RikaiColorBack),
+            ("ポップアップの文字色", ConfigCode.RikaiColorText),
+            ("Rikai- Text Color", ConfigCode.RikaiColorText),
+            ("Rikai弹窗文字色", ConfigCode.RikaiColorText),
+            ("イメージバッファを使用する", ConfigCode.UseImageBuffer),
+            ("イメージバッファを使用", ConfigCode.UseImageBuffer),
+            ("Use image buffer", ConfigCode.UseImageBuffer),
+            ("使用图像缓冲区", ConfigCode.UseImageBuffer),
+            ("汚れの初期値", ConfigCode.StainDefault),
+            ("Default Stain", ConfigCode.StainDefault),
+            ("污垢初始值", ConfigCode.StainDefault),
+            ("EXPLVの初期値", ConfigCode.ExpLvDef),
+            ("Default EXPLV", ConfigCode.ExpLvDef),
+            ("EXPLV初始值", ConfigCode.ExpLvDef),
+            ("PALAMLVの初期値", ConfigCode.PalamLvDef),
+            ("Default PALAMLV", ConfigCode.PalamLvDef),
+            ("PALAMLV初始值", ConfigCode.PalamLvDef),
+            ("History log color", ConfigCode.LogColor),
+            ("History text color", ConfigCode.LogColor),
+            ("Plugin available warning", ConfigCode.PluginAvailableWarn),
+            ("If available pllugins, Show warning", ConfigCode.PluginAvailableWarn),
+            ("外部插件可用时显示警告", ConfigCode.PluginAvailableWarn),
+            ("セーブデータをUTF-8で保存する", ConfigCode.SystemSaveInUTF8),
+            ("以UTF-8格式保存存档", ConfigCode.SystemSaveInUTF8),
+            ("Use UTF-8 for save data", ConfigCode.SystemSaveInUTF8),
+            ("禁止UPDATECHECK", ConfigCode.ForbidUpdateCheck),
+            ("启用ERD功能", ConfigCode.UseERD),
+            ("启用Ctrl-Z撤销功能", ConfigCode.Ctrl_Z_Enabled),
+            ("DRAWLINE字符", ConfigCode.DrawLineString),
+            ("BAR字符1", ConfigCode.BarChar1),
+            ("BAR字符2", ConfigCode.BarChar2),
+            ("Emuera显示语言", ConfigCode.EmueraLang),
+            ("Emuera图标路径", ConfigCode.EmueraIcon),
+        ];
+
+        foreach ((string key, ConfigCode expected) in checks)
+        {
+            Assert.True(ConfigLoader.TryResolveKey(key, out ConfigCode actual), $"Key '{key}' did not resolve.");
+            Assert.Equal(expected, actual);
+        }
+
+        // Parse values for newly added config items
+        string cfg = """
+            Rikai- Back Color:10,20,30
+            Rikai- Text Color:240,245,250
+            イメージバッファを使用:NO
+            セーブデータをUTF-8で保存する:NO
+            汚れの初期値:0/1/2/3/4
+            Default EXPLV:0/5/25/100
+            PALAMLV初始值:0,50,200
+            History log color:100,110,120
+            """;
+        ConfigLoadResult parsed = ConfigLoader.Default.LoadFromText(null, cfg, null);
+        Assert.Equal(0x0A141EFFu, Assert.IsType<uint>(parsed.RawValues[ConfigCode.RikaiColorBack]));
+        Assert.Equal(0xF0F5FAFFu, Assert.IsType<uint>(parsed.RawValues[ConfigCode.RikaiColorText]));
+        Assert.False(Assert.IsType<bool>(parsed.RawValues[ConfigCode.UseImageBuffer]));
+        Assert.False(Assert.IsType<bool>(parsed.RawValues[ConfigCode.SystemSaveInUTF8]));
+        Assert.Equal([0L, 1L, 2L, 3L, 4L], Assert.IsType<long[]>(parsed.RawValues[ConfigCode.StainDefault]));
+        Assert.Equal([0L, 5L, 25L, 100L], Assert.IsType<long[]>(parsed.RawValues[ConfigCode.ExpLvDef]));
+        Assert.Equal([0L, 50L, 200L], Assert.IsType<long[]>(parsed.RawValues[ConfigCode.PalamLvDef]));
+        Assert.Equal(0x646E78FFu, parsed.RuntimeOptions.LogColorRgba);
+    }
+
+    [Fact]
+    public void ReplaceConfigArrayItems_GetConfigS_ConsistentAcrossCompileAndRuntime()
+    {
+        using var hepStream = new MemoryStream();
+        HepPackageWriter.PackEntries(
+            [
+                ("csv/_Replace.csv", Utf8("""
+                    Default Stain,0/2/4/8
+                    EXPLV初始值,0/10/50
+                    PALAMLVの初期値,0/100/500
+                    """)),
+                ("erb/MAIN.ERB", Utf8("""
+                    @SYSTEM_TITLE
+                    #DIMS CONST C_STAIN = GETCONFIGS("汚れの初期値")
+                    #DIMS CONST C_EXPLV = GETCONFIGS("Default EXPLV")
+                    #DIMS CONST C_PALAM = GETCONFIGS("PALAMLV初始值")
+                    RESULTS:0 '= C_STAIN
+                    RESULTS:1 '= C_EXPLV
+                    RESULTS:2 '= C_PALAM
+                    RESULTS:3 '= GETCONFIGS("Default Stain")
+                    RESULTS:4 '= GETCONFIGS("EXPLVの初期値")
+                    RESULTS:5 '= GETCONFIGS("Default PALAMLV")
+                    QUIT
+                    """)),
+            ],
+            hepStream);
+        hepStream.Position = 0;
+        using var vfs = new HepArchiveVfs(hepStream, "replace_arrays.hep");
+
+        ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
+        GameData gameData = CsvGameDataLoader.Default.Load(vfs, config.CompilerOptions);
+        CompilerExternalContext ext = CompilerExternalContext.FromGameData(gameData, config.CompilerOptions.IgnoreCase);
+        BytecodeModule module = new ErbProjectCompiler(config.CompilerOptions, ext, config, gameData)
+            .CompileProject(vfs, throwOnError: true).Module;
+
+        using var engine = new EmueraEngine(module, vfs, config.RuntimeOptions);
+        engine.ConfigureConfigValues(config.RawValues);
+        engine.ApplyGameData(gameData);
+        engine.PushEntryFrame(module.Functions.First(static f => f.Name.Equals("SYSTEM_TITLE", StringComparison.OrdinalIgnoreCase)));
+
+        while (engine.Step() == EngineStepStatus.Yielded) { }
+
+        Assert.Equal("0/2/4/8", engine.FastVariables!.GetStr("RESULTS", 0));
+        Assert.Equal("0/10/50", engine.FastVariables.GetStr("RESULTS", 1));
+        Assert.Equal("0/100/500", engine.FastVariables.GetStr("RESULTS", 2));
+        Assert.Equal("0/2/4/8", engine.FastVariables.GetStr("RESULTS", 3));
+        Assert.Equal("0/10/50", engine.FastVariables.GetStr("RESULTS", 4));
+        Assert.Equal("0/100/500", engine.FastVariables.GetStr("RESULTS", 5));
+    }
+
+    [Fact]
+    public void CompilerWarningConfigOptions_FunctionNotCalled_WarnBackCompatibility_AndDisplayWarningLevel()
+    {
+        using var hepStream = new MemoryStream();
+        HepPackageWriter.PackEntries(
+            [
+                ("erb/MAIN.ERB", Utf8("""
+                    @SYSTEM_TITLE
+                    FLAG:0 == 1
+                    CALL USED_HELPER
+                    QUIT
+
+                    @USED_HELPER
+                    RETURN
+
+                    @DEAD_ONE
+                    RETURN
+
+                    @DEAD_TWO
+                    RETURN
+                    """)),
+            ],
+            hepStream);
+        hepStream.Position = 0;
+        using var vfs = new HepArchiveVfs(hepStream, "warnings.hep");
+        GameData gameData = CsvGameDataLoader.Default.Load(vfs, CompilerOptions.Default);
+        CompilerExternalContext ext = CompilerExternalContext.FromGameData(gameData, ignoreCase: true);
+
+        // 1. Default: FunctionNotCalledWarning=IGNORE, WarnBackCompatibility=true, DisplayWarningLevel=1
+        var defaultRes = new ErbProjectCompiler(CompilerOptions.Default, ext, null, gameData).CompileProject(vfs, throwOnError: true);
+        var defaultList = defaultRes.Diagnostics;
+        Assert.Contains(defaultList, d => d.Code == "ERA1555");
+        Assert.DoesNotContain(defaultList, d => d.Code == "ERA1707");
+
+        // 2. FunctionNotCalledWarning=DISPLAY emits ERA1707 for every uncalled non-system function + localized template
+        ConfigLoadResult displayCfg = ConfigLoader.Default.LoadFromText(
+            "関数が呼び出されなかった警告の扱い:DISPLAY\neramaker互換性に関する警告を表示する:NO\n",
+            null,
+            null);
+        Assert.Equal(DisplayWarningFlag.DISPLAY, displayCfg.CompilerOptions.FunctionNotCalledWarning);
+        Assert.False(displayCfg.CompilerOptions.WarnBackCompatibility);
+
+        var displayRes = new ErbProjectCompiler(displayCfg.CompilerOptions, ext, displayCfg, gameData).CompileProject(vfs, throwOnError: true);
+        var displayList = displayRes.Diagnostics;
+        Assert.DoesNotContain(displayList, d => d.Code == "ERA1555");
+        var uncalledDiags = displayList.Where(static d => d.Code == "ERA1707").ToArray();
+        Assert.Equal(2, uncalledDiags.Length);
+        var localizer = new HyperaLocalizer(loadBuiltIn: true);
+        Assert.Contains("DEAD_ONE", uncalledDiags[0].FormatMessage(localizer, "zh-CN"), StringComparison.Ordinal);
+        Assert.Contains("DEAD_ONE", uncalledDiags[0].FormatMessage(localizer, "ja"), StringComparison.Ordinal);
+        Assert.Contains("DEAD_ONE", uncalledDiags[0].FormatMessage(localizer, "en"), StringComparison.Ordinal);
+
+        // 3. FunctionNotCalledWarning=ONCE reports at most once per file
+        ConfigLoadResult onceCfg = ConfigLoader.Default.LoadFromText("Function not called warning:ONCE\n", null, null);
+        var onceRes = new ErbProjectCompiler(onceCfg.CompilerOptions, ext, onceCfg, gameData).CompileProject(vfs, throwOnError: true);
+        Assert.Single(onceRes.Diagnostics, d => d.Code == "ERA1707");
+
+        // 4. DisplayWarningLevel=3 suppresses compiler warnings
+        ConfigLoadResult silentCfg = ConfigLoader.Default.LoadFromText(
+            "表示する最低警告レベル:3\n関数が呼び出されなかった警告の扱い:DISPLAY\n",
+            null,
+            null);
+        Assert.Equal(3, silentCfg.CompilerOptions.DisplayWarningLevel);
+        var silentRes = new ErbProjectCompiler(silentCfg.CompilerOptions, ext, silentCfg, gameData).CompileProject(vfs, throwOnError: true);
+        Assert.DoesNotContain(silentRes.Diagnostics, d => d.Severity == DiagnosticSeverity.Warning);
     }
 
     private static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);

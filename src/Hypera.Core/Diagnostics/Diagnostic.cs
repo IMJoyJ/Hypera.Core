@@ -203,6 +203,24 @@ public sealed class DiagnosticBag
         }
     }
 
+    /// <summary>
+    /// Removes all <see cref="DiagnosticSeverity.Warning"/> entries while preserving errors and informational diagnostics
+    /// (used when <c>DisplayWarningLevel &gt;= 3</c>).
+    /// </summary>
+    public void RemoveWarnings()
+    {
+        lock (_sync)
+        {
+            if (_warningCount == 0)
+            {
+                return;
+            }
+
+            _items.RemoveAll(static d => d.Severity == DiagnosticSeverity.Warning);
+            _warningCount = 0;
+        }
+    }
+
     public void ThrowIfErrors()
     {
         if (HasErrors)
