@@ -1,7 +1,6 @@
 using Hypera.Localization;
 using Hypera.Audio;
 using Hypera.Bytecode;
-using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Plugins;
 using Hypera.Rendering;

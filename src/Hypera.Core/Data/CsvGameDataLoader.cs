@@ -191,6 +191,9 @@ public sealed partial class CsvGameDataLoader
     public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions, DiagnosticBag? diagnostics) =>
         Load(vfs, compilerOptions, diagnostics, gameVariables: null);
 
+    /// <param name="vfs">The files of the game.</param>
+    /// <param name="compilerOptions">The game's compiler options; null for the defaults.</param>
+    /// <param name="diagnostics">Where findings go; null to drop them.</param>
     /// <param name="gameVariables">
     /// The global variables that a compiled game says are its own. Their files are the game's, also when this
     /// engine has a built-in of the same name.

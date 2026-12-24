@@ -316,7 +316,7 @@ public enum BuiltinInstructionKind : ushort
     TONEINPUTNF = 307,
     TONEINPUTSNF = 308,
 
-    // Plugin rendering and audio primitives: numbers reserved, not implemented yet.
+    // Plugin rendering and audio primitives.
     HPR_OVERLAY = 309,
     HPR_TEXT_OUTLINE = 310,
     HPR_TEXT_BGCOLOR = 311,

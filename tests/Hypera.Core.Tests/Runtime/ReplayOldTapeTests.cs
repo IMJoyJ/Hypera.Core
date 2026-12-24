@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using Hypera.Persistence.Replay;
 using Hypera.Runtime;
 using Hypera.Runtime.Replay;
@@ -38,6 +39,23 @@ public sealed class ReplayOldTapeTests
         using var player = new ReplayPlayer(host.Engine, tape);
         return player.RunToEnd();
     }
+
+    [Theory]
+    [InlineData(1, "{\"compilerOptions\":{}}", null)]
+    [InlineData(2, "{\"compilerOptions\":{}}", null)]
+    [InlineData(1, "{\"compilerOptions\":{},\"engineProtocolVersion\":\"4.2.0\"}", "4.2.0")]
+    [InlineData(2, "{\"compilerOptions\":{},\"engineProtocolVersion\":\"4.2.0\"}", "4.2.0")]
+    public void ATape_KeepsTheVersionItSays_AndIsGivenNone(int format, string header, string? version)
+    {
+        byte[] json = Encoding.UTF8.GetBytes(header);
+        byte[] file = [.. "HREP"u8, (byte)format, 0, 0, 0, (byte)json.Length, 0, 0, 0, .. json];
+
+        Assert.Equal(version, ReplayCodec.PeekHeader(file).EngineProtocolVersion);
+    }
+
+    [Fact]
+    public void AHeaderBuiltByThisEngine_IsOfProtocolSix() =>
+        Assert.Equal("6.0.0", new ReplayHeader().EngineProtocolVersion);
 
     [Fact]
     public void ATapeOfTheCurrentFormat_FromAnotherCompilation_IsRefusedInWords()

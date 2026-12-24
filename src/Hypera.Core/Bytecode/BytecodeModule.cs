@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Hypera.Configuration;
 using Hypera.Diagnostics;
 
@@ -141,6 +142,7 @@ public enum EventDirectiveFlags : byte
     Single = 1 << 3, // #SINGLE
 }
 
+[method: JsonConstructor]
 public sealed record VariableSlotDescriptor(
     int SlotId,
     string Name,
@@ -157,6 +159,60 @@ public sealed record VariableSlotDescriptor(
 {
     /// <summary>Set by the linker for a plugin's variable; <see langword="null"/> for the game's and the engine's.</summary>
     internal Plugins.PluginUnit? Owner { get; init; }
+
+    public VariableSlotDescriptor(
+        int SlotId,
+        string Name,
+        VariableValueKind ValueKind,
+        VariableScopeKind Scope,
+        ImmutableArray<int> Dimensions,
+        bool IsCharaData,
+        bool IsSavedata,
+        bool IsGlobal,
+        bool IsConst,
+        ImmutableArray<long> DefaultIntValues,
+        ImmutableArray<string> DefaultStrValues)
+        : this(
+            SlotId,
+            Name,
+            ValueKind,
+            Scope,
+            Dimensions,
+            IsCharaData,
+            IsSavedata,
+            IsGlobal,
+            IsConst,
+            DefaultIntValues,
+            DefaultStrValues,
+            IsGameDefined: false)
+    {
+    }
+
+    public void Deconstruct(
+        out int SlotId,
+        out string Name,
+        out VariableValueKind ValueKind,
+        out VariableScopeKind Scope,
+        out ImmutableArray<int> Dimensions,
+        out bool IsCharaData,
+        out bool IsSavedata,
+        out bool IsGlobal,
+        out bool IsConst,
+        out ImmutableArray<long> DefaultIntValues,
+        out ImmutableArray<string> DefaultStrValues)
+    {
+        SlotId = this.SlotId;
+        Name = this.Name;
+        ValueKind = this.ValueKind;
+        Scope = this.Scope;
+        Dimensions = this.Dimensions;
+        IsCharaData = this.IsCharaData;
+        IsSavedata = this.IsSavedata;
+        IsGlobal = this.IsGlobal;
+        IsConst = this.IsConst;
+        DefaultIntValues = this.DefaultIntValues;
+        DefaultStrValues = this.DefaultStrValues;
+    }
 }
 
 /// <summary>

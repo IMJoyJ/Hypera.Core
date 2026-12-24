@@ -287,7 +287,7 @@ public sealed class ReplayRecorder : IDisposable
             return plus > 0 ? info.InformationalVersion[..plus] : info.InformationalVersion;
         }
 
-        return typeof(ReplayRecorder).Assembly.GetName().Version?.ToString(3) ?? "4.2.0";
+        return typeof(ReplayRecorder).Assembly.GetName().Version?.ToString(3) ?? ReplayHeader.CurrentEngineProtocolVersion;
     }
 
     private sealed class RecordingBoundary : INondeterministicBoundary

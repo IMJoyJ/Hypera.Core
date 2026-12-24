@@ -48,6 +48,79 @@ public sealed class SharedFontTests
         Assert.Equal(0, SharedFontData.UsersOf(font));
     }
 
+    private static void Continue(EmueraEngine engine)
+    {
+        engine.SubmitInput(new InputResponse(engine.PendingInputRequest!.GenerationId, IntValue: 0));
+        engine.Step();
+        Assert.Equal(EngineStepStatus.WaitingInput, engine.Status);
+    }
+
+    private static (string Layout, byte[] Picture) Shown(EmueraEngine engine)
+    {
+        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
+        using var compositor = new SkiaFrameCompositor(engine.Fonts, engine.Glyphs);
+        using var bitmap = new SKBitmap(640, 200);
+        using var canvas = new SKCanvas(bitmap);
+        compositor.RenderScene(canvas, bitmap.Width, bitmap.Height, scene, engine.Graphics, engine.Sprites);
+        string layout = string.Join('\n', scene.VisibleLines.Select(line =>
+            string.Join(' ', line.Parts.Select(part => $"{part.Text}|{part.Width:R}"))));
+        return (layout, bitmap.GetPixelSpan().ToArray());
+    }
+
+    private static void FillGlyphCache()
+    {
+        using var bitmap = new SKBitmap(128, 128);
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint();
+        for (int size = 8; size < 72; size++)
+        {
+            using var font = new SKFont(SKTypeface.Default, size);
+            canvas.DrawText("Ag", 0, 80, SKTextAlign.Left, font, paint);
+        }
+    }
+
+    [Fact]
+    public void AnEngineThatEnds_LeavesTheFontAndTheGlyphCacheToTheOthers()
+    {
+        (MemoryTestVfs vfs, byte[] font) = GameWithItsOwnFont();
+        vfs.AddFile("ERB/SYSTEM.ERB", "@SYSTEM_TITLE\nSETFONT \"shipped\"\nPRINTL Hello\nINPUT\nPRINTL Quartz \u6F22\u5B57 0123\nINPUT\n");
+        using EmueraEngine first = Start(vfs);
+        using EmueraEngine second = Start(vfs);
+        Continue(first);
+        (string layout, byte[] picture) = Shown(first);
+        FillGlyphCache();
+        int cached = SKGraphics.GetFontCacheCountUsed();
+
+        first.Dispose();
+        first.Dispose();
+
+        Assert.Equal(2, SharedFontData.UsersOf(font));
+        Assert.True(SKGraphics.GetFontCacheCountUsed() >= cached);
+        Continue(second);
+        (string Layout, byte[] Picture) after = Shown(second);
+        Assert.Equal(layout, after.Layout);
+        Assert.Equal(picture, after.Picture);
+
+        cached = SKGraphics.GetFontCacheCountUsed();
+        second.Dispose();
+
+        Assert.Equal(0, SharedFontData.UsersOf(font));
+        Assert.True(SKGraphics.GetFontCacheCountUsed() < cached / 2);
+    }
+
+    [Fact]
+    public void Release_IsTrueOnlyForTheCallThatFreesTheData()
+    {
+        byte[] bytes = Guid.NewGuid().ToByteArray();
+        SharedFontData held = SharedFontData.Acquire(bytes);
+        Assert.Same(held, SharedFontData.Acquire(bytes));
+
+        Assert.False(held.Release());
+        Assert.True(held.Release());
+        Assert.False(held.Release());
+        Assert.Equal(0, SharedFontData.UsersOf(bytes));
+    }
+
     [Fact]
     public void LoadThatIsCancelledAfterTheEngineWasBuilt_GivesItsFontsBack()
     {
@@ -74,7 +147,6 @@ public sealed class SharedFontTests
         }
     }
 
-    // With its own font, each engine that ends here also purges Skia's glyph cache under the others.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

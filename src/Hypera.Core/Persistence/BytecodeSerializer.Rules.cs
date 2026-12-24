@@ -20,7 +20,7 @@ public static partial class BytecodeSerializer
 
     // The engine's own variables that it writes by itself, with the kind it writes. A game's variable of the same
     // name is not one of them.
-    private static readonly FrozenDictionary<string, VariableValueKind> EngineWrittenVariables = new[]
+    internal static readonly FrozenDictionary<string, VariableValueKind> EngineWrittenVariables = new[]
     {
         (VariableValueKind.Int, "RESULT COUNT TARGET MASTER ASSI PLAYER ASSIPLAY SELECTCOM NEXTCOM PREVCOM BOUGHT MONEY DAY TIME "
             + "FLAG TFLAG ITEM ITEMSALES ITEMPRICE NOITEM UP DOWN LOSEBASE PALAMLV EXPLV PBAND EJAC RANDDATA GLOBAL"),
@@ -30,7 +30,7 @@ public static partial class BytecodeSerializer
         .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     // Those that are written as soon as a game is loaded, so that they must not be constants either.
-    private static readonly FrozenSet<string> WrittenOnLoad = new[]
+    internal static readonly FrozenSet<string> WrittenOnLoad = new[]
     {
         "ASSI", "TARGET", "MASTER", "PLAYER", "NEXTCOM", "PREVCOM", "PBAND", "EJAC", "PALAMLV", "EXPLV", "RESULT", "COUNT",
         "NOITEM",
@@ -49,9 +49,7 @@ public static partial class BytecodeSerializer
             Array.ConvertAll(args, static a => Convert.ToString(a, System.Globalization.CultureInfo.InvariantCulture)!));
 
         long characterElements = 0;
-        IEnumerable<VariableSlotDescriptor> variables = (module.StaticVariables.IsDefault ? [] : module.StaticVariables)
-            .Concat((module.Functions.IsDefault ? [] : module.Functions)
-                .SelectMany(static f => f.LocalVariables.IsDefault ? [] : f.LocalVariables));
+        IEnumerable<VariableSlotDescriptor> variables = AuthorVariables(module);
         foreach (VariableSlotDescriptor v in variables)
         {
             double elements = 1;
@@ -88,23 +86,22 @@ public static partial class BytecodeSerializer
             }
         }
 
-        foreach (string text in (module.StringConstants.IsDefault ? [] : module.StringConstants)
-            .Concat((module.Functions.IsDefault ? [] : module.Functions).Select(static f => f.Name))
-            .Concat(variables.Select(static v => v.Name)))
+        foreach (string text in AuthorTexts(module))
         {
             if (text.Length > opts.MaxStringByteLength / 3 && Encoding.UTF8.GetByteCount(text) > opts.MaxStringByteLength)
             {
-                return Say("diag.heb.text_too_long", string.Concat(text.AsSpan(0, 60), "..."), opts.MaxStringByteLength);
+                return Say("diag.heb.text_too_long", string.Concat(text.AsSpan(0, Math.Min(60, text.Length)), "..."), opts.MaxStringByteLength);
             }
         }
 
         foreach ((string key, int count, int limit) in ((string, int, int)[])
         [
-            ("diag.heb.too_many_instructions", module.Instructions.Length, opts.MaxInstructionCount),
-            ("diag.heb.too_many_functions", module.Functions.Length, opts.MaxFunctionCount),
-            ("diag.heb.too_many_variables", module.StaticVariables.Length, opts.MaxStaticVariableCount),
-            ("diag.heb.too_many_constants", module.StringConstants.Length + module.IntConstants.Length, opts.MaxConstantCount),
-            ("diag.heb.too_many_macros", module.DefinedMacros.Length, opts.MaxDefinedMacroCount),
+            ("diag.heb.too_many_instructions", module.Instructions.IsDefault ? 0 : module.Instructions.Length, opts.MaxInstructionCount),
+            ("diag.heb.too_many_functions", module.Functions.IsDefault ? 0 : module.Functions.Length, opts.MaxFunctionCount),
+            ("diag.heb.too_many_variables", module.StaticVariables.IsDefault ? 0 : module.StaticVariables.Length, opts.MaxStaticVariableCount),
+            ("diag.heb.too_many_constants", module.StringConstants.IsDefault ? 0 : module.StringConstants.Length, opts.MaxConstantCount),
+            ("diag.heb.too_many_constants", module.IntConstants.IsDefault ? 0 : module.IntConstants.Length, opts.MaxConstantCount),
+            ("diag.heb.too_many_macros", module.DefinedMacros.IsDefault ? 0 : module.DefinedMacros.Length, opts.MaxDefinedMacroCount),
         ])
         {
             if (count > limit)
@@ -135,11 +132,21 @@ public static partial class BytecodeSerializer
         return null;
     }
 
+    private static IEnumerable<VariableSlotDescriptor> AuthorVariables(BytecodeModule module) =>
+        (module.StaticVariables.IsDefault ? [] : module.StaticVariables)
+            .Concat((module.Functions.IsDefault ? [] : module.Functions)
+                .SelectMany(static f => f.LocalVariables.IsDefault ? [] : f.LocalVariables));
+
+    private static IEnumerable<string> AuthorTexts(BytecodeModule module) =>
+        (module.StringConstants.IsDefault ? [] : module.StringConstants)
+            .Concat((module.Functions.IsDefault ? [] : module.Functions).Select(static f => f.Name))
+            .Concat(AuthorVariables(module).Select(static v => v.Name));
+
     private static void CheckContents(BytecodeModule module, BytecodeReadOptions opts)
     {
         CheckStaticVariables(module, opts);
-        CheckBuiltinNumbers(module.Instructions);
-        CheckFunctionBodies(module.Functions);
+        CheckBuiltinNumbers(module.Instructions.IsDefault ? [] : module.Instructions);
+        CheckFunctionBodies(module.Functions.IsDefault ? [] : module.Functions);
         CheckEventFlags(module);
         CheckMacros(module, opts);
     }
@@ -149,7 +156,7 @@ public static partial class BytecodeSerializer
     private static void CheckStaticVariables(BytecodeModule module, BytecodeReadOptions opts)
     {
         long characterElements = 0;
-        foreach (VariableSlotDescriptor v in module.StaticVariables)
+        foreach (VariableSlotDescriptor v in module.StaticVariables.IsDefault ? [] : module.StaticVariables)
         {
             if ((uint)v.SlotId >= (uint)opts.MaxStaticVariableCount)
             {
@@ -240,8 +247,8 @@ public static partial class BytecodeSerializer
     {
         const EventDirectiveFlags known =
             EventDirectiveFlags.Pri | EventDirectiveFlags.Later | EventDirectiveFlags.Only | EventDirectiveFlags.Single;
-        if (module.Functions.Any(static f => (f.EventFlags & ~known) != 0)
-            || module.EventGroups.Any(static g => !g.OrderedHandlers.IsDefault && g.OrderedHandlers.Any(static h => (h.Flags & ~known) != 0)))
+        if ((module.Functions.IsDefault ? [] : module.Functions).Any(static f => (f.EventFlags & ~known) != 0)
+            || (module.EventGroups.IsDefault ? [] : module.EventGroups).Any(static g => !g.OrderedHandlers.IsDefault && g.OrderedHandlers.Any(static h => (h.Flags & ~known) != 0)))
         {
             throw Invalid("unknown event handler flags.");
         }

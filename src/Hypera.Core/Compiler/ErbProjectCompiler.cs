@@ -69,6 +69,12 @@ public sealed partial class ErbProjectCompiler
         _gameDataOverride = gameData;
     }
 
+    public BytecodeReadOptions BytecodeLimits
+    {
+        get;
+        init => field = value ?? throw new ArgumentNullException(nameof(BytecodeLimits));
+    } = BytecodeReadOptions.Default;
+
     /// <summary>
     /// Compiles an entire Emuera game directory or VFS into a <see cref="BytecodeModule"/>.
     /// Throws <see cref="EmueraCompileException"/> if any syntax, binding, or type errors exist.
@@ -76,7 +82,14 @@ public sealed partial class ErbProjectCompiler
     public static BytecodeModule Compile(
         IVirtualFileSystem vfs,
         CompilerOptions? options = null,
-        CompilerExternalContext? external = null)
+        CompilerExternalContext? external = null) =>
+        Compile(vfs, options, external, bytecodeLimits: null);
+
+    public static BytecodeModule Compile(
+        IVirtualFileSystem vfs,
+        CompilerOptions? options,
+        CompilerExternalContext? external,
+        BytecodeReadOptions? bytecodeLimits)
     {
         ArgumentNullException.ThrowIfNull(vfs);
         ConfigLoadResult? loadedConfig = options is null ? ConfigLoader.Default.Load(vfs) : null;
@@ -85,7 +98,10 @@ public sealed partial class ErbProjectCompiler
         CompilerExternalContext resolvedExternal = external
             ?? CompilerExternalContext.FromGameData(loadedGameData!, resolvedOptions.IgnoreCase);
 
-        var compiler = new ErbProjectCompiler(resolvedOptions, resolvedExternal, loadedConfig, loadedGameData);
+        var compiler = new ErbProjectCompiler(resolvedOptions, resolvedExternal, loadedConfig, loadedGameData)
+        {
+            BytecodeLimits = bytecodeLimits ?? BytecodeReadOptions.Default,
+        };
         return compiler.CompileProject(vfs, throwOnError: true).Module;
     }
 
@@ -138,7 +154,7 @@ public sealed partial class ErbProjectCompiler
                 ? () => CsvGameDataLoader.Default.Load(vfs, _options)
                 : null,
             preloadedGameData: loadedGameData);
-        var erhCompiler = new ErhCompiler(symbols, lexer, exprParser, constantFolder);
+        var erhCompiler = new ErhCompiler(symbols, lexer, exprParser, constantFolder) { BytecodeLimits = BytecodeLimits };
         var moduleBuilder = new ModuleEmitBuilder(symbols);
 
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -356,7 +372,7 @@ public sealed partial class ErbProjectCompiler
             diagnostics.DowngradeErrorsFrom(0);
         }
 
-        ReportWhatNoFileHolds(parsedUnits, descriptorsById, symbols, diagnostics);
+        ReportWhatNoFileHolds(parsedUnits, descriptorsById, symbols, BytecodeLimits, diagnostics);
 
         if (_options.DisplayWarningLevel >= 3)
         {

@@ -43,6 +43,8 @@ public enum PluginBindingState : byte
 }
 
 /// <summary>What became of one enabled plugin.</summary>
+/// <param name="Id">The plugin's ID.</param>
+/// <param name="State">Whether it was linked, not needed or left out.</param>
 /// <param name="Serves">The instructions it runs, whether something names them or they came along with their group.</param>
 /// <param name="Notes">Why it was left out or passed over.</param>
 public sealed record PluginBinding(

@@ -24,6 +24,11 @@ public sealed class RegexCache
         _maxEntries = Math.Max(16, maxEntries);
     }
 
+    public RegexCache(int maxEntries)
+        : this(maxEntries, matchTimeout: null)
+    {
+    }
+
     public int CachedPatternCount => _cache.Count;
 
     /// <summary>

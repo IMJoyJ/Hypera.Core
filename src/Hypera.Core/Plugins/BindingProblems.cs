@@ -70,6 +70,9 @@ internal static class BindingProblems
                 [name, owner, written, offered, writer],
                 "diag.HPX2006.Plugin");
 
+    /// <param name="severity">How serious the finding is.</param>
+    /// <param name="name">The instruction that was offered.</param>
+    /// <param name="plugin">The plugin that offers it and did not get it.</param>
     /// <param name="off">What has to be switched off: the owner, then those that would get the instruction next.</param>
     public static Diagnostic DecidedEarlier(DiagnosticSeverity severity, string name, string plugin, string[] off) =>
         off.Length == 1

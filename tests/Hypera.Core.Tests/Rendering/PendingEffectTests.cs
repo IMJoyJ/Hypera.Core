@@ -54,6 +54,19 @@ public sealed class PendingEffectTests
         Assert.Equal(2, inner.OutlineWidth);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void AnEffectThatEndsInsideACharacter_LeavesItWhole(bool first, bool second)
+    {
+        VirtualConsoleBuffer console = Print([("x\uD83D", first, false), ("\uDE00y&am", second, false), ("p;z", first, false)]);
+        console.NewLine();
+        string[] texts = [.. console.CaptureScene().VisibleLines[^1].Parts.Select(p => p.Text!)];
+
+        Assert.Equal("x\uD83D\uDE00y&z", string.Concat(texts));
+        Assert.All(texts, text => Assert.False(char.IsHighSurrogate(text[^1]) || char.IsLowSurrogate(text[0])));
+    }
+
     [Fact]
     public void RandomPartsAreUnchangedOnceTheEffectsAreTakenAway()
     {

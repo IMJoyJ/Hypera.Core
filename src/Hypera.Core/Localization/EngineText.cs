@@ -27,6 +27,7 @@ internal static class EngineText
     /// <summary>Null stands for the default of the program, <see cref="HyperaLocalizer.CurrentLocale"/>.</summary>
     public static string? Language => _language;
 
+    /// <param name="language">The language to speak; null for the default of the program.</param>
     /// <param name="module">The code that runs, for the plugins whose names it holds.</param>
     public static Scope Use(string? language, BytecodeModule? module = null)
     {

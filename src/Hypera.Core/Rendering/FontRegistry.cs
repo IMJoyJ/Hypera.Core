@@ -688,19 +688,20 @@ public sealed class FontRegistry : IDisposable
         }
 
         _ownedTypefaces.Clear();
-        if (_fontData.Count > 0)
+        bool freed = false;
+        foreach (SharedFontData data in _fontData)
+        {
+            freed |= data.Release();
+        }
+
+        _fontData.Clear();
+        if (freed)
         {
             // Skia's process-wide glyph cache holds every typeface it drew or measured, and so its whole file,
             // long after Dispose: its limits count glyphs, not font files. What is purged is rebuilt on demand.
             SKGraphics.PurgeFontCache();
         }
 
-        foreach (SharedFontData data in _fontData)
-        {
-            data.Release();
-        }
-
-        _fontData.Clear();
         _customFamilies.Clear();
         _customTileFamilies.Clear();
         _systemTypefaces.Clear();

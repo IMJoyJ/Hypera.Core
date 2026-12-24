@@ -519,9 +519,10 @@ public static partial class HtmlPrintEngine
             int start = 0;
             if (!IsTag(token))
             {
-                foreach (int edge in spans.SelectMany(s => new[] { s.Start, s.End }))
+                for (int i = 0; i < spans.Count * 2; i++)
                 {
-                    int cut = edge - offset;
+                    HtmlEffectSpan span = spans[i / 2];
+                    int cut = (i % 2 == 0 ? span.Start : span.End) - offset;
                     if (cut <= start || cut >= token.Length)
                     {
                         continue;

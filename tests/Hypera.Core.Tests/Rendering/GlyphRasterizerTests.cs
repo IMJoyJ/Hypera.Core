@@ -4,6 +4,7 @@ using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Tests.Compiler;
 using SkiaSharp;
+using System.Globalization;
 using Xunit;
 
 namespace Hypera.Tests.Rendering;
@@ -122,6 +123,152 @@ public sealed class GlyphRasterizerTests
         using SKBitmap recent = Draw(glyphs, Character(19_999), SKColors.White);
         using SKBitmap old = Draw(glyphs, Character(0), SKColors.White);
         Assert.Equal(20_002, host.Runs.Count);
+    }
+
+    private static GlyphMeasurer WithEverythingMissing(FontRegistry fonts) =>
+        new(fonts) { Rasterizer = new BlockRasterizer(), TreatAsMissing = static _ => true };
+
+    [Theory]
+    [InlineData("\u2661", "\u2661", false)]
+    [InlineData("\u2665\uFE0F", "\u2665", false)]
+    [InlineData("\u266B", "\u266B", false)]
+    [InlineData("\u2022", "\u2022", false)]
+    [InlineData("\u2014", "\u2014", false)]
+    [InlineData("\u231A", "\u231A", false)]
+    [InlineData("\u2605", "\u2605", true)]
+    [InlineData("\u2606", "\u2606", true)]
+    [InlineData("\u266A", "\u266A", true)]
+    [InlineData("\u4E00", "\u4E00", true)]
+    [InlineData("\U0001F600", "\U0001F600", true)]
+    public void HostWidthAgreesWithStrlens(string text, string counted, bool wide)
+    {
+        using var fonts = new FontRegistry();
+        using GlyphMeasurer glyphs = WithEverythingMissing(fonts);
+        float full = glyphs.MeasureFullWidthAdvance(Size, "MS Gothic");
+
+        Assert.Equal(wide ? 2 : 1, EastAsianStringOps.GetStrlenS(counted));
+        Assert.Equal(wide ? full : full / 2, Width(glyphs, text));
+    }
+
+    [Fact]
+    public void EveryBmpCharacterOfTheHostTakesTheRoomThatStrlensCounts()
+    {
+        using var fonts = new FontRegistry();
+        using GlyphMeasurer glyphs = WithEverythingMissing(fonts);
+        float full = glyphs.MeasureFullWidthAdvance(Size, "MS Gothic");
+        var mismatches = new List<string>();
+        Span<char> one = stackalloc char[1];
+
+        for (int codePoint = 0x20; codePoint <= 0xFFFF; codePoint++)
+        {
+            one[0] = (char)codePoint;
+            bool noRoom = codePoint is >= 0x1160 and <= 0x11FF ||
+                char.GetUnicodeCategory(one[0]) is UnicodeCategory.NonSpacingMark
+                    or UnicodeCategory.EnclosingMark or UnicodeCategory.Format;
+            float expected = noRoom ? 0f
+                : GlyphMeasurer.IsBoxDrawingOrGeometricSymbol(codePoint) ? full
+                : EastAsianStringOps.GetStrlenS(one) * full / 2;
+            float actual = glyphs.MeasureTextWidth(one, Size, "MS Gothic");
+            if (actual != expected)
+            {
+                mismatches.Add($"U+{codePoint:X4}: {actual} instead of {expected}");
+            }
+        }
+
+        Assert.Empty(mismatches);
+    }
+
+    [Theory]
+    [InlineData("\u2500")]
+    [InlineData("\u2550")]
+    [InlineData("\u2550\u2550\u2550")]
+    public void BoxDrawingKeepsTheFullAdvanceWithAHost(string text)
+    {
+        using var fonts = new FontRegistry();
+        using var plain = new GlyphMeasurer(fonts);
+        using GlyphMeasurer hosted = WithEverythingMissing(fonts);
+        using var bitmap = new SKBitmap(100, 40);
+        using var canvas = new SKCanvas(bitmap);
+        float expected = text.Length * plain.MeasureFullWidthAdvance(Size, "MS Gothic");
+
+        Assert.Equal(1, EastAsianStringOps.GetStrlenS("\u2550"));
+        foreach (GlyphMeasurer glyphs in new[] { plain, hosted })
+        {
+            Assert.Equal(expected, glyphs.DrawText(canvas, text, 0, 0, Size, "MS Gothic", FontStyleFlags.Regular, SKColors.White));
+            Assert.Equal(expected, glyphs.MeasureTextWidth(text.AsSpan(), Size, "MS Gothic"));
+        }
+    }
+
+    private sealed class FixedRasterizer(GlyphMask mask) : IGlyphRasterizer
+    {
+        public int Calls { get; private set; }
+
+        public GlyphMask? Rasterize(GlyphRun run)
+        {
+            Calls++;
+            return mask;
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 4, 16)]
+    [InlineData(4, -4, 16)]
+    [InlineData(4, 4, null)]
+    [InlineData(4, 4, 15)]
+    [InlineData(int.MaxValue, int.MaxValue, 1)]
+    public void AMalformedMaskCountsAsNoPicture(int width, int height, int? length)
+    {
+        byte[] alpha = length is int count ? new byte[count] : null!;
+        var host = new FixedRasterizer(new GlyphMask(width, height, 0, 0, alpha));
+        using var fonts = new FontRegistry();
+        using var glyphs = new GlyphMeasurer(fonts) { Rasterizer = host };
+
+        using SKBitmap first = Draw(glyphs, Wide, SKColors.Red);
+        using SKBitmap second = Draw(glyphs, Wide, SKColors.Red);
+        using var unanswered = new GlyphMeasurer(fonts) { Rasterizer = new BlockRasterizer(answers: false) };
+        using SKBitmap box = Draw(unanswered, Wide, SKColors.Red);
+
+        Assert.Equal(1, host.Calls);
+        Assert.Contains(box.Pixels, p => p != SKColors.Black);
+        Assert.Equal(box.Pixels, first.Pixels);
+        Assert.Equal(box.Pixels, second.Pixels);
+    }
+
+    [Fact]
+    public void ChangingTheHostDropsWhatTheOneBeforeMeasuredAndDrew()
+    {
+        const string text = Wide + Half;
+        var first = new BlockRasterizer();
+        var second = new BlockRasterizer();
+        using var fonts = new FontRegistry();
+        using var glyphs = new GlyphMeasurer(fonts);
+        float plainWidth = Width(glyphs, text);
+        using SKBitmap plain = Draw(glyphs, text, SKColors.Red);
+        Assert.NotEqual(Size * 1.5f, plainWidth);
+
+        foreach (BlockRasterizer host in new[] { first, second })
+        {
+            glyphs.Rasterizer = host;
+            Assert.Equal(0, glyphs.GlyphMaskBytes);
+            Assert.Equal(Size * 1.5f, Width(glyphs, text));
+            using SKBitmap drawn = Draw(glyphs, text, SKColors.Red);
+            glyphs.Rasterizer = host;
+            using SKBitmap again = Draw(glyphs, text, SKColors.Red);
+
+            Assert.Single(host.Runs);
+            Assert.True(glyphs.GlyphMaskBytes > 0);
+            Assert.NotEqual(plain.Pixels, drawn.Pixels);
+            Assert.Equal(drawn.Pixels, again.Pixels);
+        }
+
+        glyphs.Rasterizer = null;
+        Assert.Equal(0, glyphs.GlyphMaskBytes);
+        Assert.Equal(plainWidth, Width(glyphs, text));
+        using SKBitmap restored = Draw(glyphs, text, SKColors.Red);
+        Assert.Equal(plain.Pixels, restored.Pixels);
+
+        glyphs.Dispose();
+        glyphs.Rasterizer = first;
     }
 
     [Fact]

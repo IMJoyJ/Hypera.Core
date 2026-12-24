@@ -7,6 +7,7 @@ namespace Hypera.Plugins;
 /// <summary>Writes a plugin as a single <c>.hpx</c> file: a <c>.hep</c> v2 container with deterministic bytes.</summary>
 public static class PluginPackageWriter
 {
+    /// <param name="package">The plugin to write.</param>
     /// <param name="builtAtUtc">The build time to record. Without one the file records none.</param>
     public static byte[] ToBytes(PluginPackage package, DateTimeOffset? builtAtUtc = null)
     {
@@ -33,10 +34,12 @@ public static class PluginPackageWriter
     /// <c>.hpx</c> file and every folder meant as a plugin has to be one that this engine can use, and no two may be
     /// the same file or plugin. The results tell what stands in the way.
     /// </summary>
+    /// <param name="gameDirectory">The directory of the game project.</param>
     /// <param name="include">
     /// False for a path the author leaves out, asked with <c>plugins/name.hpx</c> and, for folders, <c>plugins/name/</c>.
     /// What is left out is not looked at.
     /// </param>
+    /// <param name="builtAtUtc">The build time to record in each packed folder; null records none.</param>
     public static ShippedPlugins PackShipped(
         string gameDirectory,
         Func<string, bool>? include = null,

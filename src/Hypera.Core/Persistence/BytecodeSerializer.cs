@@ -60,11 +60,14 @@ public static partial class BytecodeSerializer
     private const int ArrayPoolSectionThresholdBytes = 1024 * 1024;
     private const int StreamReadChunkBytes = 2 * 1024 * 1024;
 
-    public static byte[] Serialize(BytecodeModule module)
+    public static byte[] Serialize(BytecodeModule module) =>
+        Serialize(module, options: null, roundTripVerify: true);
+
+    public static byte[] Serialize(BytecodeModule module, BytecodeReadOptions? options = null, bool roundTripVerify = true)
     {
         ArgumentNullException.ThrowIfNull(module);
         using var ms = new MemoryStream();
-        Serialize(module, ms);
+        Serialize(module, ms, options, roundTripVerify);
         return ms.ToArray();
     }
 
@@ -73,28 +76,82 @@ public static partial class BytecodeSerializer
     /// published that this Hypera would refuse to load.
     /// </summary>
     /// <exception cref="InvalidDataException">The module would be refused; nothing has been written.</exception>
-    public static void Serialize(BytecodeModule module, Stream output)
+    public static void Serialize(BytecodeModule module, Stream output) =>
+        Serialize(module, output, options: null, roundTripVerify: true);
+
+    public static void Serialize(
+        BytecodeModule module,
+        Stream output,
+        BytecodeReadOptions? options,
+        bool roundTripVerify = true)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(output);
         using var buffer = new MemoryStream();
         // A file that needs a feature can be written by whoever has it.
-        var options = new BytecodeReadOptions
+        BytecodeReadOptions checkedWith = (options ?? BytecodeReadOptions.Default) with
         {
             SupportedFeatures = (module.RequiredFeatures.IsDefault ? [] : module.RequiredFeatures).ToHashSet(StringComparer.Ordinal),
         };
+        ValidateReadOptions(checkedWith);
+        BytecodeReadOptions explainedWith = checkedWith;
         try
         {
             SerializeUnchecked(module, buffer);
-            Deserialize(new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length), options, verify: true);
+            if (roundTripVerify)
+            {
+                Deserialize(new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length), checkedWith, verify: true);
+            }
+            else
+            {
+                explainedWith = ApproveSoftLimits(module, checkedWith);
+                CheckContents(module, explainedWith);
+                if (RefusalForAuthor(module, explainedWith) is { } refusal)
+                {
+                    throw new InvalidDataException(refusal);
+                }
+            }
         }
         catch (Exception ex) when (ex is InvalidDataException or ResourceLimitExceededException)
         {
-            string reason = RefusalForAuthor(module, options) ?? ex.Message;
+            string reason = RefusalForAuthor(module, explainedWith) ?? ex.Message;
             throw new InvalidDataException(HyperaLocalizer.Default.Format("diag.heb.unwritable", null, null, reason), ex);
         }
 
         output.Write(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    private static BytecodeReadOptions ApproveSoftLimits(BytecodeModule module, BytecodeReadOptions options)
+    {
+        var state = new BytecodeReadState(Stream.Null, options);
+
+        void Approve(ResourceLimitKind kind, long actual, int limit, string unitLabel) => state.EnforceSoftLimit(
+            kind, actual, limit, unitLabel, $"Invalid .heb module: {actual} {unitLabel} exceed the soft limit {limit}.");
+
+        Approve(ResourceLimitKind.BytecodeInstructionCount,
+            module.Instructions.IsDefault ? 0 : module.Instructions.Length, options.MaxInstructionCount, "instructions");
+        Approve(ResourceLimitKind.BytecodeFunctionCount,
+            module.Functions.IsDefault ? 0 : module.Functions.Length, options.MaxFunctionCount, "functions");
+        Approve(ResourceLimitKind.BytecodeIntConstantCount,
+            module.IntConstants.IsDefault ? 0 : module.IntConstants.Length, options.MaxConstantCount, "int constants");
+        Approve(ResourceLimitKind.BytecodeStringConstantCount,
+            module.StringConstants.IsDefault ? 0 : module.StringConstants.Length, options.MaxConstantCount, "string constants");
+        Approve(ResourceLimitKind.BytecodeStaticVariableCount,
+            module.StaticVariables.IsDefault ? 0 : module.StaticVariables.Length, options.MaxStaticVariableCount, "static variables");
+        Approve(ResourceLimitKind.BytecodeDefinedMacroCount,
+            module.DefinedMacros.IsDefault ? 0 : module.DefinedMacros.Length, options.MaxDefinedMacroCount, "macros");
+
+        int longest = 0;
+        foreach (string text in AuthorTexts(module))
+        {
+            if (text.Length > options.MaxStringByteLength / 3)
+            {
+                longest = Math.Max(longest, Encoding.UTF8.GetByteCount(text));
+            }
+        }
+
+        Approve(ResourceLimitKind.BytecodeStringByteLength, longest, options.MaxStringByteLength, "bytes");
+        return state.BuildEffectiveVerifyOptions();
     }
 
     internal static byte[] SerializeUnchecked(BytecodeModule module)
@@ -964,6 +1021,12 @@ public static partial class BytecodeSerializer
             || opts.MaxVariableTotalElements <= 0
             || opts.MaxDefaultValueCount < 0
             || opts.MaxDefinedMacroCount < 0
+            || opts.MaxMacroBodyLength < 0
+            || opts.MaxMacroTextLength < 0
+            || opts.MaxCharacterVariableElements < 0
+            || opts.MaxElementsPerCharacter < 0
+            || opts.MaxScopedNameTextLength < 0
+            || opts.MaxStaticLocalReferenceCount < 0
             || opts.MaxSourceFileCount < 0
             || opts.MaxSourceMapRunCount < 0
             || opts.MaxLongListCount < 0

@@ -83,13 +83,13 @@ internal sealed class SharedFontData
         }
     }
 
-    public void Release()
+    public bool Release()
     {
         lock (s_sync)
         {
-            if (--_users > 0)
+            if (_users <= 0 || --_users > 0)
             {
-                return;
+                return false;
             }
 
             foreach ((Blob blob, Face face) in _faces.Values)
@@ -106,6 +106,7 @@ internal sealed class SharedFontData
             }
 
             Data.Dispose();
+            return true;
         }
     }
 }

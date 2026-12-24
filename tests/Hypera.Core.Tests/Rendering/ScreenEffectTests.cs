@@ -127,9 +127,10 @@ public sealed class ScreenEffectTests
         ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
         int top = (int)ConsoleHitTester.ComputeVisibleLineTops(scene)[0];
         using SKBitmap bitmap = Render(engine);
-        Assert.Equal(new SKColor(0, 0, 0), bitmap.GetPixel((int)parts[0].X + 2, top + 2));
-        Assert.Equal(new SKColor(0, 255, 0), bitmap.GetPixel((int)parts[1].X + 2, top + 2));
-        Assert.Equal(new SKColor(0, 0, 0), bitmap.GetPixel((int)parts[2].X + 2, top + 2));
+        SKColor BetweenTheQuotes(int part) => bitmap.GetPixel((int)(parts[part].X + (parts[part].Width / 2)), top + 2);
+        Assert.Equal(new SKColor(0, 0, 0), BetweenTheQuotes(0));
+        Assert.Equal(new SKColor(0, 255, 0), BetweenTheQuotes(1));
+        Assert.Equal(new SKColor(0, 0, 0), BetweenTheQuotes(2));
     }
 
     [Fact]

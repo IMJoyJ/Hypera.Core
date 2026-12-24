@@ -344,7 +344,7 @@ public enum BuiltinMethodKind : ushort
     Log10Real = 306,
     ExponentReal = 307,
 
-    // Plugin platform: numbers reserved, not implemented yet.
+    // Plugin platform.
     HPR_HASINSTR = 308,
     HPR_AUDIO_STATE = 309,
     HPR_ARGCOUNT = 310,

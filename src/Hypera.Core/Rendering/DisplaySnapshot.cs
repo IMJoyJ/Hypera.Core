@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Hypera.Runtime;
 
 namespace Hypera.Rendering;
@@ -26,6 +27,7 @@ public enum PixelSamplingMode : byte
     SmoothAntialiased = 2,
 }
 
+[method: JsonConstructor]
 public sealed record DisplayOperation(
     DisplayOperationKind Kind,
     LogicalRect Bounds,
@@ -40,7 +42,64 @@ public sealed record DisplayOperation(
     string? ResourceKey = null,
     uint OutlineColorRgba = 0u,
     int OutlineWidth = 0,
-    uint BackgroundRgba = 0u);
+    uint BackgroundRgba = 0u)
+{
+    public DisplayOperation(
+        DisplayOperationKind Kind,
+        LogicalRect Bounds,
+        string? Text,
+        uint ColorRgba,
+        string? FontFamily,
+        int FontSize,
+        PixelSamplingMode SamplingMode,
+        long? ButtonGeneration,
+        long? ButtonIntValue,
+        string? ButtonStrValue,
+        string? ResourceKey)
+        : this(
+            Kind,
+            Bounds,
+            Text,
+            ColorRgba,
+            FontFamily,
+            FontSize,
+            SamplingMode,
+            ButtonGeneration,
+            ButtonIntValue,
+            ButtonStrValue,
+            ResourceKey,
+            OutlineColorRgba: 0u,
+            OutlineWidth: 0,
+            BackgroundRgba: 0u)
+    {
+    }
+
+    public void Deconstruct(
+        out DisplayOperationKind Kind,
+        out LogicalRect Bounds,
+        out string? Text,
+        out uint ColorRgba,
+        out string? FontFamily,
+        out int FontSize,
+        out PixelSamplingMode SamplingMode,
+        out long? ButtonGeneration,
+        out long? ButtonIntValue,
+        out string? ButtonStrValue,
+        out string? ResourceKey)
+    {
+        Kind = this.Kind;
+        Bounds = this.Bounds;
+        Text = this.Text;
+        ColorRgba = this.ColorRgba;
+        FontFamily = this.FontFamily;
+        FontSize = this.FontSize;
+        SamplingMode = this.SamplingMode;
+        ButtonGeneration = this.ButtonGeneration;
+        ButtonIntValue = this.ButtonIntValue;
+        ButtonStrValue = this.ButtonStrValue;
+        ResourceKey = this.ResourceKey;
+    }
+}
 
 public sealed record DisplaySnapshot(
     long FrameSequence,

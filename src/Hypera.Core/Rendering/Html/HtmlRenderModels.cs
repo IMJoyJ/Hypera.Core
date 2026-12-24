@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace Hypera.Rendering;
 
@@ -126,6 +127,7 @@ public sealed record DivBoxStyle(
             defaultForeColorRgba);
 }
 
+[method: JsonConstructor]
 public sealed record ConsoleRenderPart(
     ConsolePartKind Kind,
     float X,
@@ -156,6 +158,98 @@ public sealed record ConsoleRenderPart(
         Kind == ConsolePartKind.Div ||
         YOffset < 0f ||
         (YOffset + Height) > lineHeight + 0.01f;
+
+    public ConsoleRenderPart(
+        ConsolePartKind Kind,
+        float X,
+        float YOffset,
+        float Width,
+        float Height,
+        int Depth,
+        string? Text,
+        uint ColorRgba,
+        uint FocusColorRgba,
+        string? FontFamily,
+        int FontSize,
+        FontStyleFlags FontStyle,
+        PixelSamplingMode SamplingMode,
+        HtmlButtonContext? Button,
+        string? ImageSrc,
+        string? ImageSrcHover,
+        string? ImageSrcMap,
+        bool FlipX,
+        bool FlipY,
+        DivBoxStyle? Div)
+        : this(
+            Kind,
+            X,
+            YOffset,
+            Width,
+            Height,
+            Depth,
+            Text,
+            ColorRgba,
+            FocusColorRgba,
+            FontFamily,
+            FontSize,
+            FontStyle,
+            SamplingMode,
+            Button,
+            ImageSrc,
+            ImageSrcHover,
+            ImageSrcMap,
+            FlipX,
+            FlipY,
+            Div,
+            OutlineColorRgba: 0u,
+            OutlineWidth: 0,
+            BackgroundRgba: 0u)
+    {
+    }
+
+    public void Deconstruct(
+        out ConsolePartKind Kind,
+        out float X,
+        out float YOffset,
+        out float Width,
+        out float Height,
+        out int Depth,
+        out string? Text,
+        out uint ColorRgba,
+        out uint FocusColorRgba,
+        out string? FontFamily,
+        out int FontSize,
+        out FontStyleFlags FontStyle,
+        out PixelSamplingMode SamplingMode,
+        out HtmlButtonContext? Button,
+        out string? ImageSrc,
+        out string? ImageSrcHover,
+        out string? ImageSrcMap,
+        out bool FlipX,
+        out bool FlipY,
+        out DivBoxStyle? Div)
+    {
+        Kind = this.Kind;
+        X = this.X;
+        YOffset = this.YOffset;
+        Width = this.Width;
+        Height = this.Height;
+        Depth = this.Depth;
+        Text = this.Text;
+        ColorRgba = this.ColorRgba;
+        FocusColorRgba = this.FocusColorRgba;
+        FontFamily = this.FontFamily;
+        FontSize = this.FontSize;
+        FontStyle = this.FontStyle;
+        SamplingMode = this.SamplingMode;
+        Button = this.Button;
+        ImageSrc = this.ImageSrc;
+        ImageSrcHover = this.ImageSrcHover;
+        ImageSrcMap = this.ImageSrcMap;
+        FlipX = this.FlipX;
+        FlipY = this.FlipY;
+        Div = this.Div;
+    }
 }
 
 public sealed record ConsoleLine(
@@ -171,6 +265,7 @@ public sealed record ConsoleLine(
     bool ReplacedInPlace = false,
     bool IsTemporary = false);
 
+[method: JsonConstructor]
 public sealed record HtmlParseStyle(
     string FontFamily,
     int FontSize,
@@ -187,4 +282,69 @@ public sealed record HtmlParseStyle(
     bool ClearButtonNoTooltip = false,
     uint OutlineColorRgba = 0u,
     int OutlineWidth = 0,
-    uint BackgroundRgba = 0u);
+    uint BackgroundRgba = 0u)
+{
+    public HtmlParseStyle(
+        string FontFamily,
+        int FontSize,
+        int LineHeight,
+        uint ForeColorRgba,
+        uint FocusColorRgba,
+        TextAlignment Alignment,
+        FontStyleFlags FontStyle,
+        PixelSamplingMode SamplingMode,
+        bool ReplaceBackslashWithYen,
+        bool ButtonWrap,
+        bool ExpandTabs,
+        bool ClearButtonActive,
+        bool ClearButtonNoTooltip)
+        : this(
+            FontFamily,
+            FontSize,
+            LineHeight,
+            ForeColorRgba,
+            FocusColorRgba,
+            Alignment,
+            FontStyle,
+            SamplingMode,
+            ReplaceBackslashWithYen,
+            ButtonWrap,
+            ExpandTabs,
+            ClearButtonActive,
+            ClearButtonNoTooltip,
+            OutlineColorRgba: 0u,
+            OutlineWidth: 0,
+            BackgroundRgba: 0u)
+    {
+    }
+
+    public void Deconstruct(
+        out string FontFamily,
+        out int FontSize,
+        out int LineHeight,
+        out uint ForeColorRgba,
+        out uint FocusColorRgba,
+        out TextAlignment Alignment,
+        out FontStyleFlags FontStyle,
+        out PixelSamplingMode SamplingMode,
+        out bool ReplaceBackslashWithYen,
+        out bool ButtonWrap,
+        out bool ExpandTabs,
+        out bool ClearButtonActive,
+        out bool ClearButtonNoTooltip)
+    {
+        FontFamily = this.FontFamily;
+        FontSize = this.FontSize;
+        LineHeight = this.LineHeight;
+        ForeColorRgba = this.ForeColorRgba;
+        FocusColorRgba = this.FocusColorRgba;
+        Alignment = this.Alignment;
+        FontStyle = this.FontStyle;
+        SamplingMode = this.SamplingMode;
+        ReplaceBackslashWithYen = this.ReplaceBackslashWithYen;
+        ButtonWrap = this.ButtonWrap;
+        ExpandTabs = this.ExpandTabs;
+        ClearButtonActive = this.ClearButtonActive;
+        ClearButtonNoTooltip = this.ClearButtonNoTooltip;
+    }
+}

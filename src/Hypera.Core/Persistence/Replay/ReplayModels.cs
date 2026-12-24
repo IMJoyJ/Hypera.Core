@@ -218,9 +218,10 @@ public sealed record ReplayFaultSummary
 public sealed record ReplayHeader
 {
     public const ushort CurrentFormatVersion = 2;
+    public const string CurrentEngineProtocolVersion = "6.0.0";
 
     public ushort FormatVersion { get; init; } = CurrentFormatVersion;
-    public string EngineProtocolVersion { get; init; } = "4.2.0";
+    public string EngineProtocolVersion { get; init; } = CurrentEngineProtocolVersion;
     public string GameKey { get; init; } = string.Empty;
     public string GameTitle { get; init; } = string.Empty;
     public long GameCode { get; init; }

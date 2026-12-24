@@ -9,7 +9,7 @@ using Xunit;
 namespace Hypera.Tests.Persistence;
 
 /// <summary>A game that compiles without an error can be written to a file.</summary>
-public sealed class HebLimitTests
+public sealed partial class HebLimitTests
 {
     private static string Repeat(int count, Func<int, string> line) => string.Concat(Enumerable.Range(0, count).Select(line));
 

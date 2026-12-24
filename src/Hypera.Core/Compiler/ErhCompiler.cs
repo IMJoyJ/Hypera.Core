@@ -34,6 +34,8 @@ public sealed partial class ErhCompiler
         _constantFolder = constantFolder ?? new CompileTimeConstantFolder(symbols, lexer: lexer, expressionParser: expressionParser);
     }
 
+    internal BytecodeReadOptions BytecodeLimits { get; init; } = BytecodeReadOptions.Default;
+
     public void ProcessHeaderLines(ImmutableArray<PreprocessedLine> lines, DiagnosticBag diagnostics)
     {
         StringComparison cmp = (_symbols.Options.IgnoreCase && !_symbols.Options.CompatiFunctionNoIgnoreCase)
@@ -448,7 +450,7 @@ public sealed partial class ErhCompiler
             ? string.Empty
             : line.Text[bodyStart..Math.Min(line.Text.Length, bodyTokens[^1].Span.EndColumn - line.StartColumn + 1)];
         // A game file keeps this text for the code that is compiled while the game runs, and no reader accepts more.
-        (int one, int all) = (BytecodeReadOptions.Default.MaxMacroBodyLength, BytecodeReadOptions.Default.MaxMacroTextLength);
+        (int one, int all) = (BytecodeLimits.MaxMacroBodyLength, BytecodeLimits.MaxMacroTextLength);
         _macroTextLength += body.Length;
         if (body.Length > one || _macroTextLength > all)
         {

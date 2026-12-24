@@ -108,6 +108,24 @@ public static partial class HepPackageWriter
                 prebuiltBytecodeVirtualPath: prebuiltBytecodeVirtualPath));
     }
 
+    public static HepHeaderV2 PackDirectoryV2(
+        string sourceDirectory,
+        string outputHepPath,
+        HepWriteOptions? options,
+        ReadOnlyMemory<byte>? prebuiltBytecode,
+        string prebuiltBytecodeVirtualPath,
+        Func<string, bool>? includeFileFilter,
+        bool includeDotDirectories)
+        => PackDirectoryV2(
+            sourceDirectory,
+            outputHepPath,
+            options,
+            prebuiltBytecode,
+            prebuiltBytecodeVirtualPath,
+            includeFileFilter,
+            includeDotDirectories,
+            extraEntries: null);
+
     public static ArchivePackageHeader PackVfs(
         IVirtualFileSystem sourceVfs,
         Stream outputStream,

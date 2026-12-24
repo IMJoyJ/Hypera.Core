@@ -263,7 +263,7 @@ public static class EastAsianStringOps
         return length;
     }
 
-    private static bool IsEastAsianWideOrFullwidth(char c) =>
+    internal static bool IsEastAsianWideOrFullwidth(char c) =>
         c is (>= '\u1100' and <= '\u115F')
             or '\u2329' or '\u232A'
             or (>= '\u2E80' and <= '\u303E')

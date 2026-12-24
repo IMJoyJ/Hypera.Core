@@ -71,7 +71,7 @@ public interface INondeterministicBoundary
     bool ReadKeyState(int virtualKeyCode, bool isTriggeredQuery, bool liveValue);
 
     /// <summary>Reads whether an audio channel is playing for <c>HPR_AUDIO_STATE</c> (0 = BGM, 1..10 = SE).</summary>
-    bool ReadAudioPlaying(int channel, bool liveValue);
+    bool ReadAudioPlaying(int channel, bool liveValue) => liveValue;
 
     /// <summary>Reads host pointer coordinate for <c>MOUSEX</c> / <c>MOUSEY</c>.</summary>
     int ReadMouseCoordinate(bool isY, int liveValue);

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
 
@@ -7,9 +8,22 @@ namespace Hypera.Compiler;
 /// <summary>
 /// Base node for all statically type-checked ERH/ERB expressions.
 /// </summary>
+/// <param name="ValueKind">Static type of the value this node yields.</param>
+/// <param name="Span">Source range this node was parsed from.</param>
 /// <param name="Height">Height of the tree from this node down: how deep a walk over it recurses.</param>
 public abstract record ExprNode(VariableValueKind ValueKind, SourceSpan Span, int Height = 1)
 {
+    protected ExprNode(VariableValueKind ValueKind, SourceSpan Span)
+        : this(ValueKind, Span, Height: 1)
+    {
+    }
+
+    public void Deconstruct(out VariableValueKind ValueKind, out SourceSpan Span)
+    {
+        ValueKind = this.ValueKind;
+        Span = this.Span;
+    }
+
     private protected static int Above(ExprNode? child) => child is null ? 1 : child.Height + 1;
 
     private protected static int Above<T>(ImmutableArray<T> children)
@@ -294,11 +308,35 @@ public sealed record DeferredRuntimeInitTokens(
 /// <summary>
 /// Represents a <c>#DEFINE</c> token-replacement macro declared in an <c>.ERH</c> header.
 /// </summary>
+[method: JsonConstructor]
 public sealed record DefineMacroSymbol(
     string Name,
     ImmutableArray<ErbToken> ReplacementTokens,
     SourceSpan DeclarationSpan,
-    string Body = "");
+    string Body = "")
+{
+    public DefineMacroSymbol(
+        string Name,
+        ImmutableArray<ErbToken> ReplacementTokens,
+        SourceSpan DeclarationSpan)
+        : this(
+            Name,
+            ReplacementTokens,
+            DeclarationSpan,
+            Body: "")
+    {
+    }
+
+    public void Deconstruct(
+        out string Name,
+        out ImmutableArray<ErbToken> ReplacementTokens,
+        out SourceSpan DeclarationSpan)
+    {
+        Name = this.Name;
+        ReplacementTokens = this.ReplacementTokens;
+        DeclarationSpan = this.DeclarationSpan;
+    }
+}
 
 /// <summary>
 /// Represents a <c>#FUNCTION</c> / <c>#FUNCTIONS</c> function reference variable declared in <c>.ERH</c>.

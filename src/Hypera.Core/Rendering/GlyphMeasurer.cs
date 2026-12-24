@@ -277,6 +277,18 @@ public sealed partial class GlyphMeasurer : IDisposable
         float outlineWidth = 0f)
         => DrawText(canvas, text, x, topY, fontSize, fontFamily, style, color, samplingMode, outlineColor, outlineWidth, fill: true);
 
+    public float DrawText(
+        SKCanvas canvas,
+        string text,
+        float x,
+        float topY,
+        float fontSize,
+        string? fontFamily,
+        FontStyleFlags style,
+        SKColor color,
+        PixelSamplingMode samplingMode)
+        => DrawText(canvas, text, x, topY, fontSize, fontFamily, style, color, samplingMode, outlineColor: default, outlineWidth: 0f);
+
     /// <summary>With <paramref name="fill"/> false only the outline is painted, without letters or decorations.</summary>
     internal float DrawText(
         SKCanvas canvas,

@@ -14,10 +14,9 @@ public sealed partial class ErbProjectCompiler
         IReadOnlyList<ParsedFunctionUnit> parsedUnits,
         IReadOnlyList<FunctionDescriptor> functions,
         SymbolTable symbols,
+        BytecodeReadOptions limits,
         DiagnosticBag diagnostics)
     {
-        BytecodeReadOptions limits = BytecodeReadOptions.Default;
-
         void Report(string code, string english, SourceSpan span, string? file, params object[] args)
         {
             string[] texts = [.. args.Select(static a => Convert.ToString(a, CultureInfo.InvariantCulture)!)];

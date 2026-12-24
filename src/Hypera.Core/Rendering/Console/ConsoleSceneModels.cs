@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Hypera.Rendering;
 
 /// <summary>
@@ -6,6 +8,7 @@ namespace Hypera.Rendering;
 /// then shifted by (<paramref name="OffsetX"/>, <paramref name="OffsetY"/>) logical pixels, right and down.
 /// <paramref name="TransformOpacity"/> (0-255) multiplies <paramref name="Opacity"/>.
 /// </summary>
+[method: JsonConstructor]
 public sealed record BackgroundImageLayer(
     string SpriteName,
     int Depth,
@@ -14,7 +17,34 @@ public sealed record BackgroundImageLayer(
     int OffsetY = 0,
     int ScalePercent = 100,
     int RotationDegrees = 0,
-    byte TransformOpacity = 255);
+    byte TransformOpacity = 255)
+{
+    public BackgroundImageLayer(
+        string SpriteName,
+        int Depth,
+        float Opacity)
+        : this(
+            SpriteName,
+            Depth,
+            Opacity,
+            OffsetX: 0,
+            OffsetY: 0,
+            ScalePercent: 100,
+            RotationDegrees: 0,
+            TransformOpacity: 255)
+    {
+    }
+
+    public void Deconstruct(
+        out string SpriteName,
+        out int Depth,
+        out float Opacity)
+    {
+        SpriteName = this.SpriteName;
+        Depth = this.Depth;
+        Opacity = this.Opacity;
+    }
+}
 
 /// <summary>
 /// Client BackGround (CBG) layer registered via CBGSETG / CBGSETSPRITE / CBGSETBUTTONSPRITE.
@@ -59,6 +89,7 @@ public sealed record TooltipState(
 /// Complete immutable scene snapshot produced by <see cref="VirtualConsoleBuffer"/>
 /// for <see cref="SkiaFrameCompositor"/> rendering and <see cref="ConsoleHitTester"/> queries.
 /// </summary>
+[method: JsonConstructor]
 public sealed record ConsoleScene(
     LogicalViewport Viewport,
     uint BackgroundColorRgba,
@@ -99,4 +130,74 @@ public sealed record ConsoleScene(
     /// </summary>
     public bool ContainsAnimatedSprites(SpriteRegistry? sprites) =>
         DynamicAssetVersionCollector.ContainsAnimatedSprites(this, sprites);
+
+    public ConsoleScene(
+        LogicalViewport Viewport,
+        uint BackgroundColorRgba,
+        IReadOnlyList<BackgroundImageLayer> BackgroundImages,
+        IReadOnlyList<CbgLayer> CbgLayers,
+        int? CbgButtonMapGraphicsId,
+        IReadOnlyList<ConsoleLine> VisibleLines,
+        IReadOnlyList<HtmlIslandLayer> IslandLayers,
+        TooltipState Tooltip,
+        long ActiveButtonGeneration,
+        int? HoveredCbgButtonValue,
+        HtmlButtonContext? HoveredButton,
+        long ElapsedAnimationMs,
+        string? DefaultFontFamily,
+        IReadOnlyDictionary<string, long>? DynamicAssetVersions,
+        uint DefaultForeColorRgba)
+        : this(
+            Viewport,
+            BackgroundColorRgba,
+            BackgroundImages,
+            CbgLayers,
+            CbgButtonMapGraphicsId,
+            VisibleLines,
+            IslandLayers,
+            Tooltip,
+            ActiveButtonGeneration,
+            HoveredCbgButtonValue,
+            HoveredButton,
+            ElapsedAnimationMs,
+            DefaultFontFamily,
+            DynamicAssetVersions,
+            DefaultForeColorRgba,
+            Overlay: null)
+    {
+    }
+
+    public void Deconstruct(
+        out LogicalViewport Viewport,
+        out uint BackgroundColorRgba,
+        out IReadOnlyList<BackgroundImageLayer> BackgroundImages,
+        out IReadOnlyList<CbgLayer> CbgLayers,
+        out int? CbgButtonMapGraphicsId,
+        out IReadOnlyList<ConsoleLine> VisibleLines,
+        out IReadOnlyList<HtmlIslandLayer> IslandLayers,
+        out TooltipState Tooltip,
+        out long ActiveButtonGeneration,
+        out int? HoveredCbgButtonValue,
+        out HtmlButtonContext? HoveredButton,
+        out long ElapsedAnimationMs,
+        out string? DefaultFontFamily,
+        out IReadOnlyDictionary<string, long>? DynamicAssetVersions,
+        out uint DefaultForeColorRgba)
+    {
+        Viewport = this.Viewport;
+        BackgroundColorRgba = this.BackgroundColorRgba;
+        BackgroundImages = this.BackgroundImages;
+        CbgLayers = this.CbgLayers;
+        CbgButtonMapGraphicsId = this.CbgButtonMapGraphicsId;
+        VisibleLines = this.VisibleLines;
+        IslandLayers = this.IslandLayers;
+        Tooltip = this.Tooltip;
+        ActiveButtonGeneration = this.ActiveButtonGeneration;
+        HoveredCbgButtonValue = this.HoveredCbgButtonValue;
+        HoveredButton = this.HoveredButton;
+        ElapsedAnimationMs = this.ElapsedAnimationMs;
+        DefaultFontFamily = this.DefaultFontFamily;
+        DynamicAssetVersions = this.DynamicAssetVersions;
+        DefaultForeColorRgba = this.DefaultForeColorRgba;
+    }
 }

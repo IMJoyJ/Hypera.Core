@@ -509,7 +509,10 @@ public sealed class HyperaGameHost : IDisposable
         }
         else
         {
-            var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData);
+            var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
+            {
+                BytecodeLimits = bytecodeReadOptions ?? BytecodeReadOptions.Default,
+            };
             CompilationResult compilation = compiler.CompileProject(vfs, throwOnError: true);
             module = compilation.Module;
             symbols = RuntimeDynamicCompiler.CreateSharedSymbolTable(module, external);
@@ -731,7 +734,10 @@ public sealed class HyperaGameHost : IDisposable
                     {
                         IsDebugMode = opts.IsDebugMode,
                     };
-                    var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData);
+                    var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
+                    {
+                        BytecodeLimits = opts.BytecodeReadOptions ?? BytecodeReadOptions.Default,
+                    };
                     compilation = compiler.CompileProject(vfs, throwOnError: true);
                     module = compilation.Module;
                 }
@@ -743,7 +749,10 @@ public sealed class HyperaGameHost : IDisposable
                 {
                     IsDebugMode = opts.IsDebugMode,
                 };
-                var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData);
+                var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
+                {
+                    BytecodeLimits = opts.BytecodeReadOptions ?? BytecodeReadOptions.Default,
+                };
                 compilation = compiler.CompileProject(vfs, throwOnError: true);
                 module = compilation.Module;
             }

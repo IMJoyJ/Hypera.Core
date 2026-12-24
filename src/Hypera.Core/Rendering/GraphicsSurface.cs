@@ -496,6 +496,14 @@ public sealed class GraphicsSurface : IDisposable
         MarkMutated();
     }
 
+    public void DrawText(
+        string text,
+        float x,
+        float y,
+        FontRegistry fontRegistry,
+        PixelSamplingMode samplingMode)
+        => DrawText(text, x, y, fontRegistry, samplingMode, glyphs: null);
+
     /// <summary>
     /// Implements GDRAWTEXT with vector path fill (BrushColor) and outline stroke (PenColor/PenWidth/DashStyle).
     /// </summary>

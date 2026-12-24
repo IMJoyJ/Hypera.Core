@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Hypera.Runtime;
 using SkiaSharp;
 
 namespace Hypera.Rendering;
@@ -11,14 +12,40 @@ public sealed partial class GlyphMeasurer
 
     private const int MaxHostRunCells = 64;
 
-    private static readonly Encoding ShiftJis = CodePagesEncodingProvider.Instance.GetEncoding(932)!;
-
     private readonly Dictionary<MaskKey, LinkedListNode<CachedMask>> _masks = [];
     private readonly LinkedList<CachedMask> _maskOrder = new();
     private readonly SKPaint _maskPaint = new();
+    private IGlyphRasterizer? _rasterizer;
 
-    /// <summary>Draws characters that no font has. Set it before the first text is measured.</summary>
-    public IGlyphRasterizer? Rasterizer { get; set; }
+    /// <summary>Draws characters that no font has. Changing it drops what was measured and drawn before.</summary>
+    public IGlyphRasterizer? Rasterizer
+    {
+        get => _rasterizer;
+        set
+        {
+            lock (_sync)
+            {
+                if (ReferenceEquals(_rasterizer, value))
+                {
+                    return;
+                }
+
+                _rasterizer = value;
+                _widthCache.Clear();
+                _widthCacheOrder.Clear();
+                foreach (CachedDrawPlan plan in _drawPlanCache.Values)
+                {
+                    plan.Dispose();
+                }
+
+                _drawPlanCache.Clear();
+                _drawPlanOrder.Clear();
+                ClearMasksLocked();
+            }
+        }
+    }
+
+    internal Func<int, bool>? TreatAsMissing { get; init; }
 
     /// <summary>Memory the kept pictures take now.</summary>
     public long GlyphMaskBytes { get; private set; }
@@ -26,8 +53,9 @@ public sealed partial class GlyphMeasurer
     private bool IsHostGlyphLocked(int codePoint, CachedFontEntry entry, FontStyleFlags style) =>
         Rasterizer is not null &&
         codePoint >= 0x20 &&
-        entry.Glyphs.GetGlyph(entry.Font, codePoint) == 0 &&
-        _fontRegistry.ResolveCharacterFallback(codePoint, style) is null;
+        (TreatAsMissing?.Invoke(codePoint) == true ||
+         (entry.Glyphs.GetGlyph(entry.Font, codePoint) == 0 &&
+          _fontRegistry.ResolveCharacterFallback(codePoint, style) is null));
 
     private float GetHostAdvanceLocked(int codePoint, int previous, CachedFontEntry entry)
     {
@@ -42,27 +70,13 @@ public sealed partial class GlyphMeasurer
         }
 
         float full = GetFullWidthAdvanceLocked(entry);
-        return IsFullWidth(codePoint) ? full : full / 2f;
+        return IsBoxDrawingOrGeometricSymbol(codePoint) || IsFullWidth(codePoint) ? full : full / 2f;
     }
 
-    // Full width is what takes two bytes in Shift-JIS, as in MS Gothic, or is wide in Unicode.
-    private static bool IsFullWidth(int codePoint)
-    {
-        if (codePoint <= 0xFFFF)
-        {
-            ReadOnlySpan<char> one = [(char)codePoint];
-            if (ShiftJis.GetByteCount(one) == 2)
-            {
-                return true;
-            }
-        }
-
-        return codePoint is (>= 0x1100 and <= 0x115F) or (>= 0x231A and <= 0x23FF) or (>= 0x2600 and <= 0x27BF)
-            or (>= 0x2E80 and <= 0x303E) or (>= 0x3041 and <= 0xA4CF) or (>= 0xA960 and <= 0xA97F)
-            or (>= 0xAC00 and <= 0xD7A3) or (>= 0xF900 and <= 0xFAFF) or (>= 0xFE10 and <= 0xFE6F)
-            or (>= 0xFF00 and <= 0xFF60) or (>= 0xFFE0 and <= 0xFFE6) or (>= 0x1F000 and <= 0x1FAFF)
-            or (>= 0x20000 and <= 0x3FFFD);
-    }
+    private static bool IsFullWidth(int codePoint) =>
+        codePoint <= 0xFFFF
+            ? EastAsianStringOps.GetCharByteWidth((char)codePoint) > 1
+            : codePoint is (>= 0x1F000 and <= 0x1FAFF) or (>= 0x20000 and <= 0x3FFFD);
 
     /// <summary>Collects neighbouring host characters into one segment of a draw plan.</summary>
     private sealed class HostRunBuilder(List<DrawPlanSegment> segments, CachedFontEntry entry, FontStyleFlags style, string family)
@@ -156,6 +170,13 @@ public sealed partial class GlyphMeasurer
             FontSize = key.FontSize,
             OutlineWidth = key.Outline,
         });
+        if (drawn is not null &&
+            (drawn.Width <= 0 || drawn.Height <= 0 || drawn.Alpha is null ||
+             drawn.Alpha.Length < (long)drawn.Width * drawn.Height))
+        {
+            drawn = null;
+        }
+
         SKImage? image = drawn is null
             ? null
             : SKImage.FromPixelCopy(new SKImageInfo(drawn.Width, drawn.Height, SKColorType.Alpha8), drawn.Alpha);
@@ -225,6 +246,12 @@ public sealed partial class GlyphMeasurer
 
     private void DisposeMasksLocked()
     {
+        ClearMasksLocked();
+        _maskPaint.Dispose();
+    }
+
+    private void ClearMasksLocked()
+    {
         foreach (CachedMask mask in _maskOrder)
         {
             mask.Image?.Dispose();
@@ -232,7 +259,6 @@ public sealed partial class GlyphMeasurer
 
         _maskOrder.Clear();
         _masks.Clear();
-        _maskPaint.Dispose();
         GlyphMaskBytes = 0;
     }
 
