@@ -114,6 +114,7 @@ internal static partial class VmDispatcher
                         return EngineStepStatus.Completed;
 
                     case OpCode.LoadIntImm:
+                    case OpCode.LoadByRefTarget:
                         intRegs[insn.A] = insn.WideImmediate;
                         break;
 
@@ -1282,6 +1283,10 @@ internal static partial class VmDispatcher
                         frame.ProgramCounter = pc;
                         engine.InvokeSharpPlugin(frame, insn);
                         break;
+
+                    case OpCode.CallExtension:
+                        frame.ProgramCounter = pc;
+                        throw new NotSupportedException($"VM opcode '{insn.Op}' is not implemented yet.");
 
                     case OpCode.ReturnVoid:
                         frame.ProgramCounter = pc;

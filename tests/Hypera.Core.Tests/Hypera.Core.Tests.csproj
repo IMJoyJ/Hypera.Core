@@ -12,6 +12,9 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Fixtures\frozen-enum-numbers.txt" LogicalName="frozen-enum-numbers.txt" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\..\src\Hypera.Audio\Hypera.Audio.csproj" />
     <ProjectReference Include="..\..\src\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />

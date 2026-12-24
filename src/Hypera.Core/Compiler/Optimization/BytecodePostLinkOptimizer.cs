@@ -9,7 +9,7 @@ namespace Hypera.Compiler;
 /// <summary>
 /// Whole-module post-link bytecode optimization pipeline for HEB v4:
 /// <list type="bullet">
-///   <item><description>④ Default <c>FunctionStatic</c> slot pruning (<c>LOCAL</c>/<c>LOCALS</c>/<c>ARG</c>/<c>ARGS</c>/<c>LOCALF</c>/<c>ARGF</c>) with exact backward-CFG <c>ByRef</c> tracking and a whole-program dynamic reflection gate for Release <c>ParamBindKind.Discard</c> (<c>ERA1902</c>).</description></item>
+///   <item><description>④ Default <c>FunctionStatic</c> slot pruning (<c>LOCAL</c>/<c>LOCALS</c>/<c>ARG</c>/<c>ARGS</c>/<c>LOCALF</c>/<c>ARGF</c>) with slot numbers read from the opcodes that carry them and a whole-program dynamic reflection gate for Release <c>ParamBindKind.Discard</c> (<c>ERA1902</c>).</description></item>
 ///   <item><description>⑤ Release line <see cref="SourceMap"/> run stripping and file table pruning (preserving referenced function header files).</description></item>
 ///   <item><description>⑥ Release strict identical code folding (ICF) over relative-PC normalized function bodies.</description></item>
 ///   <item><description>Single-pass constant pool pruning for <c>IntConstants</c> (preserving contiguous <c>JumpTable</c> slices) and <c>StringConstants</c>.</description></item>
@@ -20,8 +20,6 @@ internal static class BytecodePostLinkOptimizer
 {
     private const ulong FnvOffsetBasis = 14695981039346656037UL;
     private const ulong FnvPrime = 1099511628211UL;
-
-    private readonly record struct ByRefDefSite(int Pc, bool IsIntConst);
 
     private readonly record struct PostLinkState(
         ImmutableArray<Instruction> Instructions,
@@ -84,7 +82,9 @@ internal static class BytecodePostLinkOptimizer
         SourceMap sourceMap,
         ImmutableArray<DenseIntJumpTable> denseJumpTables = default,
         ImmutableArray<SparseIntJumpTable> sparseJumpTables = default,
-        ImmutableArray<StringJumpTable> strJumpTables = default)
+        ImmutableArray<StringJumpTable> strJumpTables = default,
+        ImmutableArray<ExtensionImport> extensionImports = default,
+        ImmutableArray<string> requiredFeatures = default)
     {
         ImmutableArray<DenseIntJumpTable> normDense = denseJumpTables.IsDefault ? [] : denseJumpTables;
         ImmutableArray<SparseIntJumpTable> normSparse = sparseJumpTables.IsDefault ? [] : sparseJumpTables;
@@ -133,6 +133,8 @@ internal static class BytecodePostLinkOptimizer
                 defaultSizes,
                 eventGroups,
                 definedMacros,
+                extensionImports,
+                requiredFeatures,
                 new PostLinkState(instructions, intConsts, strConsts, normDense, normSparse, normStr, functions, staticVars, sourceMap, baseFlags));
         }
 
@@ -160,7 +162,6 @@ internal static class BytecodePostLinkOptimizer
             defaultSizes,
             isRelease,
             insnArr,
-            intConstList,
             strConstArr,
             denseArr,
             sparseArr,
@@ -212,6 +213,8 @@ internal static class BytecodePostLinkOptimizer
             defaultSizes,
             eventGroups,
             definedMacros,
+            extensionImports,
+            requiredFeatures,
             new PostLinkState(
                 [.. insnArr],
                 [.. intConstList],
@@ -231,6 +234,8 @@ internal static class BytecodePostLinkOptimizer
         FunctionStaticDefaultSizes defaultSizes,
         ImmutableArray<EventFunctionGroup> eventGroups,
         ImmutableArray<string> definedMacros,
+        ImmutableArray<ExtensionImport> extensionImports,
+        ImmutableArray<string> requiredFeatures,
         in PostLinkState state)
     {
         return new BytecodeModule
@@ -255,6 +260,9 @@ internal static class BytecodePostLinkOptimizer
             EventGroups = eventGroups,
             StaticVariables = state.StaticVariables,
             DefinedMacros = definedMacros,
+            // CallExtension holds indexes into the imports, so no pass may reorder or prune them.
+            ExtensionImports = extensionImports.IsDefault ? [] : extensionImports,
+            RequiredFeatures = requiredFeatures.IsDefault ? [] : requiredFeatures,
             SourceMap = state.SourceMap,
             DefaultFunctionStaticSizes = defaultSizes,
         };
@@ -271,7 +279,6 @@ internal static class BytecodePostLinkOptimizer
         FunctionStaticDefaultSizes defaultSizes,
         bool isRelease,
         Instruction[] insns,
-        List<long> intConsts,
         string[] strConsts,
         DenseIntJumpTable[] denseTables,
         SparseIntJumpTable[] sparseTables,
@@ -329,7 +336,7 @@ internal static class BytecodePostLinkOptimizer
             return false;
         }
 
-        // Step 2: Scan all functions for direct static references, exact backward-CFG ByRef sites,
+        // Step 2: Scan all functions for direct static references, by-reference targets,
         // incoming call-arg presence, and dynamic reflection ops.
         bool[] liveFromCode = new bool[slotCount];
         for (int s = 0; s < slotCount; s++)
@@ -340,7 +347,6 @@ internal static class BytecodePostLinkOptimizer
             }
         }
 
-        var byRefSites = new Dictionary<int, ByRefDefSite>();
         bool[] mayReceiveImplicitArg = new bool[functions.Length];
         bool anyDynamicCallWithArgs = false;
 
@@ -410,47 +416,11 @@ internal static class BytecodePostLinkOptimizer
                         {
                             mayReceiveImplicitArg[insn.Immediate] = true;
                         }
-
-                        if (!CollectCallByRefSites(
-                            insns,
-                            intConsts,
-                            fnStart,
-                            fnLen,
-                            pc,
-                            in insn,
-                            isUserCall: true,
-                            GetPreds,
-                            slotCount,
-                            liveFromCode,
-                            byRefSites))
-                        {
-                            // Conservative bailout if an untraceable ByRef argument exists.
-                            return false;
-                        }
                     }
                 }
                 else if (IsBuiltinCallOp(insn.Op))
                 {
                     int argCount = insn.D;
-                    if (argCount > 0)
-                    {
-                        if (!CollectCallByRefSites(
-                            insns,
-                            intConsts,
-                            fnStart,
-                            fnLen,
-                            pc,
-                            in insn,
-                            isUserCall: false,
-                            GetPreds,
-                            slotCount,
-                            liveFromCode,
-                            byRefSites))
-                        {
-                            return false;
-                        }
-                    }
-
                     // Dynamic reflection built-ins (ARRAYCOPY, VARSETEX, ARRAYMSORTEX).
                     if (insn.Op == OpCode.BuiltinInstruction
                         && (BuiltinInstructionKind)insn.Immediate == BuiltinInstructionKind.ARRAYCOPY)
@@ -511,6 +481,12 @@ internal static class BytecodePostLinkOptimizer
                             ClassifyVarNameReflectionArg(
                                 insns, strConsts, fnStart, fnLen, pc, insn.B, f, fn.Name, GetPreds,
                                 RecordExplicitPin, selfPinnedFuncIds, RecordUnconstrained);
+                            break;
+
+                        case OpCode.CallExtension:
+                            // A plugin can reach game variables by name, and call game functions with arguments.
+                            anyDynamicCallWithArgs = true;
+                            RecordUnconstrained(fn.Name);
                             break;
 
                         case OpCode.DynamicEvalExprInt:
@@ -678,50 +654,7 @@ internal static class BytecodePostLinkOptimizer
                 int mapped = remap[oldSlot];
                 if (mapped != oldSlot)
                 {
-                    insns[pc] = insn with { Immediate = mapped };
-                }
-            }
-        }
-
-        // Remap ONLY exact backward-CFG-traced PackByRefTarget argument sites (NEVER blind-scan LoadIntImm!).
-        // Sort by PC so any LoadIntConst appends are 100% deterministic.
-        if (byRefSites.Count > 0)
-        {
-            int[] sortedByRefPcs = [.. byRefSites.Keys];
-            Array.Sort(sortedByRefPcs);
-            for (int k = 0; k < sortedByRefPcs.Length; k++)
-            {
-                ByRefDefSite site = byRefSites[sortedByRefPcs[k]];
-                Instruction defInsn = insns[site.Pc];
-                if (!site.IsIntConst)
-                {
-                    (int oldSlot, VariableSlotOrigin origin, int fixedIdx0) = BytecodeAbi.UnpackByRefTarget(defInsn.WideImmediate);
-                    if (origin == VariableSlotOrigin.ModuleStatic && (uint)oldSlot < (uint)slotCount)
-                    {
-                        int mapped = remap[oldSlot];
-                        if (mapped != oldSlot)
-                        {
-                            long repacked = BytecodeAbi.PackByRefTarget(mapped, origin, fixedIdx0);
-                            insns[site.Pc] = Instruction.FromWideImmediate(OpCode.LoadIntImm, defInsn.A, repacked, defInsn.Aux);
-                        }
-                    }
-                }
-                else if ((uint)defInsn.Immediate < (uint)intConsts.Count)
-                {
-                    long encoded = intConsts[defInsn.Immediate];
-                    (int oldSlot, VariableSlotOrigin origin, int fixedIdx0) = BytecodeAbi.UnpackByRefTarget(encoded);
-                    if (origin == VariableSlotOrigin.ModuleStatic && (uint)oldSlot < (uint)slotCount)
-                    {
-                        int mapped = remap[oldSlot];
-                        if (mapped != oldSlot)
-                        {
-                            // Append a fresh constant entry instead of mutating a possibly shared integer literal slot.
-                            long repacked = BytecodeAbi.PackByRefTarget(mapped, origin, fixedIdx0);
-                            int newConstIdx = intConsts.Count;
-                            intConsts.Add(repacked);
-                            insns[site.Pc] = defInsn with { Immediate = newConstIdx };
-                        }
-                    }
+                    insns[pc] = WithStaticSlot(in insn, mapped);
                 }
             }
         }
@@ -895,10 +828,33 @@ internal static class BytecodePostLinkOptimizer
             && lit.Value < pv.Dimensions[0];
     }
 
+    private static Instruction WithStaticSlot(in Instruction insn, int slotId)
+    {
+        if (insn.Op != OpCode.LoadByRefTarget)
+        {
+            return insn with { Immediate = slotId };
+        }
+
+        (_, VariableSlotOrigin origin, int fixedIdx0) = BytecodeAbi.UnpackByRefTarget(insn.WideImmediate);
+        return Instruction.FromWideImmediate(insn.Op, insn.A, BytecodeAbi.PackByRefTarget(slotId, origin, fixedIdx0), insn.Aux);
+    }
+
     private static bool TryGetDirectStaticSlot(in Instruction insn, out int slotId)
     {
         switch (insn.Op)
         {
+            case OpCode.LoadByRefTarget:
+            {
+                (int target, VariableSlotOrigin origin, _) = BytecodeAbi.UnpackByRefTarget(insn.WideImmediate);
+                if (origin == VariableSlotOrigin.ModuleStatic)
+                {
+                    slotId = target;
+                    return true;
+                }
+
+                break;
+            }
+
             case OpCode.LoadStaticInt:
             case OpCode.StoreStaticInt:
             case OpCode.LoadStaticStr:
@@ -1051,421 +1007,6 @@ internal static class BytecodePostLinkOptimizer
         return preds;
     }
 
-    private static bool CollectCallByRefSites(
-        Instruction[] insns,
-        List<long> intConsts,
-        int fnStart,
-        int fnLen,
-        int callPc,
-        in Instruction callInsn,
-        bool isUserCall,
-        Func<List<int>[]> getPreds,
-        int slotCount,
-        bool[] liveFromCode,
-        Dictionary<int, ByRefDefSite> byRefSites)
-    {
-        ushort intBase = callInsn.B;
-        int argCount = callInsn.D;
-        int inlineLimit = isUserCall ? BytecodeAbi.MaxInlineUserCallArgs : BytecodeAbi.MaxInlineBuiltinArgs;
-
-        for (int i = 0; i < argCount; i++)
-        {
-            CallArgTag tag;
-            if (i < inlineLimit)
-            {
-                tag = isUserCall
-                    ? BytecodeAbi.UnpackUserCallArgTag(callInsn.Aux, i)
-                    : BytecodeAbi.UnpackBuiltinArgTag(callInsn.Aux, i);
-            }
-            else
-            {
-                // Spilled tag lives in IntRegisters[intBase + argCount + i].
-                int tagRegIdx = intBase + argCount + i;
-                if (tagRegIdx > ushort.MaxValue
-                    || !TryResolveSingleIntConst(insns, intConsts, fnStart, fnLen, callPc, (ushort)tagRegIdx, getPreds(), out long tagVal))
-                {
-                    return false;
-                }
-
-                tag = (CallArgTag)tagVal;
-            }
-
-            if (tag != CallArgTag.ByRef)
-            {
-                continue;
-            }
-
-            int argRegIdx = intBase + i;
-            if (argRegIdx > ushort.MaxValue)
-            {
-                return false;
-            }
-
-            if (!TraceByRefArgDefs(
-                insns,
-                intConsts,
-                fnStart,
-                fnLen,
-                callPc,
-                (ushort)argRegIdx,
-                getPreds(),
-                slotCount,
-                liveFromCode,
-                byRefSites,
-                allowSentinelNoRef: false))
-            {
-                return false;
-            }
-        }
-
-        if (isUserCall && BytecodeAbi.HasDynamicCallRefWindow(in callInsn))
-        {
-            int refBase = BytecodeAbi.GetDynamicCallRefWindowBase(intBase, argCount);
-            for (int i = 0; i < argCount; i++)
-            {
-                int refRegIdx = refBase + i;
-                if (refRegIdx > ushort.MaxValue)
-                {
-                    return false;
-                }
-
-                if (!TraceByRefArgDefs(
-                    insns,
-                    intConsts,
-                    fnStart,
-                    fnLen,
-                    callPc,
-                    (ushort)refRegIdx,
-                    getPreds(),
-                    slotCount,
-                    liveFromCode,
-                    byRefSites,
-                    allowSentinelNoRef: true))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    private static bool TryResolveSingleIntConst(
-        Instruction[] insns,
-        List<long> intConsts,
-        int fnStart,
-        int fnLen,
-        int usePc,
-        ushort reg,
-        List<int>[] preds,
-        out long value)
-    {
-        value = 0;
-        bool hasValue = false;
-        var visited = new HashSet<(int RelPc, ushort Reg)>();
-        var queue = new Queue<(int RelPc, ushort Reg)>();
-
-        int startRel = usePc - fnStart;
-        foreach (int p in preds[startRel])
-        {
-            if (visited.Add((p, reg)))
-            {
-                queue.Enqueue((p, reg));
-            }
-        }
-
-        while (queue.Count > 0)
-        {
-            (int rel, ushort curReg) = queue.Dequeue();
-            Instruction insn = insns[fnStart + rel];
-            if (DefinesIntReg(in insn, curReg))
-            {
-                long found;
-                if (insn.Op == OpCode.LoadIntImm)
-                {
-                    found = insn.WideImmediate;
-                }
-                else if (insn.Op == OpCode.LoadIntConst && (uint)insn.Immediate < (uint)intConsts.Count)
-                {
-                    found = intConsts[insn.Immediate];
-                }
-                else if (insn.Op == OpCode.MoveInt)
-                {
-                    foreach (int p in preds[rel])
-                    {
-                        if (visited.Add((p, insn.B)))
-                        {
-                            queue.Enqueue((p, insn.B));
-                        }
-                    }
-
-                    continue;
-                }
-                else
-                {
-                    return false;
-                }
-
-                if (!hasValue)
-                {
-                    value = found;
-                    hasValue = true;
-                }
-                else if (value != found)
-                {
-                    return false;
-                }
-
-                continue;
-            }
-
-            if (preds[rel].Count == 0)
-            {
-                return false;
-            }
-
-            foreach (int p in preds[rel])
-            {
-                if (visited.Add((p, curReg)))
-                {
-                    queue.Enqueue((p, curReg));
-                }
-            }
-        }
-
-        return hasValue;
-    }
-
-    private static bool TraceByRefArgDefs(
-        Instruction[] insns,
-        List<long> intConsts,
-        int fnStart,
-        int fnLen,
-        int callPc,
-        ushort argReg,
-        List<int>[] preds,
-        int slotCount,
-        bool[] liveFromCode,
-        Dictionary<int, ByRefDefSite> byRefSites,
-        bool allowSentinelNoRef)
-    {
-        var visited = new HashSet<(int RelPc, ushort Reg)>();
-        var queue = new Queue<(int RelPc, ushort Reg)>();
-        bool foundAnyDef = false;
-
-        int startRel = callPc - fnStart;
-        foreach (int p in preds[startRel])
-        {
-            if (visited.Add((p, argReg)))
-            {
-                queue.Enqueue((p, argReg));
-            }
-        }
-
-        while (queue.Count > 0)
-        {
-            (int rel, ushort curReg) = queue.Dequeue();
-            int absPc = fnStart + rel;
-            Instruction insn = insns[absPc];
-
-            if (DefinesIntReg(in insn, curReg))
-            {
-                if (insn.Op == OpCode.LoadIntImm)
-                {
-                    foundAnyDef = true;
-                    if (allowSentinelNoRef && insn.WideImmediate == BytecodeAbi.NoDynamicByRefTarget)
-                    {
-                        continue;
-                    }
-
-                    (int slotId, VariableSlotOrigin origin, _) = BytecodeAbi.UnpackByRefTarget(insn.WideImmediate);
-                    if (origin == VariableSlotOrigin.ModuleStatic)
-                    {
-                        if ((uint)slotId >= (uint)slotCount)
-                        {
-                            return false;
-                        }
-
-                        liveFromCode[slotId] = true;
-                        byRefSites[absPc] = new ByRefDefSite(absPc, IsIntConst: false);
-                    }
-
-                    continue;
-                }
-
-                if (insn.Op == OpCode.LoadIntConst && (uint)insn.Immediate < (uint)intConsts.Count)
-                {
-                    foundAnyDef = true;
-                    long encoded = intConsts[insn.Immediate];
-                    if (allowSentinelNoRef && encoded == BytecodeAbi.NoDynamicByRefTarget)
-                    {
-                        continue;
-                    }
-
-                    (int slotId, VariableSlotOrigin origin, _) = BytecodeAbi.UnpackByRefTarget(encoded);
-                    if (origin == VariableSlotOrigin.ModuleStatic)
-                    {
-                        if ((uint)slotId >= (uint)slotCount)
-                        {
-                            return false;
-                        }
-
-                        liveFromCode[slotId] = true;
-                        byRefSites[absPc] = new ByRefDefSite(absPc, IsIntConst: true);
-                    }
-
-                    continue;
-                }
-
-                if (insn.Op == OpCode.MoveInt)
-                {
-                    foreach (int p in preds[rel])
-                    {
-                        if (visited.Add((p, insn.B)))
-                        {
-                            queue.Enqueue((p, insn.B));
-                        }
-                    }
-
-                    continue;
-                }
-
-                if (insn.Op == OpCode.BitOr)
-                {
-                    // Dynamic ByRef subscript packing (FunctionBytecodeEmitter.Calls.cs):
-                    // `BitOr dstReg, shiftedSubscript, basePackedReg` -> trace insn.C.
-                    foreach (int p in preds[rel])
-                    {
-                        if (visited.Add((p, insn.C)))
-                        {
-                            queue.Enqueue((p, insn.C));
-                        }
-                    }
-
-                    continue;
-                }
-
-                return false;
-            }
-
-            if (preds[rel].Count == 0)
-            {
-                return false;
-            }
-
-            foreach (int p in preds[rel])
-            {
-                if (visited.Add((p, curReg)))
-                {
-                    queue.Enqueue((p, curReg));
-                }
-            }
-        }
-
-        return foundAnyDef;
-    }
-
-    private static bool DefinesIntReg(in Instruction insn, ushort reg)
-    {
-        switch (insn.Op)
-        {
-            case OpCode.LoadIntImm:
-            case OpCode.LoadIntConst:
-            case OpCode.MoveInt:
-            case OpCode.AddInt:
-            case OpCode.SubInt:
-            case OpCode.MulInt:
-            case OpCode.DivInt:
-            case OpCode.ModInt:
-            case OpCode.NegInt:
-            case OpCode.PowerInt:
-            case OpCode.TimesFloat:
-            case OpCode.BitAnd:
-            case OpCode.BitOr:
-            case OpCode.BitXor:
-            case OpCode.BitNot:
-            case OpCode.ShiftLeft:
-            case OpCode.ShiftRight:
-            case OpCode.LogicalAnd:
-            case OpCode.LogicalNot:
-            case OpCode.CmpEqInt:
-            case OpCode.CmpNeInt:
-            case OpCode.CmpLtInt:
-            case OpCode.CmpLeInt:
-            case OpCode.CmpGtInt:
-            case OpCode.CmpGeInt:
-            case OpCode.CmpEqStr:
-            case OpCode.CmpNeStr:
-            case OpCode.CmpLtStr:
-            case OpCode.CmpLeStr:
-            case OpCode.CmpGtStr:
-            case OpCode.CmpGeStr:
-            case OpCode.ToInt:
-            case OpCode.AddIntImm:
-            case OpCode.SubIntImm:
-            case OpCode.MulIntImm:
-            case OpCode.CmpIntImm:
-            case OpCode.LoadCharaInt1DImm:
-            case OpCode.LoadStaticInt:
-            case OpCode.LoadStaticInt1D:
-            case OpCode.LoadStaticInt2D:
-            case OpCode.LoadStaticInt3D:
-            case OpCode.LoadCharaInt1D:
-            case OpCode.LoadCharaInt2D:
-            case OpCode.LoadRefInt:
-            case OpCode.LoadStaticInt1DImm:
-            case OpCode.ForStep:
-            case OpCode.WaitInput:
-            case OpCode.GraphicsCreate:
-            case OpCode.GraphicsDispose:
-            case OpCode.GraphicsClear:
-            case OpCode.SpriteDispose:
-            case OpCode.CbgSetGraphics:
-            case OpCode.CbgSetButtonMap:
-            case OpCode.CbgSetSprite:
-            case OpCode.CbgClear:
-            case OpCode.BuiltinCallInt:
-            case OpCode.DynamicEvalExprInt:
-            case OpCode.DynamicGetVarInt:
-            case OpCode.DynamicExistVar:
-            case OpCode.DynamicExistVarCell:
-            case OpCode.IntToReal:
-            case OpCode.RealToInt:
-            case OpCode.AddReal:
-            case OpCode.SubReal:
-            case OpCode.MulReal:
-            case OpCode.DivReal:
-            case OpCode.ModReal:
-            case OpCode.NegReal:
-            case OpCode.PowerReal:
-            case OpCode.CmpEqReal:
-            case OpCode.CmpNeReal:
-            case OpCode.CmpLtReal:
-            case OpCode.CmpLeReal:
-            case OpCode.CmpGtReal:
-            case OpCode.CmpGeReal:
-            case OpCode.LogicalNotReal:
-                return insn.A == reg;
-
-            case OpCode.AddStoreStaticInt1DImm:
-            {
-                BytecodeAbi.UnpackAddStoreAux(insn.Aux, out _, out _, out bool discardDst);
-                return !discardDst && insn.A == reg;
-            }
-
-            case OpCode.Call:
-            case OpCode.CallDynamic:
-            case OpCode.TryCall:
-                return (insn.Aux & BytecodeAbi.CallExpectsStringReturnBit) == 0 && insn.A == reg;
-
-            case OpCode.ForInit:
-                return (insn.Aux & 1) != 0 && insn.A == reg;
-
-            default:
-                return false;
-        }
-    }
-
     private static bool DefinesStrReg(in Instruction insn, ushort reg)
     {
         switch (insn.Op)
@@ -1497,6 +1038,7 @@ internal static class BytecodePostLinkOptimizer
             }
 
             case OpCode.Call:
+            case OpCode.CallExtension:
             case OpCode.CallDynamic:
             case OpCode.TryCall:
                 return (insn.Aux & BytecodeAbi.CallExpectsStringReturnBit) != 0 && insn.A == reg;

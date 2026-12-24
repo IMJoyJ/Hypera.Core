@@ -136,40 +136,40 @@ public enum ConfigCode
 
 public enum TextDrawingMode
 {
-    GRAPHICS,
-    TEXTRENDERER,
-    WINAPI,
+    GRAPHICS = 0,
+    TEXTRENDERER = 1,
+    WINAPI = 2,
 }
 
 public enum ReduceArgumentOnLoadFlag
 {
-    YES,
-    ONCE,
-    NO,
+    YES = 0,
+    ONCE = 1,
+    NO = 2,
 }
 
 public enum DisplayWarningFlag
 {
-    IGNORE,
-    LATER,
-    ONCE,
-    DISPLAY,
+    IGNORE = 0,
+    LATER = 1,
+    ONCE = 2,
+    DISPLAY = 3,
 }
 
 public enum TextEditorType
 {
-    SAKURA,
-    TERAPAD,
-    EMEDITOR,
-    USER_SETTING,
+    SAKURA = 0,
+    TERAPAD = 1,
+    EMEDITOR = 2,
+    USER_SETTING = 3,
 }
 
 public enum UseLanguage
 {
-    JAPANESE,
-    KOREAN,
-    CHINESE_HANS,
-    CHINESE_HANT,
+    JAPANESE = 0,
+    KOREAN = 1,
+    CHINESE_HANS = 2,
+    CHINESE_HANT = 3,
 }
 
 /// <summary>

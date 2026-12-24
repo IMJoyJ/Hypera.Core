@@ -247,6 +247,20 @@ public enum InstructionTraitFlags : uint
 /// <summary>
 /// Shared helper routines for packing and unpacking <see cref="Instruction"/> call/ref ABI payloads.
 /// </summary>
+/// <remarks>
+/// <para>
+/// User call window: <c>Reg4(Call, dstReg, intBase, strBase, argCount, functionId,
+/// PackUserCallAux(tags, expectsStr, isMethodCall))</c>. Argument <c>i</c> is in int register <c>intBase + i</c>
+/// (tag <see cref="CallArgTag.Int"/>, or <see cref="CallArgTag.ByRef"/> with a <see cref="PackByRefTarget"/>
+/// value) or str register <c>strBase + i</c>. Above <see cref="MaxInlineUserCallArgs"/> arguments, the tag of
+/// every argument is also in int register <c>intBase + argCount + i</c>.
+/// </para>
+/// <para>
+/// <see cref="OpCode.CallExtension"/> has exactly this layout, with the index into
+/// <see cref="BytecodeModule.ExtensionImports"/> in place of the function id. That index never names a
+/// function of the module.
+/// </para>
+/// </remarks>
 public static class BytecodeAbi
 {
     public const ushort StrFormImplicitBeginBit = 1 << 14;

@@ -16,6 +16,7 @@ public static partial class BytecodeVerifier
         int fnEnd,
         Instruction insn,
         int funcCount,
+        int importCount,
         ImmutableArray<long> intConsts,
         ImmutableArray<string> strConsts,
         ImmutableArray<DenseIntJumpTable> denseJumpTables,
@@ -178,6 +179,19 @@ public static partial class BytecodeVerifier
 
                 case OpCode.LoadIntConst:
                     return CheckInt(insn.A, "A") && CheckIntConst(insn.Immediate);
+
+                case OpCode.LoadByRefTarget:
+                {
+                    var (slotId, origin, _) = BytecodeAbi.UnpackByRefTarget(insn.WideImmediate);
+                    if (origin > VariableSlotOrigin.RefPassthrough)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} (LoadByRefTarget): unsupported VariableSlotOrigin {(ushort)origin}.";
+                        return false;
+                    }
+
+                    return CheckInt(insn.A, "A")
+                        && (origin == VariableSlotOrigin.ModuleStatic ? CheckStaticSlot(slotId) : CheckFrameLocalSlot(slotId, out _));
+                }
 
                 case OpCode.LoadStrConst:
                     return CheckStr(insn.A, "A") && CheckStrConst(insn.Immediate);
@@ -718,6 +732,17 @@ public static partial class BytecodeVerifier
                     if ((uint)insn.Immediate >= (uint)funcCount)
                     {
                         localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): target FunctionId {insn.Immediate} out of bounds (Functions.Length={funcCount}).";
+                        return false;
+                    }
+
+                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
+                }
+
+                case OpCode.CallExtension:
+                {
+                    if ((uint)insn.Immediate >= (uint)importCount)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): import index {insn.Immediate} out of bounds (ExtensionImports.Length={importCount}).";
                         return false;
                     }
 

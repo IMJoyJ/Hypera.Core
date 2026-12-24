@@ -27,6 +27,9 @@ public sealed record CompilerExternalContext
     public ImmutableArray<Diagnostic> DataDiagnostics { get; init; } = ImmutableArray<Diagnostic>.Empty;
     public bool IsDebugMode { get; init; }
 
+    /// <summary>Compile without knowing the game.</summary>
+    public bool IsPluginUnit { get; init; }
+
     public static CompilerExternalContext FromGameData(GameData gameData, bool ignoreCase = true, bool isDebugMode = false)
     {
         ArgumentNullException.ThrowIfNull(gameData);

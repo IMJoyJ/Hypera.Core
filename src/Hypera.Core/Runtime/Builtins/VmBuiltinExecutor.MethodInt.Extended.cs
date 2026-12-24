@@ -496,6 +496,10 @@ internal static partial class VmBuiltinExecutor
                 engine.InitHotkeyStates(w.HasArg(0) ? (int)w.GetInt(0) : 0);
                 return 0L;
 
+            case BuiltinMethodKind.HPR_HASINSTR:
+            case BuiltinMethodKind.HPR_AUDIO_STATE:
+                throw new NotSupportedException($"Built-in function '{kind}' is not implemented yet.");
+
             default:
                 return 0L;
         }

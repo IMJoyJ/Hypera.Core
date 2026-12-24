@@ -145,6 +145,17 @@ public sealed record VariableSlotDescriptor(
     ImmutableArray<long> DefaultIntValues = default,
     ImmutableArray<string> DefaultStrValues = default);
 
+/// <summary>
+/// Properties of a compiled function that matter to plugins.
+/// </summary>
+[Flags]
+public enum FunctionAttributes : byte
+{
+    None = 0,
+    Exported = 1,
+    BodyOmitted = 2,
+}
+
 public sealed record FunctionParameterDescriptor(
     string Name,
     VariableValueKind ValueKind,
@@ -172,6 +183,7 @@ public sealed record FunctionDescriptor(
     public int ArgSlotId { get; init; } = -1;
     public int ArgsSlotId { get; init; } = -1;
     public int ArgfSlotId { get; init; } = -1;
+    public FunctionAttributes Attributes { get; init; }
 }
 
 public readonly record struct EventHandlerEntry(
@@ -225,6 +237,8 @@ public sealed class BytecodeModule
     public ImmutableArray<EventFunctionGroup> EventGroups { get; init; } = [];
     public ImmutableArray<VariableSlotDescriptor> StaticVariables { get; init; } = [];
     public ImmutableArray<string> DefinedMacros { get; init; } = [];
+    public ImmutableArray<ExtensionImport> ExtensionImports { get; init; } = [];
+    public ImmutableArray<string> RequiredFeatures { get; init; } = [];
     public SourceMap SourceMap { get; init; } = SourceMap.Empty;
     public FunctionStaticDefaultSizes DefaultFunctionStaticSizes { get; init; } = FunctionStaticDefaultSizes.Default;
 

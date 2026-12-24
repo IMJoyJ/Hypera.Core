@@ -131,6 +131,11 @@ public enum OpCode : ushort
     ReturnStr = 0x00A0,
     BeginSystemPhase = 0x00A1,
 
+    // Plugin Platform
+    /// <summary>Operands as <see cref="Call"/> with an import index; see <see cref="Compiler.BytecodeAbi"/>.</summary>
+    CallExtension = 0x00A2,
+    LoadByRefTarget = 0x00A3,
+
     // Stackless Suspension & Input
     WaitInput = 0x00B0,
     YieldFrame = 0x00B1,

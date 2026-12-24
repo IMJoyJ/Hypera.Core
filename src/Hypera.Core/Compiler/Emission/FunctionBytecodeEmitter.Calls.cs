@@ -412,7 +412,7 @@ internal sealed partial class FunctionBytecodeEmitter
             }
 
             // Non-chara ByRef binding ignores fixedIdx0, so never re-evaluate any subscript expression.
-            EmitLoadIntLiteral(refDstReg, BytecodeAbi.PackByRefTarget(slotId, origin, -1));
+            EmitLoadByRefTarget(refDstReg, slotId, origin);
             return;
         }
 
@@ -431,7 +431,7 @@ internal sealed partial class FunctionBytecodeEmitter
             }
 
             int fixedIdx0 = charaSub is IntLiteralExpr c0 ? (int)c0.Value : -1;
-            EmitLoadIntLiteral(refDstReg, BytecodeAbi.PackByRefTarget(slotId, origin, fixedIdx0));
+            EmitLoadByRefTarget(refDstReg, slotId, origin, fixedIdx0);
             return;
         }
 
@@ -565,13 +565,13 @@ internal sealed partial class FunctionBytecodeEmitter
         ExprNode? subExpr = SelectByRefIndexExpr(va, useCharaElementSubscript);
         if (subExpr is null)
         {
-            EmitLoadIntLiteral(dstReg, BytecodeAbi.PackByRefTarget(slotId, origin, -1));
+            EmitLoadByRefTarget(dstReg, slotId, origin);
             return;
         }
 
         if (subExpr is IntLiteralExpr c0)
         {
-            EmitLoadIntLiteral(dstReg, BytecodeAbi.PackByRefTarget(slotId, origin, (int)c0.Value));
+            EmitLoadByRefTarget(dstReg, slotId, origin, (int)c0.Value);
             return;
         }
 
@@ -585,7 +585,6 @@ internal sealed partial class FunctionBytecodeEmitter
 
     private void EmitDynamicByRefSubscriptPack(int slotId, VariableSlotOrigin origin, ushort subReg, ushort dstReg)
     {
-        long basePacked = BytecodeAbi.PackByRefTarget(slotId, origin, -1);
         var mark = MarkTempRegs();
         ushort tmp = AllocateIntReg();
         EmitLoadIntLiteral(tmp, 1L);
@@ -594,30 +593,20 @@ internal sealed partial class FunctionBytecodeEmitter
         _module.Emit(Instruction.Reg3(OpCode.BitAnd, dstReg, dstReg, tmp));
         EmitLoadIntLiteral(tmp, 40L);
         _module.Emit(Instruction.Reg3(OpCode.ShiftLeft, dstReg, dstReg, tmp));
-        EmitLoadIntLiteral(tmp, basePacked);
+        EmitLoadByRefTarget(tmp, slotId, origin);
         _module.Emit(Instruction.Reg3(OpCode.BitOr, dstReg, dstReg, tmp));
         ReleaseTempRegs(mark);
     }
 
-    public long EncodeByRefVariable(VariableAccessExpr va)
-    {
-        ResolvedVariable v = va.Variable;
-        int fixedIdx0 = (!va.IsBareArrayReference && va.Subscripts is [IntLiteralExpr c0, ..])
-            ? (int)c0.Value
-            : -1;
-
-        if (v.IsByRef && _localSlotMap.TryGetValue(v, out int refIdx))
-        {
-            return BytecodeAbi.PackByRefTarget(refIdx, VariableSlotOrigin.RefPassthrough, fixedIdx0);
-        }
-
-        if (_localSlotMap.TryGetValue(v, out int localIdx))
-        {
-            return BytecodeAbi.PackByRefTarget(localIdx, VariableSlotOrigin.FrameLocal, fixedIdx0);
-        }
-
-        return BytecodeAbi.PackByRefTarget(v.SlotId, VariableSlotOrigin.ModuleStatic, fixedIdx0);
-    }
+    /// <summary>
+    /// By-reference targets get their own opcode so that every static slot number in an instruction stream
+    /// can be recognised, and rewritten, from the opcode alone.
+    /// </summary>
+    private void EmitLoadByRefTarget(ushort dstReg, int slotId, VariableSlotOrigin origin, int fixedIndex0 = -1) =>
+        _module.Emit(Instruction.FromWideImmediate(
+            OpCode.LoadByRefTarget,
+            dstReg,
+            BytecodeAbi.PackByRefTarget(slotId, origin, fixedIndex0)));
 
     private static bool IsRefParamAt(MethodOverloadSpec ov, int idx)
     {

@@ -512,6 +512,7 @@ public static partial class BytecodeVerifier
                 fnEnd,
                 insn,
                 funcCount,
+                module.ExtensionImports.IsDefault ? 0 : module.ExtensionImports.Length,
                 intConsts,
                 strConsts,
                 denseJumpTables,

@@ -2199,6 +2199,7 @@ internal static class BytecodeCfgOptimizer
             or OpCode.CallDynamic
             or OpCode.CallEventGroup
             or OpCode.CallSharpPlugin
+            or OpCode.CallExtension
             or OpCode.JumpFunc
             or OpCode.TryJumpFunc
             or OpCode.JumpFuncDynamic
@@ -2263,6 +2264,7 @@ internal static class BytecodeCfgOptimizer
             case OpCode.LoadRefInt:
             case OpCode.ForStep:
             case OpCode.Call:
+            case OpCode.CallExtension:
             case OpCode.TryCall:
             case OpCode.CallDynamic:
             case OpCode.WaitInput:
@@ -2295,6 +2297,7 @@ internal static class BytecodeCfgOptimizer
             case OpCode.CmpGtReal:
             case OpCode.CmpGeReal:
             case OpCode.LogicalNotReal:
+            case OpCode.LoadByRefTarget:
                 ClearRegTag(regTag, insn.A, intRegCount);
                 break;
 
@@ -3044,7 +3047,7 @@ internal static class BytecodeCfgOptimizer
                     {
                         OpCode.CatchEnter => 1UL << catchTargetIndex![last.Immediate],
                         OpCode.CatchLeave => 0UL,
-                        OpCode.Call or OpCode.TryCall or OpCode.CallDynamic => 0UL,
+                        OpCode.Call or OpCode.CallExtension or OpCode.TryCall or OpCode.CallDynamic => 0UL,
                         _ => inC,
                     };
 
@@ -3290,6 +3293,7 @@ internal static class BytecodeCfgOptimizer
                 break;
 
             case OpCode.LoadIntImm:
+            case OpCode.LoadByRefTarget:
             case OpCode.LoadIntConst:
             case OpCode.LoadStaticInt:
             case OpCode.LoadStaticInt1DImm:
@@ -3815,6 +3819,7 @@ internal static class BytecodeCfgOptimizer
                 break;
 
             case OpCode.Call:
+            case OpCode.CallExtension:
             case OpCode.TryCall:
             case OpCode.JumpFunc:
             case OpCode.TryJumpFunc:

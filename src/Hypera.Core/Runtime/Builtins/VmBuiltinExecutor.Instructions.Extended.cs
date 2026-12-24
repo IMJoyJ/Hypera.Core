@@ -297,6 +297,13 @@ internal static partial class VmBuiltinExecutor
                 vars.Result = engine.ResolveConfigInt("ForbidUpdateCheck") != 0 ? 4L : 3L;
                 return null;
 
+            case BuiltinInstructionKind.HPR_OVERLAY:
+            case BuiltinInstructionKind.HPR_TEXT_OUTLINE:
+            case BuiltinInstructionKind.HPR_TEXT_BGCOLOR:
+            case BuiltinInstructionKind.HPR_LAYER_TRANSFORM:
+            case BuiltinInstructionKind.HPR_AUDIO_FADE:
+                throw new NotSupportedException($"Built-in instruction '{kind}' is not implemented yet.");
+
             default:
                 return null;
         }
