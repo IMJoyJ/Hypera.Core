@@ -113,6 +113,17 @@ public sealed partial class ErhCompiler
                         : VariableValueKind.Int;
                 ParseSharpFunctionRef(line, pos, retKind, diagnostics);
             }
+            else if (directive.Equals("HPR_INSTR", cmp)
+                || directive.Equals("HPR_FUNC", cmp)
+                || directive.Equals("HPR_FUNCS", cmp))
+            {
+                ExtensionValueKind returnKind = directive.Equals("HPR_FUNC", cmp)
+                    ? ExtensionValueKind.Int
+                    : directive.Equals("HPR_FUNCS", cmp)
+                        ? ExtensionValueKind.Str
+                        : ExtensionValueKind.None;
+                ParseExtensionDeclaration(line, pos, directive, returnKind, diagnostics);
+            }
             else
             {
                 diagnostics.ReportError(
@@ -246,6 +257,11 @@ public sealed partial class ErhCompiler
             return null;
         }
 
+        if (_symbols.ReportLocalVariableNameClash(resolved.Name, line.CreateSpan(0, line.Text.Length), line.FilePath, diagnostics))
+        {
+            return null;
+        }
+
         if (_symbols.IsReservedKeyword(resolved.Name)
             || _symbols.IsFunctionLocalBuiltinName(resolved.Name)
             || ownerFunction.PrivateVariables.ContainsKey(resolved.Name))
@@ -307,6 +323,7 @@ public sealed partial class ErhCompiler
         }
 
         // Tokenize macro body WITHOUT expanding nested macros yet (expansion happens recursively with guard at use site!)
+        int bodyStart = pos;
         ImmutableArray<ErbToken> bodyTokens = _lexer.TokenizeSlice(
             line.Text,
             ref pos,
@@ -318,7 +335,11 @@ public sealed partial class ErhCompiler
             LexModeFlags.AllowAssignment | LexModeFlags.DisableMacroExpansion,
             stopChar: '\0');
 
-        _symbols.TryAddMacro(new DefineMacroSymbol(macroName, bodyTokens, macroSpan), line.FilePath, diagnostics);
+        // Ends at the last token: a trailing ";#;" comment would come alive in the run-time lexer, which is in debug mode.
+        string body = bodyTokens.IsEmpty
+            ? string.Empty
+            : line.Text[bodyStart..Math.Min(line.Text.Length, bodyTokens[^1].Span.EndColumn - line.StartColumn + 1)];
+        _symbols.TryAddMacro(new DefineMacroSymbol(macroName, bodyTokens, macroSpan, body), line.FilePath, diagnostics);
     }
 
     private void ParseSharpFunctionRef(PreprocessedLine line, int pos, VariableValueKind returnKind, DiagnosticBag diagnostics)

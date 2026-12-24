@@ -85,6 +85,13 @@ internal sealed class ModuleEmitBuilder
 
     public SymbolTable Symbols { get; }
     public SourceMapBuilder SourceMap => _sourceMap;
+    private readonly HashSet<int> _usedExtensions = [];
+
+    /// <summary>Import indexes of the extension instructions that the emitted code uses.</summary>
+    public IReadOnlySet<int> UsedExtensions => _usedExtensions;
+
+    public void UseExtension(int importIndex) => _usedExtensions.Add(importIndex);
+
     public int CurrentPc => _instructions.Count;
 
     public int TargetSlotId { get; }

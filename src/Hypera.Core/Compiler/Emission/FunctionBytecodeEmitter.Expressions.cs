@@ -431,19 +431,28 @@ internal sealed partial class FunctionBytecodeEmitter
                 {
                     // Dynamic string keyword subscript resolution via BuiltinCallInt(ResolveKeywordIndex)
                     var mark = MarkTempRegs();
-                    ushort strBase = AllocateContiguousStrRegs(3);
-                    ushort intBase = AllocateContiguousIntRegs(3);
+                    int argCount = kw.ByPosition ? 4 : 3;
+                    ushort strBase = AllocateContiguousStrRegs(argCount);
+                    ushort intBase = AllocateContiguousIntRegs(argCount);
                     EmitLoadStrLiteral(strBase, kw.VariableName);
                     EmitLoadIntLiteral((ushort)(intBase + 1), kw.DimensionIndex);
                     EmitStrExprInto(kw.KeyStringExpr, (ushort)(strBase + 2));
 
-                    ushort aux = BytecodeAbi.PackBuiltinArgTags([CallArgTag.Str, CallArgTag.Int, CallArgTag.Str]);
+                    // The fourth argument tells the run time that the number is a subscript position.
+                    if (kw.ByPosition)
+                    {
+                        EmitLoadIntLiteral((ushort)(intBase + 3), 1);
+                    }
+
+                    ushort aux = BytecodeAbi.PackBuiltinArgTags(kw.ByPosition
+                        ? [CallArgTag.Str, CallArgTag.Int, CallArgTag.Str, CallArgTag.Int]
+                        : [CallArgTag.Str, CallArgTag.Int, CallArgTag.Str]);
                     _module.Emit(Instruction.Reg4(
                         OpCode.BuiltinCallInt,
                         dstReg,
                         intBase,
                         strBase,
-                        3,
+                        (ushort)argCount,
                         (int)BuiltinMethodKind.ResolveKeywordIndex,
                         aux));
                     ReleaseTempRegs(mark);
@@ -452,6 +461,10 @@ internal sealed partial class FunctionBytecodeEmitter
 
             case BuiltinMethodCallExpr bm:
                 EmitBuiltinMethodCall(bm, dstReg);
+                return;
+
+            case ExtensionCallExpr ext:
+                EmitExtensionCall(ext.Declaration, ext.Arguments, dstReg, isMethodCall: true);
                 return;
 
             case UserMethodCallExpr um:
@@ -584,6 +597,10 @@ internal sealed partial class FunctionBytecodeEmitter
 
             case BuiltinMethodCallExpr bm:
                 EmitBuiltinMethodCall(bm, dstReg);
+                return;
+
+            case ExtensionCallExpr ext:
+                EmitExtensionCall(ext.Declaration, ext.Arguments, dstReg, isMethodCall: true);
                 return;
 
             case UserMethodCallExpr um:

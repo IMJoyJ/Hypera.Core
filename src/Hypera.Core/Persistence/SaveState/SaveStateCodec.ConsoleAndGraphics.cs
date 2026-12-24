@@ -21,6 +21,11 @@ public static partial class SaveStateCodec
             WriteString(w, bg.SpriteName);
             w.Write(bg.Depth);
             w.Write(bg.Opacity);
+            w.Write(bg.OffsetX);
+            w.Write(bg.OffsetY);
+            w.Write(bg.ScalePercent);
+            w.Write(bg.RotationDegrees);
+            w.Write(bg.TransformOpacity);
         }
 
         w.Write(c.CbgLayers.Length);
@@ -57,6 +62,9 @@ public static partial class SaveStateCodec
             w.Write(run.ForeColorRgba);
             w.Write(run.FocusColorRgba);
             w.Write((byte)run.FontStyle);
+            w.Write(run.OutlineRgba);
+            w.Write(run.OutlineWidth);
+            w.Write(run.BackgroundRgba);
         }
 
         w.Write(c.NextLogicalLineId);
@@ -99,6 +107,13 @@ public static partial class SaveStateCodec
         w.Write(c.ButtonWrap);
         w.Write(c.ExpandTabs);
         w.Write(c.LastOutputWasInPlaceReplacement);
+
+        // Only the target of a transition is saved: the host's animation clock starts over in another session.
+        w.Write(c.Overlay is not null);
+        if (c.Overlay is { } overlay) w.Write(overlay.ToRgba);
+        w.Write(c.TextOutlineRgba);
+        w.Write(c.TextOutlineWidth);
+        w.Write(c.TextBackgroundRgba);
     }
 
     private static VirtualConsoleBuffer.ConsoleBufferUndoSnapshot ReadConsoleSection(BinaryReader r, SaveStateReadOptions opts)
@@ -111,7 +126,15 @@ public static partial class SaveStateCodec
         var bgImages = new BackgroundImageLayer[bgCount];
         for (int i = 0; i < bgCount; i++)
         {
-            bgImages[i] = new BackgroundImageLayer(ReadString(r, opts), r.ReadInt32(), r.ReadSingle());
+            bgImages[i] = new BackgroundImageLayer(
+                ReadString(r, opts),
+                r.ReadInt32(),
+                r.ReadSingle(),
+                r.ReadInt32(),
+                r.ReadInt32(),
+                r.ReadInt32(),
+                r.ReadInt32(),
+                r.ReadByte());
         }
 
         int cbgCount = ReadBoundedCount(r, opts.MaxCollectionCount, "CbgLayers count");
@@ -149,7 +172,10 @@ public static partial class SaveStateCodec
                 FontFamily: ReadString(r, opts),
                 ForeColorRgba: r.ReadUInt32(),
                 FocusColorRgba: r.ReadUInt32(),
-                FontStyle: (FontStyleFlags)r.ReadByte());
+                FontStyle: (FontStyleFlags)r.ReadByte(),
+                OutlineRgba: r.ReadUInt32(),
+                OutlineWidth: r.ReadInt32(),
+                BackgroundRgba: r.ReadUInt32());
         }
 
         long nextLogicalId = r.ReadInt64();
@@ -186,6 +212,16 @@ public static partial class SaveStateCodec
         bool buttonWrap = r.ReadBoolean();
         bool expandTabs = r.ReadBoolean();
         bool lastWasInPlace = r.ReadBoolean();
+        ColorTransition? overlayState = null;
+        if (r.ReadBoolean())
+        {
+            uint overlayRgba = r.ReadUInt32();
+            overlayState = new ColorTransition(overlayRgba, overlayRgba, 0L, 0);
+        }
+
+        uint outlineRgba = r.ReadUInt32();
+        int outlineWidth = r.ReadInt32();
+        uint textBackgroundRgba = r.ReadUInt32();
 
         return new VirtualConsoleBuffer.ConsoleBufferUndoSnapshot(
             PhysicalLines: physicalLines,
@@ -213,7 +249,11 @@ public static partial class SaveStateCodec
             ReplaceBackslashWithYen: replaceYen,
             ButtonWrap: buttonWrap,
             ExpandTabs: expandTabs,
-            LastOutputWasInPlaceReplacement: lastWasInPlace);
+            LastOutputWasInPlaceReplacement: lastWasInPlace,
+            Overlay: overlayState,
+            TextOutlineRgba: outlineRgba,
+            TextOutlineWidth: outlineWidth,
+            TextBackgroundRgba: textBackgroundRgba);
     }
 
     private static void WriteConsoleLines(BinaryWriter w, IReadOnlyList<ConsoleLine> lines)
@@ -312,6 +352,9 @@ public static partial class SaveStateCodec
         WriteNullableString(w, part.ImageSrcMap);
         w.Write(part.FlipX);
         w.Write(part.FlipY);
+        w.Write(part.OutlineColorRgba);
+        w.Write(part.OutlineWidth);
+        w.Write(part.BackgroundRgba);
 
         w.Write(part.Div is not null);
         if (part.Div is { } div)
@@ -376,6 +419,9 @@ public static partial class SaveStateCodec
         string? imgMap = ReadNullableString(r, opts);
         bool flipX = r.ReadBoolean();
         bool flipY = r.ReadBoolean();
+        uint partOutlineRgba = r.ReadUInt32();
+        int partOutlineWidth = r.ReadInt32();
+        uint partBackgroundRgba = r.ReadUInt32();
 
         DivBoxStyle? div = null;
         if (r.ReadBoolean())
@@ -418,6 +464,9 @@ public static partial class SaveStateCodec
             ImageSrcMap: imgMap,
             FlipX: flipX,
             FlipY: flipY,
+            OutlineColorRgba: partOutlineRgba,
+            OutlineWidth: partOutlineWidth,
+            BackgroundRgba: partBackgroundRgba,
             Div: div);
     }
 

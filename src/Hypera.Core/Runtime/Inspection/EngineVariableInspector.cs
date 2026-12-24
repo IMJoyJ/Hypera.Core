@@ -611,7 +611,12 @@ public static class EngineVariableInspector
             return BuildSummaryFromMaterializedSlot(mat, scope, functionName, includeReadOnly);
         }
 
-        BuiltinVariableCatalog.TryGet(desc.Name, ignoreCase: true, out BuiltinVariableSpec? builtinSpec);
+        BuiltinVariableSpec? builtinSpec = null;
+        if (!desc.IsGameDefined)
+        {
+            BuiltinVariableCatalog.TryGet(desc.Name, ignoreCase: true, out builtinSpec);
+        }
+
         bool isCalc = builtinSpec is { IsCalc: true };
         bool isReadOnly = desc.IsConst || (builtinSpec?.IsReadOnly ?? false) || isCalc;
         if (!includeReadOnly && isReadOnly)

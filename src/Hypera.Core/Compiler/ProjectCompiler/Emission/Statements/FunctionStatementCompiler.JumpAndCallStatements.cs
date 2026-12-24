@@ -193,7 +193,8 @@ public sealed partial class ErbProjectCompiler
             UserFunctionSymbol? targetFn = _symbols.TryResolveCallableFunction(rawName);
             if (targetFn is null)
             {
-                if (!isTry)
+                // A plugin unit does not know the game's functions, so even TRY forms have to look when they run.
+                if (!isTry || _symbols.External.IsPluginUnit)
                 {
                     ReportMissingFunctionWarning(
                         "ERA1612",
@@ -202,13 +203,20 @@ public sealed partial class ErbProjectCompiler
                         [spec.Name, rawName]);
 
                     ImmutableArray<ExprNode?> lateArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
+                    if (isTryC)
+                    {
+                        int catchGroup = _nextCatchGroupId++;
+                        int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
+                        _catchStack.Push(new CatchFrame(spec.Name, lineSpan, catchGroup, ce));
+                    }
+
                     _emitter.EmitDynamicUserCall(
                         new StrLiteralExpr(rawName, lineSpan),
                         lateArgs,
                         dstReturnReg: 0,
                         expectsStr: false,
                         isMethodCall: false,
-                        isTry: false,
+                        isTry: isTry,
                         isJump: isJump);
                     return;
                 }
@@ -327,6 +335,7 @@ public sealed partial class ErbProjectCompiler
                 return;
             }
 
+            ReportConstantGameTarget(nameForm, lineSpan);
             ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
 
             if (isTryC)
@@ -775,6 +784,7 @@ public sealed partial class ErbProjectCompiler
                     out int argsOff))
                 {
                     StrFormExpr form = ParseFormString(rawFormTarget, fl, fArgCol, fSpan, trimOuterSpaces: true);
+                    ReportConstantGameTarget(form, fSpan);
                     ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(fl, rawArgs, fArgCol + argsOff, targetFn: null, fSpan);
                     items.Add((form, callArgs, fSpan));
                 }

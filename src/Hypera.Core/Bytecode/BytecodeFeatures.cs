@@ -1,0 +1,15 @@
+using System.Collections.Frozen;
+
+namespace Hypera.Bytecode;
+
+/// <summary>
+/// Engine capabilities that a <c>.heb</c> file can require in its <c>FEAT</c> section.
+/// </summary>
+/// <remarks>
+/// Everything in the engine when HEB v5 is finalised is the baseline and is not listed. Instructions, built-in
+/// functions, opcodes and built-in variables added later each belong to a name that is added here and never removed.
+/// </remarks>
+internal static class BytecodeFeatures
+{
+    public static FrozenSet<string> Supported { get; } = FrozenSet<string>.Empty;
+}

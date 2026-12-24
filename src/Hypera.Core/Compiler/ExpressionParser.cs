@@ -27,6 +27,12 @@ public sealed partial class ExpressionParser
 
     internal bool AllowDeferredMissingFunctions { get; set; }
 
+    /// <summary>
+    /// Set for text that a loaded game reads at run time: says whether a built-in method was added after the game
+    /// was published, in which case a function of the game with the same name wins over it.
+    /// </summary>
+    internal Func<BuiltinMethodKind, bool>? MethodIsNewerThanGame { get; set; }
+
     internal static ExprNode PromoteToReal(ExprNode expr, SourceSpan? spanOverride = null)
     {
         SourceSpan span = spanOverride ?? expr.Span;

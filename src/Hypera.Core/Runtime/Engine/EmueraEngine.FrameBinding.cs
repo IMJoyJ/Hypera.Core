@@ -1,4 +1,5 @@
 using System.Globalization;
+using Hypera.Localization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 
@@ -106,6 +107,16 @@ public sealed partial class EmueraEngine
 
     private FunctionRuntimePlan GetOrCreateFunctionPlan(FunctionDescriptor desc)
     {
+        // Such a function has no code of its own: its entry point is the next function's.
+        if ((desc.Attributes & FunctionAttributes.BodyOmitted) != 0)
+        {
+            throw new InvalidOperationException(HyperaLocalizer.Default.Format(
+                "diag.runtime.body_omitted",
+                null,
+                "Function '@{0}' was not compiled because the game never calls it. Add #HPR_EXPORT under its header to keep it.",
+                desc.Name));
+        }
+
         int fnId = desc.FunctionId;
         if ((uint)fnId < (uint)_functionPlans.Length)
         {

@@ -175,8 +175,8 @@ public sealed class SkiaRealNumericProfileTests
         }
 
         // Standard catalogs remain untouched.
-        Assert.Equal(289, BuiltinMethodCatalog.All.Length);
-        Assert.Equal(168, BuiltinVariableCatalog.All.Length);
+        Assert.Equal(291, BuiltinMethodCatalog.All.Length);
+        Assert.Equal(171, BuiltinVariableCatalog.All.Length);
 
         // Pure integer ERB emits identical instruction streams under standard profile with zero *Real opcodes.
         var vfs = new CompilerMemoryVfs();

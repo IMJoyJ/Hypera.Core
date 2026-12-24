@@ -1,0 +1,222 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using Hypera.Bytecode;
+using Hypera.Compiler;
+using Hypera.Diagnostics;
+
+namespace Hypera.Plugins;
+
+/// <summary>Checks a plugin's code against its manifest, for folders and <c>.hpx</c> files alike.</summary>
+internal static class PluginValidator
+{
+    private const string ReservedPrefix = "HPR_";
+
+    public static ImmutableArray<Diagnostic> Validate(PluginManifest manifest, BytecodeModule module, string location)
+    {
+        var problems = ImmutableArray.CreateBuilder<Diagnostic>();
+        CheckNames(module, location, problems);
+
+        var provided = manifest.Instructions.Select(static i => i.Signature.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (ExtensionImport import in module.ExtensionImports)
+        {
+            if (provided.Contains(import.Signature.Name))
+            {
+                problems.Add(PluginProblems.Error("HPX1130", location, "The plugin provides '{0}' and also declares it; call the handler function directly.", import.Signature.Name));
+            }
+        }
+
+        foreach (PluginInstruction instruction in manifest.Instructions)
+        {
+            string name = instruction.Signature.Name;
+            if (BuiltinInstructionCatalog.TryGet(name, ignoreCase: true, allowScopedVarInstructions: true, out _)
+                || BuiltinMethodCatalog.TryGet(name, ignoreCase: true, skiaRealProfile: true, out _))
+            {
+                problems.Add(PluginProblems.Warning("HPX1133", location, "'{0}' is built into this engine; only older game packages can still use this plugin for it.", name));
+            }
+
+            CheckHandler(module, instruction, location, problems);
+        }
+
+        return problems.ToImmutable();
+    }
+
+    private static void CheckNames(BytecodeModule module, string location, ImmutableArray<Diagnostic>.Builder problems)
+    {
+        void CheckReserved(string name)
+        {
+            if (name.StartsWith(ReservedPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add(PluginProblems.Error("HPX1132", location, "'{0}' uses the prefix HPR_, which is reserved for the engine.", name));
+            }
+        }
+
+        foreach (FunctionDescriptor function in module.Functions)
+        {
+            CheckReserved(function.Name);
+            foreach (VariableSlotDescriptor local in function.LocalVariables)
+            {
+                CheckReserved(local.Name);
+            }
+
+            if (SymbolTable.IsSystemFunctionName(function.Name, ignoreCase: true))
+            {
+                problems.Add(PluginProblems.Warning("HPX1134", location, "'@{0}' is an event or system function; in a plugin it is never called.", function.Name));
+            }
+        }
+
+        foreach (VariableSlotDescriptor variable in module.StaticVariables)
+        {
+            if (variable.Scope == VariableScopeKind.BuiltinStatic)
+            {
+                continue;
+            }
+
+            CheckReserved(variable.Name);
+            if (variable.IsCharaData)
+            {
+                problems.Add(PluginProblems.Error("HPX1131", location, "'{0}' is a CHARADATA variable; plugins cannot declare those.", variable.Name));
+            }
+        }
+
+        foreach (string macro in module.DefinedMacros)
+        {
+            CheckReserved(macro);
+        }
+
+        foreach (ExtensionImport import in module.ExtensionImports)
+        {
+            CheckReserved(import.Signature.Name);
+        }
+    }
+
+    /// <summary>Holds the handler to what a <c>CALL</c> written with the declared arguments would be held to.</summary>
+    private static void CheckHandler(
+        BytecodeModule module,
+        PluginInstruction instruction,
+        string location,
+        ImmutableArray<Diagnostic>.Builder problems)
+    {
+        ExtensionSignature signature = instruction.Signature;
+        string name = signature.Name;
+        string handler = instruction.Handler;
+
+        void Error(string code, string format, params string[] args) =>
+            problems.Add(PluginProblems.Error(code, location, format, args));
+
+        if (module.GetEventGroupMap().ContainsKey(handler))
+        {
+            Error("HPX1122", "'{0}': handler '@{1}' is an event function.", name, handler);
+            return;
+        }
+
+        if (!module.TryGetFunctionByName(handler, out FunctionDescriptor? function) || function is null)
+        {
+            Error("HPX1120", "'{0}': handler '@{1}' does not exist.", name, handler);
+            return;
+        }
+
+        if (function.Attributes.HasFlag(FunctionAttributes.BodyOmitted))
+        {
+            Error("HPX1121", "'{0}': handler '@{1}' was compiled without its body.", name, handler);
+            return;
+        }
+
+        if (signature.ReturnKind == ExtensionValueKind.None)
+        {
+            if (function.IsMethodFunction)
+            {
+                Error("HPX1124", "'{0}' is a statement, so handler '@{1}' cannot be a #FUNCTION or #FUNCTIONS function.", name, handler);
+                return;
+            }
+        }
+        else
+        {
+            VariableValueKind expected = signature.ReturnKind == ExtensionValueKind.Str ? VariableValueKind.Str : VariableValueKind.Int;
+            if (!function.IsMethodFunction || function.MethodReturnKind != expected)
+            {
+                Error("HPX1123", "'{0}': handler '@{1}' needs {2}.", name, handler, expected == VariableValueKind.Str ? "#FUNCTIONS" : "#FUNCTION");
+                return;
+            }
+        }
+
+        ImmutableArray<ExtensionParameter> declared = signature.Parameters.IsDefault ? [] : signature.Parameters;
+        ImmutableArray<FunctionParameterDescriptor> formals = function.Parameters;
+        // A handler without parameters receives argument i in ARG:i or ARGS:i, however many there are.
+        if (formals.IsEmpty)
+        {
+            for (int i = 0; i < declared.Length; i++)
+            {
+                if (declared[i].Kind is ExtensionValueKind.IntRef or ExtensionValueKind.StrRef)
+                {
+                    Error("HPX1126", "'{0}': parameter {1} of handler '@{2}' cannot receive {3}.", name, Number(i + 1), handler, KindName(declared[i].Kind));
+                }
+            }
+
+            return;
+        }
+
+        if (formals.Length < declared.Length)
+        {
+            Error("HPX1125", "'{0}': handler '@{1}' takes {2} argument(s), fewer than the {3} declared.", name, handler, Number(formals.Length), Number(declared.Length));
+            return;
+        }
+
+        for (int i = 0; i < formals.Length; i++)
+        {
+            FunctionParameterDescriptor formal = formals[i];
+            ExtensionValueKind kind = i < declared.Length ? declared[i].Kind
+                : signature.IsVariadic ? declared[^1].Kind
+                : ExtensionValueKind.None;
+            if (kind != ExtensionValueKind.None && !Accepts(module, function, formal, kind))
+            {
+                Error("HPX1126", "'{0}': parameter {1} of handler '@{2}' cannot receive {3}.", name, Number(i + 1), handler, KindName(kind));
+            }
+
+            if (i >= signature.MinArguments
+                && (formal.IsByRef || (!formal.HasDefaultValue && !module.CompilerOptions.CompatiFuncArgOptional)))
+            {
+                Error("HPX1127", "'{0}': parameter {1} of handler '@{2}' can be left out by a caller, so it needs a default and cannot be REF.", name, Number(i + 1), handler);
+            }
+        }
+
+        if (signature.IsVariadic)
+        {
+            problems.Add(PluginProblems.Warning("HPX1128", location, "'{0}': handler '@{1}' receives at most {2} argument(s); further ones are dropped.", name, handler, Number(formals.Length)));
+        }
+    }
+
+    private static bool Accepts(BytecodeModule module, FunctionDescriptor function, FunctionParameterDescriptor formal, ExtensionValueKind kind)
+    {
+        if (formal.RegisterOrSlotIndex < 0)
+        {
+            return false;
+        }
+
+        if (kind is ExtensionValueKind.IntRef or ExtensionValueKind.StrRef)
+        {
+            VariableValueKind wanted = kind == ExtensionValueKind.IntRef ? VariableValueKind.Int : VariableValueKind.Str;
+            return formal.IsByRef
+                && formal.ValueKind == wanted
+                && function.LocalVariables.All(v => v.SlotId != formal.RegisterOrSlotIndex || v.Scope != VariableScopeKind.Reference || v.Dimensions.Length <= 1);
+        }
+
+        if (formal.IsByRef)
+        {
+            return false;
+        }
+
+        return kind == ExtensionValueKind.Int
+            ? formal.ValueKind == VariableValueKind.Int
+            : formal.ValueKind == VariableValueKind.Str;
+    }
+
+    private static string KindName(ExtensionValueKind kind) => kind switch
+    {
+        ExtensionValueKind.Int => "INT",
+        ExtensionValueKind.Str => "STR",
+        ExtensionValueKind.IntRef => "REF",
+        _ => "REFS",
+    };
+
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+}

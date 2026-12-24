@@ -11,10 +11,10 @@ public sealed class PreprocessorAndLexerTests
     public void Catalogs_ContainExactUpstreamCounts()
     {
         // SET is an internal assignment marker (not a user instruction keyword); +4 TINPUT*NF instructions = 307.
-        Assert.Equal(307, BuiltinInstructionCatalog.All.Length);
+        Assert.Equal(312, BuiltinInstructionCatalog.All.Length);
         Assert.False(BuiltinInstructionCatalog.TryGet("SET", ignoreCase: true, allowScopedVarInstructions: true, out _));
-        Assert.Equal(289, BuiltinMethodCatalog.All.Length);
-        Assert.Equal(168, BuiltinVariableCatalog.All.Length);
+        Assert.Equal(291, BuiltinMethodCatalog.All.Length);
+        Assert.Equal(171, BuiltinVariableCatalog.All.Length);
         Assert.Equal(
             BuiltinVariableCatalog.All.Length,
             BuiltinVariableCatalog.All.Select(static s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());

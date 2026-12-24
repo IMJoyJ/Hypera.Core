@@ -1,0 +1,1170 @@
+abi CallExpectsStringReturnBit 16384
+abi CallInlineTagMask 16383
+abi CallIsMethodBit 32768
+abi DynamicCallHasRefWindowBit 131072
+abi DynamicCallTryBit 65536
+abi MaxInlineBuiltinArgs 8
+abi MaxInlineUserCallArgs 7
+abi NoDynamicByRefTarget -1
+abi StrFormImplicitBeginBit 16384
+config AllowFunctionOverloading True
+config AllowLongInputByMouse False
+config AllowMultipleInstances True
+config AutoSave True
+config BackColor 255
+config BarChar1 *
+config BarChar2 .
+config ButtonWrap False
+config CBBufferSize 300
+config CBClearBuffer False
+config CBIgnoreTags False
+config CBMaxCB 25
+config CBMinTimer 800
+config CBNewLinesOnly True
+config CBReplaceTags .
+config CBScrollCount 5
+config CBTriggerAnyKeyWait False
+config CBTriggerDoubleLeftClick False
+config CBTriggerInputWait True
+config CBTriggerLeftClick True
+config CBTriggerMiddleClick False
+config CBUseClipboard False
+config ChangeMasterNameIfDebug True
+config CheckDuplicateIdentifier False
+config ComAbleDefault 1
+config CompatiCALLNAME False
+config CompatiCallEvent False
+config CompatiDRAWLINE False
+config CompatiErrorLine False
+config CompatiFuncArgAutoConvert False
+config CompatiFuncArgOptional False
+config CompatiFunctionNoignoreCase False
+config CompatiLinefeedAs1739 False
+config CompatiRAND False
+config CompatiSPChara False
+config Ctrl_Z_Enabled False
+config DebugSetWindowPos False
+config DebugShowWindow True
+config DebugWindowHeight 300
+config DebugWindowPosX 0
+config DebugWindowPosY 0
+config DebugWindowTopMost True
+config DebugWindowWidth 400
+config DisplayReport False
+config DisplayWarningLevel 1
+config DrawLineString -
+config EditorArgument 
+config EditorType USER_SETTING
+config EmueraIcon 
+config EmueraLang 
+config EnglishConfigOutput False
+config ExpLvDef [0,1,4,20,50,200]
+config FPS 5
+config FocusColor 4294902015
+config FontName ＭＳ ゴシック
+config FontSize 18
+config ForbidUpdateCheck False
+config ForeColor 3233857791
+config FunctionNotCalledWarning IGNORE
+config FunctionNotFoundWarning IGNORE
+config IgnoreCase True
+config IgnoreUncalledFunction True
+config InfiniteLoopAlertTime 5000
+config LastKey 0
+config LineHeight 19
+config LoadLabel Now Loading...
+config LogColor 2155905279
+config MaxLog 5000
+config MaxShopItem 100
+config MoneyFirst True
+config MoneyLabel $
+config PalamLvDef [0,100,500,3000,10000,30000,60000,100000,150000,250000]
+config PluginAvailableWarn True
+config PrintCLength 25
+config PrintCPerLine 3
+config ReduceArgumentOnLoad NO
+config RelationDef 0
+config ReplaceContinuationBR " "
+config RikaiColorBack 35839
+config RikaiColorText 4294967295
+config RikaiEnabled False
+config RikaiFilename Emuera-Rikai-edict.txt-eucjp
+config RikaiUseSeparateBoxes True
+config SaveDataNos 20
+config ScrollHeight 1
+config SearchSubdirectory False
+config SetWindowPos False
+config SizableWindow True
+config SkipFrame 3
+config SortWithFilename False
+config StainDefault [0,0,2,1,8]
+config SystemAllowFullSpace True
+config SystemIgnoreStringSet False
+config SystemIgnoreTripleSymbol False
+config SystemNoTarget False
+config SystemSaveInBinary False
+config SystemSaveInUTF8 True
+config TextDrawingMode TEXTRENDERER
+config TextEditor notepad
+config TimesNotRigorousCalculation False
+config TimeupLabel 時間切れ
+config TitleMenuString0 最初からはじめる
+config TitleMenuString1 ロードしてはじめる
+config UseDebugCommand False
+config UseERD True
+config UseImageBuffer True
+config UseKeyMacro True
+config UseMenu True
+config UseMouse True
+config UseRenameFile False
+config UseReplaceFile True
+config UseSaveFolder False
+config ValidExtension [txt]
+config VarsizeDimConfig False
+config WarnBackCompatibility True
+config WarnFunctionOverloading True
+config WarnNormalFunctionOverloading False
+config WindowMaximixed False
+config WindowPosX 0
+config WindowPosY 0
+config WindowX 760
+config WindowY 480
+config ZipSaveData False
+config pbandDef 4
+config useLanguage JAPANESE
+csv reserved Abl
+csv reserved Base
+csv reserved CDFLAG
+csv reserved Cdflag1
+csv reserved Cdflag2
+csv reserved Cflag
+csv reserved Cstr
+csv reserved Day
+csv reserved Equip
+csv reserved Ex
+csv reserved Exp
+csv reserved Flag
+csv reserved GameBase
+csv reserved Global
+csv reserved Globals
+csv reserved Item
+csv reserved Juel
+csv reserved Mark
+csv reserved Money
+csv reserved Palam
+csv reserved SaveStr
+csv reserved Source
+csv reserved Stain
+csv reserved Str
+csv reserved StrName
+csv reserved Talent
+csv reserved Tcvar
+csv reserved Tequip
+csv reserved Tflag
+csv reserved Time
+csv reserved Train
+csv reserved Tstr
+csv reserved VariableSize
+csv reserved _Rename
+csv reserved _Replace
+csv size ABL [100]
+csv size ABLNAME [100]
+csv size BASE [100]
+csv size BASENAME [100]
+csv size CDFLAG [1,1]
+csv size CDFLAGNAME1 [1]
+csv size CDFLAGNAME2 [1]
+csv size CDOWN [100]
+csv size CFLAG [1000]
+csv size CFLAGNAME [1000]
+csv size CSTR [100]
+csv size CSTRNAME [100]
+csv size CUP [100]
+csv size DA [100,100]
+csv size DAY [1000]
+csv size DAYNAME [1000]
+csv size DB [100,100]
+csv size DC [100,100]
+csv size DD [100,100]
+csv size DE [100,100]
+csv size DITEMTYPE [100,100]
+csv size DOWN [1000]
+csv size DOWNBASE [100]
+csv size EQUIP [100]
+csv size EQUIPNAME [100]
+csv size EX [100]
+csv size EXNAME [100]
+csv size EXP [100]
+csv size EXPLV [1000]
+csv size EXPNAME [100]
+csv size FLAG [10000]
+csv size FLAGNAME [10000]
+csv size GLOBAL [1000]
+csv size GLOBALNAME [1000]
+csv size GLOBALS [100]
+csv size GLOBALSNAME [100]
+csv size GOTJUEL [200]
+csv size ITEM [1000]
+csv size ITEMNAME [1000]
+csv size ITEMPRICE [1000]
+csv size ITEMSALES [1000]
+csv size JUEL [200]
+csv size MARK [100]
+csv size MARKNAME [100]
+csv size MAXBASE [100]
+csv size MONEY [1000]
+csv size MONEYNAME [1000]
+csv size NOWEX [100]
+csv size PALAM [100]
+csv size PALAMLV [1000]
+csv size PALAMNAME [200]
+csv size RANDDATA [625]
+csv size RELATION [1000]
+csv size SAVESTR [100]
+csv size SAVESTRNAME [100]
+csv size SOURCE [100]
+csv size SOURCENAME [1000]
+csv size STAIN [100]
+csv size STAINNAME [1000]
+csv size STR [20000]
+csv size STRNAME [20000]
+csv size TA [100,100,100]
+csv size TALENT [1000]
+csv size TALENTNAME [1000]
+csv size TB [100,100,100]
+csv size TCVAR [100]
+csv size TCVARNAME [100]
+csv size TEQUIP [100]
+csv size TEQUIPNAME [100]
+csv size TFLAG [1000]
+csv size TFLAGNAME [1000]
+csv size TIME [1000]
+csv size TIMENAME [1000]
+csv size TRAINNAME [1000]
+csv size TSTR [100]
+csv size TSTRNAME [100]
+csv size UP [1000]
+csv table ABLNAME 100
+csv table BASENAME 100
+csv table CDFLAGNAME1 1
+csv table CDFLAGNAME2 1
+csv table CFLAGNAME 1000
+csv table CSTRNAME 100
+csv table DAYNAME 1000
+csv table EQUIPNAME 100
+csv table EXNAME 100
+csv table EXPNAME 100
+csv table FLAGNAME 10000
+csv table GLOBALNAME 1000
+csv table GLOBALSNAME 100
+csv table ITEMNAME 1000
+csv table MARKNAME 100
+csv table MONEYNAME 1000
+csv table PALAMNAME 200
+csv table SAVESTRNAME 100
+csv table SOURCENAME 1000
+csv table STAINNAME 1000
+csv table STR 20000
+csv table STRNAME 20000
+csv table TALENTNAME 1000
+csv table TCVARNAME 100
+csv table TEQUIPNAME 100
+csv table TFLAGNAME 1000
+csv table TIMENAME 1000
+csv table TRAINNAME 1000
+csv table TSTRNAME 100
+instruction name ADDCHARA
+instruction name ADDCOPYCHARA
+instruction name ADDDEFCHARA
+instruction name ADDSPCHARA
+instruction name ADDVOIDCHARA
+instruction name ALIGNMENT
+instruction name ARRAYCOPY
+instruction name ARRAYREMOVE
+instruction name ARRAYSHIFT
+instruction name ARRAYSORT
+instruction name ASSERT
+instruction name AWAIT
+instruction name BAR
+instruction name BARL
+instruction name BEGIN
+instruction name BINPUT
+instruction name BINPUTS
+instruction name BREAK
+instruction name BREAKBUTTON
+instruction name CALL
+instruction name CALLEVENT
+instruction name CALLF
+instruction name CALLFORM
+instruction name CALLFORMF
+instruction name CALLSHARP
+instruction name CALLTRAIN
+instruction name CASE
+instruction name CASEELSE
+instruction name CATCH
+instruction name CLEARBGIMAGE
+instruction name CLEARBIT
+instruction name CLEARLINE
+instruction name CLEARTEXTBOX
+instruction name CONTINUE
+instruction name COPYCHARA
+instruction name CUPCHECK
+instruction name CUSTOMDRAWLINE
+instruction name CVARSET
+instruction name DATA
+instruction name DATAFORM
+instruction name DATALIST
+instruction name DEBUGCLEAR
+instruction name DEBUGPRINT
+instruction name DEBUGPRINTFORM
+instruction name DEBUGPRINTFORML
+instruction name DEBUGPRINTL
+instruction name DELALLCHARA
+instruction name DELCHARA
+instruction name DELDATA
+instruction name DO
+instruction name DOTRAIN
+instruction name DRAWLINE
+instruction name DRAWLINEFORM
+instruction name DT_COLUMN_OPTIONS
+instruction name DUMPRAND
+instruction name ELSE
+instruction name ELSEIF
+instruction name ENCODETOUNI
+instruction name ENDCATCH
+instruction name ENDDATA
+instruction name ENDFUNC
+instruction name ENDIF
+instruction name ENDLIST
+instruction name ENDNOSKIP
+instruction name ENDSELECT
+instruction name FONTBOLD
+instruction name FONTITALIC
+instruction name FONTREGULAR
+instruction name FONTSTYLE
+instruction name FOR
+instruction name FORCEKANA
+instruction name FORCEWAIT
+instruction name FORCE_BEGIN
+instruction name FORCE_QUIT
+instruction name FORCE_QUIT_AND_RESTART
+instruction name FUNC
+instruction name GETTIME
+instruction name GOTO
+instruction name GOTOFORM
+instruction name HPR_AUDIO_FADE
+instruction name HPR_LAYER_TRANSFORM
+instruction name HPR_OVERLAY
+instruction name HPR_TEXT_BGCOLOR
+instruction name HPR_TEXT_OUTLINE
+instruction name HTML_PRINT
+instruction name HTML_PRINT_ISLAND
+instruction name HTML_PRINT_ISLAND_CLEAR
+instruction name HTML_TAGSPLIT
+instruction name IF
+instruction name INITRAND
+instruction name INPUT
+instruction name INPUTANY
+instruction name INPUTMOUSEKEY
+instruction name INPUTS
+instruction name INVERTBIT
+instruction name JUMP
+instruction name JUMPFORM
+instruction name LOADCHARA
+instruction name LOADDATA
+instruction name LOADGAME
+instruction name LOADGLOBAL
+instruction name LOADVAR
+instruction name LOOP
+instruction name NEXT
+instruction name NOSKIP
+instruction name ONEBINPUT
+instruction name ONEBINPUTS
+instruction name ONEINPUT
+instruction name ONEINPUTS
+instruction name PICKUPCHARA
+instruction name PLAYBGM
+instruction name PLAYSOUND
+instruction name POWER
+instruction name PRINT
+instruction name PRINTBUTTON
+instruction name PRINTBUTTONC
+instruction name PRINTBUTTONLC
+instruction name PRINTC
+instruction name PRINTCD
+instruction name PRINTCK
+instruction name PRINTCPERLINE
+instruction name PRINTD
+instruction name PRINTDATA
+instruction name PRINTDATAD
+instruction name PRINTDATADL
+instruction name PRINTDATADW
+instruction name PRINTDATAK
+instruction name PRINTDATAKL
+instruction name PRINTDATAKW
+instruction name PRINTDATAL
+instruction name PRINTDATAW
+instruction name PRINTDL
+instruction name PRINTDW
+instruction name PRINTFORM
+instruction name PRINTFORMC
+instruction name PRINTFORMCD
+instruction name PRINTFORMCK
+instruction name PRINTFORMD
+instruction name PRINTFORMDL
+instruction name PRINTFORMDW
+instruction name PRINTFORMK
+instruction name PRINTFORMKL
+instruction name PRINTFORMKW
+instruction name PRINTFORML
+instruction name PRINTFORMLC
+instruction name PRINTFORMLCD
+instruction name PRINTFORMLCK
+instruction name PRINTFORMN
+instruction name PRINTFORMS
+instruction name PRINTFORMSD
+instruction name PRINTFORMSDL
+instruction name PRINTFORMSDW
+instruction name PRINTFORMSK
+instruction name PRINTFORMSKL
+instruction name PRINTFORMSKW
+instruction name PRINTFORMSL
+instruction name PRINTFORMSN
+instruction name PRINTFORMSW
+instruction name PRINTFORMW
+instruction name PRINTK
+instruction name PRINTKL
+instruction name PRINTKW
+instruction name PRINTL
+instruction name PRINTLC
+instruction name PRINTLCD
+instruction name PRINTLCK
+instruction name PRINTN
+instruction name PRINTPLAIN
+instruction name PRINTPLAINFORM
+instruction name PRINTS
+instruction name PRINTSD
+instruction name PRINTSDL
+instruction name PRINTSDW
+instruction name PRINTSINGLE
+instruction name PRINTSINGLED
+instruction name PRINTSINGLEFORM
+instruction name PRINTSINGLEFORMD
+instruction name PRINTSINGLEFORMK
+instruction name PRINTSINGLEFORMS
+instruction name PRINTSINGLEFORMSD
+instruction name PRINTSINGLEFORMSK
+instruction name PRINTSINGLEK
+instruction name PRINTSINGLES
+instruction name PRINTSINGLESD
+instruction name PRINTSINGLESK
+instruction name PRINTSINGLEV
+instruction name PRINTSINGLEVD
+instruction name PRINTSINGLEVK
+instruction name PRINTSK
+instruction name PRINTSKL
+instruction name PRINTSKW
+instruction name PRINTSL
+instruction name PRINTSN
+instruction name PRINTSW
+instruction name PRINTV
+instruction name PRINTVD
+instruction name PRINTVDL
+instruction name PRINTVDW
+instruction name PRINTVK
+instruction name PRINTVKL
+instruction name PRINTVKW
+instruction name PRINTVL
+instruction name PRINTVN
+instruction name PRINTVW
+instruction name PRINTW
+instruction name PRINT_ABL
+instruction name PRINT_EXP
+instruction name PRINT_IMG
+instruction name PRINT_ITEM
+instruction name PRINT_MARK
+instruction name PRINT_PALAM
+instruction name PRINT_RECT
+instruction name PRINT_SHOPITEM
+instruction name PRINT_SPACE
+instruction name PRINT_TALENT
+instruction name PUTFORM
+instruction name QUIT
+instruction name QUIT_AND_RESTART
+instruction name RANDOMIZE
+instruction name REDRAW
+instruction name REF
+instruction name REFBYNAME
+instruction name REMOVEBGIMAGE
+instruction name REND
+instruction name REPEAT
+instruction name RESETBGCOLOR
+instruction name RESETCOLOR
+instruction name RESETDATA
+instruction name RESETGLOBAL
+instruction name RESET_STAIN
+instruction name RESTART
+instruction name RETURN
+instruction name RETURNF
+instruction name RETURNFORM
+instruction name REUSELASTLINE
+instruction name SAVECHARA
+instruction name SAVEDATA
+instruction name SAVEGAME
+instruction name SAVEGLOBAL
+instruction name SAVENOS
+instruction name SAVEVAR
+instruction name SELECTCASE
+instruction name SETBGCOLOR
+instruction name SETBGCOLORBYNAME
+instruction name SETBGIMAGE
+instruction name SETBGMVOLUME
+instruction name SETBIT
+instruction name SETCOLOR
+instruction name SETCOLORBYNAME
+instruction name SETFONT
+instruction name SETSOUNDVOLUME
+instruction name SIF
+instruction name SKIPDISP
+instruction name SKIPLOG
+instruction name SORTCHARA
+instruction name SPLIT
+instruction name STOPBGM
+instruction name STOPCALLTRAIN
+instruction name STOPSOUND
+instruction name STRDATA
+instruction name STRLEN
+instruction name STRLENFORM
+instruction name STRLENFORMU
+instruction name STRLENU
+instruction name SWAP
+instruction name SWAPCHARA
+instruction name THROW
+instruction name TIMES
+instruction name TINPUT
+instruction name TINPUTNF
+instruction name TINPUTS
+instruction name TINPUTSNF
+instruction name TONEINPUT
+instruction name TONEINPUTNF
+instruction name TONEINPUTS
+instruction name TONEINPUTSNF
+instruction name TOOLTIP_CUSTOM
+instruction name TOOLTIP_FORMAT
+instruction name TOOLTIP_IMG
+instruction name TOOLTIP_SETCOLOR
+instruction name TOOLTIP_SETDELAY
+instruction name TOOLTIP_SETDURATION
+instruction name TOOLTIP_SETFONT
+instruction name TOOLTIP_SETFONTSIZE
+instruction name TRYCALL
+instruction name TRYCALLF
+instruction name TRYCALLFORM
+instruction name TRYCALLFORMF
+instruction name TRYCALLLIST
+instruction name TRYCCALL
+instruction name TRYCCALLFORM
+instruction name TRYCGOTO
+instruction name TRYCGOTOFORM
+instruction name TRYCJUMP
+instruction name TRYCJUMPFORM
+instruction name TRYGOTO
+instruction name TRYGOTOFORM
+instruction name TRYGOTOLIST
+instruction name TRYJUMP
+instruction name TRYJUMPFORM
+instruction name TRYJUMPLIST
+instruction name TWAIT
+instruction name UPCHECK
+instruction name UPDATECHECK
+instruction name VARI
+instruction name VARS
+instruction name VARSET
+instruction name VARSIZE
+instruction name WAIT
+instruction name WAITANYKEY
+instruction name WEND
+instruction name WHILE
+jump operand BeginDebugGuard
+jump operand CatchEnter
+jump operand ForInit
+jump operand ForStep
+jump operand Jump
+jump operand JumpIfCmpImm
+jump operand JumpIfCmpInt
+jump operand JumpIfFalse
+jump operand JumpIfTrue
+jump operand RepeatInit
+jump operand RepeatStep
+limit MaxArrayDimensions 3
+limit MaxCharacterVariableElements 1000000
+limit MaxConstantCount 5000000
+limit MaxDefaultValueCount 1000000
+limit MaxDefinedMacroCount 500000
+limit MaxElementsPerCharacter 8000000
+limit MaxEventGroupCount 10000
+limit MaxEventHandlersPerGroup 100000
+limit MaxFunctionCount 500000
+limit MaxInstructionCount 20000000
+limit MaxJumpTableCount 200000
+limit MaxJumpTableEntryCount 4000000
+limit MaxLocalVariablesPerFunction 65535
+limit MaxLongListCount 1000000
+limit MaxMacroBodyLength 65536
+limit MaxMacroTextLength 8388608
+limit MaxParametersPerFunction 4096
+limit MaxRegisterCount 65535
+limit MaxScopedNameTextLength 67108864
+limit MaxSourceFileCount 200000
+limit MaxSourceMapRunCount 20000000
+limit MaxStaticLocalReferenceCount 4000000
+limit MaxStaticVariableCount 500000
+limit MaxStringByteLength 16777216
+limit MaxVariableTotalElements 100000000
+limit VerifyBytecode False
+method name ABS
+method name ACOS
+method name ALLSAMES
+method name ARRAYMSORT
+method name ARRAYMSORTEX
+method name ASIN
+method name ATAN
+method name BARSTR
+method name BITMAP_CACHE_ENABLE
+method name CBGCLEAR
+method name CBGCLEARBUTTON
+method name CBGREMOVEBMAP
+method name CBGREMOVERANGE
+method name CBGSETBMAPG
+method name CBGSETBUTTONSPRITE
+method name CBGSETG
+method name CBGSETSPRITE
+method name CBRT
+method name CEIL
+method name CHARATU
+method name CHKCHARADATA
+method name CHKDATA
+method name CHKFONT
+method name CHKGLOBALDATA
+method name CHKVARDATA
+method name CLEARMEMORY
+method name CLIENTHEIGHT
+method name CLIENTWIDTH
+method name CMATCH
+method name COLOR_FROMNAME
+method name COLOR_FROMRGB
+method name CONVERT
+method name COS
+method name CSVABL
+method name CSVBASE
+method name CSVCALLNAME
+method name CSVCFLAG
+method name CSVCSTR
+method name CSVEQUIP
+method name CSVEXP
+method name CSVJUEL
+method name CSVMARK
+method name CSVMASTERNAME
+method name CSVNAME
+method name CSVNICKNAME
+method name CSVRELATION
+method name CSVTALENT
+method name CURRENTALIGN
+method name CURRENTREDRAW
+method name DT_CELL_GET
+method name DT_CELL_GETS
+method name DT_CELL_ISNULL
+method name DT_CELL_SET
+method name DT_CLEAR
+method name DT_COLUMN_ADD
+method name DT_COLUMN_EXIST
+method name DT_COLUMN_LENGTH
+method name DT_COLUMN_NAMES
+method name DT_COLUMN_REMOVE
+method name DT_CREATE
+method name DT_EXIST
+method name DT_FROMXML
+method name DT_NOCASE
+method name DT_RELEASE
+method name DT_ROW_ADD
+method name DT_ROW_LENGTH
+method name DT_ROW_REMOVE
+method name DT_ROW_SET
+method name DT_SELECT
+method name DT_TOXML
+method name ENCODETOUNI
+method name ENUMFILES
+method name ENUMFUNCBEGINSWITH
+method name ENUMFUNCENDSWITH
+method name ENUMFUNCWITH
+method name ENUMMACROBEGINSWITH
+method name ENUMMACROENDSWITH
+method name ENUMMACROWITH
+method name ENUMVARBEGINSWITH
+method name ENUMVARENDSWITH
+method name ENUMVARWITH
+method name ERDNAME
+method name ESCAPE
+method name EXISTCSV
+method name EXISTFILE
+method name EXISTFUNCTION
+method name EXISTMETH
+method name EXISTSOUND
+method name EXISTVAR
+method name EXPONENT
+method name FINDCHARA
+method name FINDELEMENT
+method name FINDLASTCHARA
+method name FINDLASTELEMENT
+method name FIND_CHARADATA
+method name FIND_VARDATA
+method name FLOOR
+method name FLOWINPUT
+method name FLOWINPUTS
+method name GCLEAR
+method name GCREATE
+method name GCREATED
+method name GCREATEFROMFILE
+method name GDASHSTYLE
+method name GDISPOSE
+method name GDRAWG
+method name GDRAWGWITHMASK
+method name GDRAWGWITHROTATE
+method name GDRAWLINE
+method name GDRAWSPRITE
+method name GDRAWTEXT
+method name GETBGCOLOR
+method name GETBIT
+method name GETCHARA
+method name GETCOLOR
+method name GETCONFIG
+method name GETCONFIGS
+method name GETDEFBGCOLOR
+method name GETDEFCOLOR
+method name GETDISPLAYLINE
+method name GETDOINGFUNCTION
+method name GETEXPLV
+method name GETFOCUSCOLOR
+method name GETFONT
+method name GETKEY
+method name GETKEYTRIGGERED
+method name GETLINESTR
+method name GETMEMORYUSAGE
+method name GETMETH
+method name GETMETHS
+method name GETMILLISECOND
+method name GETNUM
+method name GETNUMB
+method name GETPALAMLV
+method name GETSECOND
+method name GETSPCHARA
+method name GETSTYLE
+method name GETTEXTBOX
+method name GETTIME
+method name GETTIMES
+method name GETVAR
+method name GETVARS
+method name GFILLRECTANGLE
+method name GGETBRUSH
+method name GGETCOLOR
+method name GGETFONT
+method name GGETFONTSIZE
+method name GGETFONTSTYLE
+method name GGETPEN
+method name GGETPENWIDTH
+method name GGETTEXTSIZE
+method name GHEIGHT
+method name GLOAD
+method name GROTATE
+method name GROUPMATCH
+method name GSAVE
+method name GSETBRUSH
+method name GSETCOLOR
+method name GSETFONT
+method name GSETPEN
+method name GWIDTH
+method name HOTKEY_STATE
+method name HOTKEY_STATE_INIT
+method name HPR_AUDIO_STATE
+method name HPR_HASINSTR
+method name HTML_ESCAPE
+method name HTML_GETPRINTEDSTR
+method name HTML_POPPRINTINGSTR
+method name HTML_STRINGLEN
+method name HTML_STRINGLINES
+method name HTML_SUBSTRING
+method name HTML_TOPLAINTEXT
+method name INRANGE
+method name INRANGEARRAY
+method name INRANGECARRAY
+method name ISACTIVE
+method name ISDEFINED
+method name ISNUMERIC
+method name ISSKIP
+method name LIMIT
+method name LINEISEMPTY
+method name LOADTEXT
+method name LOG
+method name LOG10
+method name MAP_CLEAR
+method name MAP_CREATE
+method name MAP_EXIST
+method name MAP_FROMXML
+method name MAP_GET
+method name MAP_GETKEYS
+method name MAP_HAS
+method name MAP_RELEASE
+method name MAP_REMOVE
+method name MAP_SET
+method name MAP_SIZE
+method name MAP_TOXML
+method name MATCH
+method name MAX
+method name MAXARRAY
+method name MAXCARRAY
+method name MESSKIP
+method name MIN
+method name MINARRAY
+method name MINCARRAY
+method name MONEYSTR
+method name MOUSEB
+method name MOUSESKIP
+method name MOUSEX
+method name MOUSEY
+method name MOVETEXTBOX
+method name NOSAMES
+method name OUTPUTLOG
+method name POWER
+method name PRINTCLENGTH
+method name PRINTCPERLINE
+method name RAND
+method name REGEXPMATCH
+method name REPLACE
+method name RESUMETEXTBOX
+method name ROUND
+method name SAVENOS
+method name SAVETEXT
+method name SETANIMETIMER
+method name SETTEXTBOX
+method name SETVAR
+method name SIGN
+method name SIN
+method name SPRITEANIMEADDFRAME
+method name SPRITEANIMECREATE
+method name SPRITECREATE
+method name SPRITECREATED
+method name SPRITEDISPOSE
+method name SPRITEDISPOSEALL
+method name SPRITEGETCOLOR
+method name SPRITEHEIGHT
+method name SPRITEMOVE
+method name SPRITEPOSX
+method name SPRITEPOSY
+method name SPRITESETPOS
+method name SPRITEWIDTH
+method name SQL_CLOSE
+method name SQL_CONNECT
+method name SQL_CONNECTION_OPEN
+method name SQL_DISCONNECT
+method name SQL_EXECUTE_NONQUERY
+method name SQL_EXECUTE_READER
+method name SQL_EXECUTE_SCALAR_LONG
+method name SQL_EXECUTE_SCALAR_STRING
+method name SQL_IMPORT_MAP_XML
+method name SQL_P_EXECUTE_NONQUERY
+method name SQL_P_EXECUTE_READER
+method name SQL_P_EXECUTE_SCALAR_LONG
+method name SQL_P_EXECUTE_SCALAR_STRING
+method name SQL_READER_CLOSE
+method name SQL_READER_GET_LONG
+method name SQL_READER_GET_STRING
+method name SQL_READER_ISNULL
+method name SQL_READER_IS_NULL
+method name SQL_READER_READ
+method name SQRT
+method name STRCOUNT
+method name STRFIND
+method name STRFINDU
+method name STRFORM
+method name STRJOIN
+method name STRLENS
+method name STRLENSU
+method name SUBSTRING
+method name SUBSTRINGU
+method name SUMARRAY
+method name SUMCARRAY
+method name TAN
+method name TOFULL
+method name TOHALF
+method name TOINT
+method name TOLOWER
+method name TOSTR
+method name TOUPPER
+method name UNICODE
+method name UNICODEBYTE
+method name VARSETEX
+method name VARSIZE
+method name XML_ADDATTRIBUTE
+method name XML_ADDATTRIBUTE_BYNAME
+method name XML_ADDNODE
+method name XML_ADDNODE_BYNAME
+method name XML_DOCUMENT
+method name XML_EXIST
+method name XML_GET
+method name XML_GET_BYNAME
+method name XML_RELEASE
+method name XML_REMOVEATTRIBUTE
+method name XML_REMOVEATTRIBUTE_BYNAME
+method name XML_REMOVENODE
+method name XML_REMOVENODE_BYNAME
+method name XML_REPLACE
+method name XML_REPLACE_BYNAME
+method name XML_SET
+method name XML_SET_BYNAME
+method name XML_TOSTR
+replace BarChar1 *
+replace BarChar2 .
+replace ComAbleDefault 1
+replace DrawLineString -
+replace ExpLvDef [0,1,4,20,50,200]
+replace LoadLabel Now Loading...
+replace MaxShopItem 100
+replace MoneyFirst True
+replace MoneyLabel $
+replace PalamLvDef [0,100,500,3000,10000,30000,60000,100000,150000,250000]
+replace PbandDef 4
+replace RelationDef 0
+replace StainDefault [0,0,2,1,8]
+replace TimeupLabel 時間切れ
+replace TitleMenuString0 最初からはじめる
+replace TitleMenuString1 ロードしてはじめる
+reserved word CHARADATA
+reserved word CONST
+reserved word DYNAMIC
+reserved word GLOBAL
+reserved word INT
+reserved word IS
+reserved word PRIVATE
+reserved word REF
+reserved word REFFUNC
+reserved word SAVEDATA
+reserved word STATIC
+reserved word STR
+reserved word TO
+reserved word _
+reserved word __DEBUG__
+reserved word __SKIP__
+runtime AllowLongInputByMouse False
+runtime AutoSave True
+runtime BackColorRgba 255
+runtime ButtonWrap False
+runtime DefaultStepInstructionBudget 100000
+runtime FocusColorRgba 4294902015
+runtime FontName MS Gothic
+runtime FontSize 18
+runtime ForeColorRgba 3233857791
+runtime InfiniteLoopAlertTimeMs 5000
+runtime LanguageCodePage 932
+runtime LastKey 0
+runtime LineHeight 19
+runtime LogColorRgba 2155905279
+runtime MaxLog 5000
+runtime PrintCLength 25
+runtime PrintCPerLine 3
+runtime SaveDataNos 20
+runtime ScrollHeight 1
+runtime SystemSaveInBinary False
+runtime TextDrawingMode TEXTRENDERER
+runtime UseDebugCommand False
+runtime UseMenu True
+runtime UseMouse True
+runtime UseSaveFolder False
+runtime ValidExtensions [txt]
+runtime WindowX 800
+runtime WindowY 600
+runtime ZipSaveData False
+start ASSI -1
+start EJAC 10000
+start EMUERA_VERSION Hypera 1.0
+start EXPLV [0,1,4,20,50,200,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+start MASTER 0
+start NEXTCOM -1
+start PALAMLV [0,100,500,3000,10000,30000,60000,100000,150000,250000,0,0,0,0,0,0,0,0,0,0]
+start PBAND 4
+start PLAYER 0
+start PREVCOM -1
+start TARGET 1
+variable Name=A ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ABL ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ABL
+variable Name=ABLNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ABL
+variable Name=ARG ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=True IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ARGF ValueKind=Real ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=True IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ARGS ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=True IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ASSI ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ASSIPLAY ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=B ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=BASE ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=BASE
+variable Name=BASENAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=BASE
+variable Name=BOUGHT ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ITEM
+variable Name=C ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=CALLNAME ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=CDFLAG ValueKind=Int ArrayRank=2 DefaultDimensions=[1,1] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CDFLAG
+variable Name=CDFLAGNAME1 ValueKind=Str ArrayRank=1 DefaultDimensions=[1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CDFLAGNAME1
+variable Name=CDFLAGNAME2 ValueKind=Str ArrayRank=1 DefaultDimensions=[1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CDFLAGNAME2
+variable Name=CDOWN ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=CFLAG ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CFLAG
+variable Name=CFLAGNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CFLAG
+variable Name=CHARANUM ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=COUNT ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=CSTR ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CSTR
+variable Name=CSTRNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=CSTR
+variable Name=CUP ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=CVAR ValueKind=Int ArrayRank=1 DefaultDimensions=[1] IsCharaData=True IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=CVAR2D ValueKind=Int ArrayRank=2 DefaultDimensions=[1,1] IsCharaData=True IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=CVARS ValueKind=Str ArrayRank=1 DefaultDimensions=[1] IsCharaData=True IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=CVARS2D ValueKind=Str ArrayRank=2 DefaultDimensions=[1,1] IsCharaData=True IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=D ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DA ValueKind=Int ArrayRank=2 DefaultDimensions=[100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DAY ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=DAY
+variable Name=DAYNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=DAY
+variable Name=DB ValueKind=Int ArrayRank=2 DefaultDimensions=[100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DC ValueKind=Int ArrayRank=2 DefaultDimensions=[100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DD ValueKind=Int ArrayRank=2 DefaultDimensions=[100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DE ValueKind=Int ArrayRank=2 DefaultDimensions=[100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DITEMTYPE ValueKind=Int ArrayRank=2 DefaultDimensions=[100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=DOWN ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=DOWNBASE ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=BASE
+variable Name=DRAWLINESTR ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=E ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=EJAC ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=EMUERA_VERSION ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=EQUIP ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EQUIP
+variable Name=EQUIPNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EQUIP
+variable Name=EX ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EX
+variable Name=EXNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EX
+variable Name=EXP ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EXP
+variable Name=EXPLV ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EXP
+variable Name=EXPNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EXP
+variable Name=F ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=FLAG ValueKind=Int ArrayRank=1 DefaultDimensions=[10000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=FLAG
+variable Name=FLAGNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[10000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=FLAG
+variable Name=G ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_ALLOWVERSION ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_AUTHER ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_AUTHOR ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_DEFAULTCHARA ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_GAMECODE ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_INFO ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_NOITEM ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_TITLE ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_URL ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_VERSION ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_VERSIONNAME ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GAMEBASE_YEAR ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=GLOBAL ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=True IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=GLOBAL
+variable Name=GLOBALNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=GLOBAL
+variable Name=GLOBALS ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=True IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=GLOBALS
+variable Name=GLOBALSNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=GLOBALS
+variable Name=GOTJUEL ValueKind=Int ArrayRank=1 DefaultDimensions=[200] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=H ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=HPR_ENV_HOST ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=HPR_ENV_NETWORK ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=HPR_ENV_PLUGINS ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=I ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ISASSI ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ISTIMEOUT ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=ITEM ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ITEM
+variable Name=ITEMNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ITEM
+variable Name=ITEMPRICE ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ITEM
+variable Name=ITEMSALES ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ITEM
+variable Name=J ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=JUEL ValueKind=Int ArrayRank=1 DefaultDimensions=[200] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=K ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=L ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LASTLOAD_NO ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LASTLOAD_TEXT ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LASTLOAD_VERSION ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LINECOUNT ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LOCAL ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=True IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LOCALF ValueKind=Real ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=True IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LOCALS ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=True IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=LOSEBASE ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=BASE
+variable Name=M ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=MARK ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=MARK
+variable Name=MARKNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=MARK
+variable Name=MASTER ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=MASTERNAME ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=MAXBASE ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=BASE
+variable Name=MONEY ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=MONEY
+variable Name=MONEYLABEL ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=MONEYNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=MONEY
+variable Name=N ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=NAME ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=NEXTCOM ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TRAIN
+variable Name=NICKNAME ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=NO ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=NOITEM ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=NOWEX ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=EX
+variable Name=O ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=P ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=PALAM ValueKind=Int ArrayRank=1 DefaultDimensions=[100] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=PALAMLV ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=PALAMNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[200] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=PBAND ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ITEM
+variable Name=PLAYER ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=PREVCOM ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TRAIN
+variable Name=Q ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=R ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=RAND ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=RANDDATA ValueKind=Int ArrayRank=1 DefaultDimensions=[625] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=RELATION ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=RESULT ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=RESULTF ValueKind=Real ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=RESULTS ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=S ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=SAVEDATA_TEXT ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=SAVESTR ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=SAVESTR
+variable Name=SAVESTRNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=SAVESTR
+variable Name=SELECTCOM ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TRAIN
+variable Name=SOURCE ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=SOURCE
+variable Name=SOURCENAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=SOURCE
+variable Name=STAIN ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=STAIN
+variable Name=STAINNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=STAIN
+variable Name=STR ValueKind=Str ArrayRank=1 DefaultDimensions=[20000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=STR
+variable Name=STRNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[20000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=STR
+variable Name=T ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=TA ValueKind=Int ArrayRank=3 DefaultDimensions=[100,100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=TALENT ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TALENT
+variable Name=TALENTNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TALENT
+variable Name=TARGET ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=TB ValueKind=Int ArrayRank=3 DefaultDimensions=[100,100,100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=TCVAR ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TCVAR
+variable Name=TCVARNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TCVAR
+variable Name=TEQUIP ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TEQUIP
+variable Name=TEQUIPNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TEQUIP
+variable Name=TFLAG ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TFLAG
+variable Name=TFLAGNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TFLAG
+variable Name=TIME ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TIME
+variable Name=TIMENAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TIME
+variable Name=TRAINNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TRAIN
+variable Name=TSTR ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TSTR
+variable Name=TSTRNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=TSTR
+variable Name=U ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=UP ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=PALAM
+variable Name=V ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=VAR ValueKind=Int ArrayRank=1 DefaultDimensions=[1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=VAR2D ValueKind=Int ArrayRank=2 DefaultDimensions=[1,1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=VAR3D ValueKind=Int ArrayRank=3 DefaultDimensions=[1,1,1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=VARS ValueKind=Str ArrayRank=1 DefaultDimensions=[1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=VARS2D ValueKind=Str ArrayRank=2 DefaultDimensions=[1,1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=VARS3D ValueKind=Str ArrayRank=3 DefaultDimensions=[1,1,1] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=True AssociatedCsvNameTable=null
+variable Name=W ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=WINDOW_TITLE ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=X ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=Y ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=Z ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=__FILE__ ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=__FUNCTION__ ValueKind=Str ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=__INT_MAX__ ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=__INT_MIN__ ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
+variable Name=__LINE__ ValueKind=Int ArrayRank=0 DefaultDimensions=[] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=False IsCalc=True IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null

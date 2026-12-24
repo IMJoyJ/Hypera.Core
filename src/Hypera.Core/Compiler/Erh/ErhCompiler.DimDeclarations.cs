@@ -197,6 +197,11 @@ public sealed partial class ErhCompiler
                 if (!_constantFolder.TryFoldInt(dimExpr, out long constDimValue, out SourceSpan dimFailSpan, out string? dimFailReason, ownerFunction, line.FilePath, line.LineNo))
                 {
                     string dimDetail = string.IsNullOrEmpty(dimFailReason) ? string.Empty : $" ({dimFailReason})";
+                    if (_constantFolder.ReportGameValue(diagnostics, dimExpr.Span, line.FilePath))
+                    {
+                        return null;
+                    }
+
                     diagnostics.ReportError(
                         "ERA1514",
                         $"#DIM/#DIMS array dimension must be a compile-time integer constant{dimDetail}.",
@@ -443,14 +448,17 @@ public sealed partial class ErhCompiler
                         else
                         {
                             string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                            diagnostics.ReportError(
-                                "ERA1521",
-                                $"#DIMS initializer must be a compile-time string constant{detail}.",
-                                failSpan == default ? item.Span : failSpan,
-                                line.FilePath,
-                                line.RawLineText,
-                                [],
-                                "diag.erh.ERA1521.str");
+                            if (!_constantFolder.ReportGameValue(diagnostics, item.Span, line.FilePath))
+                            {
+                                diagnostics.ReportError(
+                                    "ERA1521",
+                                    $"#DIMS initializer must be a compile-time string constant{detail}.",
+                                    failSpan == default ? item.Span : failSpan,
+                                    line.FilePath,
+                                    line.RawLineText,
+                                    [],
+                                    "diag.erh.ERA1521.str");
+                            }
                             // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
                             defaultStrs.Add(string.Empty);
                         }
@@ -464,14 +472,17 @@ public sealed partial class ErhCompiler
                         else
                         {
                             string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                            diagnostics.ReportError(
-                                "ERA1521",
-                                $"#DIMF initializer must be a compile-time numeric constant{detail}.",
-                                failSpan == default ? item.Span : failSpan,
-                                line.FilePath,
-                                line.RawLineText,
-                                [],
-                                "diag.erh.ERA1521.int");
+                            if (!_constantFolder.ReportGameValue(diagnostics, item.Span, line.FilePath))
+                            {
+                                diagnostics.ReportError(
+                                    "ERA1521",
+                                    $"#DIMF initializer must be a compile-time numeric constant{detail}.",
+                                    failSpan == default ? item.Span : failSpan,
+                                    line.FilePath,
+                                    line.RawLineText,
+                                    [],
+                                    "diag.erh.ERA1521.int");
+                            }
                             defaultInts.Add(0L);
                         }
                     }
@@ -484,14 +495,17 @@ public sealed partial class ErhCompiler
                         else
                         {
                             string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                            diagnostics.ReportError(
-                                "ERA1521",
-                                $"#DIM initializer must be a compile-time integer constant{detail}.",
-                                failSpan == default ? item.Span : failSpan,
-                                line.FilePath,
-                                line.RawLineText,
-                                [],
-                                "diag.erh.ERA1521.int");
+                            if (!_constantFolder.ReportGameValue(diagnostics, item.Span, line.FilePath))
+                            {
+                                diagnostics.ReportError(
+                                    "ERA1521",
+                                    $"#DIM initializer must be a compile-time integer constant{detail}.",
+                                    failSpan == default ? item.Span : failSpan,
+                                    line.FilePath,
+                                    line.RawLineText,
+                                    [],
+                                    "diag.erh.ERA1521.int");
+                            }
                             // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
                             defaultInts.Add(0L);
                         }

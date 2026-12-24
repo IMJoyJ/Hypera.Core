@@ -26,9 +26,10 @@ public sealed partial class ErbProjectCompiler
         emitter.AssignFrameLocalSlots();
         fn.EntryPc = moduleBuilder.CurrentPc;
 
+        FunctionAttributes attributes = fn.IsExported ? FunctionAttributes.Exported : FunctionAttributes.None;
         if (skipBody)
         {
-            return emitter.FinalizeFunctionDescriptor();
+            return emitter.FinalizeFunctionDescriptor() with { Attributes = attributes | FunctionAttributes.BodyOmitted };
         }
 
         var fnCompiler = new FunctionStatementCompiler(
@@ -57,7 +58,7 @@ public sealed partial class ErbProjectCompiler
                 emitter.EmitBuiltinInstruction(
                     BuiltinInstructionKind.THROW,
                     [new StrLiteralExpr(unit.EntryErrorTrapMessage, fn.HeaderSpan)]);
-                return emitter.FinalizeFunctionDescriptor();
+                return emitter.FinalizeFunctionDescriptor() with { Attributes = attributes };
             }
 
             fnCompiler.CompileAllStatements();
@@ -67,7 +68,7 @@ public sealed partial class ErbProjectCompiler
             exprParser.MissingFunctionHandler = prevMissingHandler;
         }
 
-        return emitter.FinalizeFunctionDescriptor();
+        return emitter.FinalizeFunctionDescriptor() with { Attributes = attributes };
     }
 
     private sealed partial class FunctionStatementCompiler
@@ -389,6 +390,17 @@ public sealed partial class ErbProjectCompiler
             // 3. Identify leading keyword
             ReadFirstKeyword(trimmed, out ReadOnlySpan<char> kwSpan, out ReadOnlySpan<char> rawAfterKw);
             string kw = kwSpan.ToString();
+
+            // Declared extension instructions come first: a later engine may gain a built-in of the same name.
+            // No variable can have the name, so an '=' in the line is part of its arguments.
+            if (!string.IsNullOrEmpty(kw) && _symbols.TryGetExtension(kw, out ExtensionDeclaration extension))
+            {
+                // Like CALL, a wrong use of an instruction is not put off until the line runs.
+                isDeferrableStatement = !extension.IsStatement;
+                index++;
+                CompileExtensionStatement(extension, rawAfterKw, line, col1Based, kw.Length, lineSpan, line.CreateSpan(leadSkip + kw.Length, 1));
+                return;
+            }
 
             if (!string.IsNullOrEmpty(kw)
                 && BuiltinInstructionCatalog.TryGet(kw, _options.IgnoreCase, _options.UseScopedVariableInstruction, out BuiltinInstructionSpec? spec)

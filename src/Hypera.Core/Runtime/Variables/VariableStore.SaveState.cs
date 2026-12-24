@@ -185,7 +185,7 @@ public sealed partial class VariableStore
             (string.IsNullOrEmpty(slotName) || _identComparer.Equals(descById.Name, slotName)))
         {
             bool isChara = descById.IsCharaData || descById.Scope == VariableScopeKind.CharacterDim;
-            return !isChara && !descById.IsConst && ResolveCalcKind(descById.Name) == BuiltinCalcKind.None &&
+            return !isChara && !descById.IsConst && CalcKindOf(descById) == BuiltinCalcKind.None &&
                    (descById.ValueKind == VariableValueKind.Str) == expectStr;
         }
 
@@ -203,7 +203,7 @@ public sealed partial class VariableStore
                 if (_module?.TryGetStaticDescriptor(existingId) is { } descByName)
                 {
                     bool isChara = descByName.IsCharaData || descByName.Scope == VariableScopeKind.CharacterDim;
-                    return !isChara && !descByName.IsConst && ResolveCalcKind(descByName.Name) == BuiltinCalcKind.None &&
+                    return !isChara && !descByName.IsConst && CalcKindOf(descByName) == BuiltinCalcKind.None &&
                            (descByName.ValueKind == VariableValueKind.Str) == expectStr;
                 }
             }

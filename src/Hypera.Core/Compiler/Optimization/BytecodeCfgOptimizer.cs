@@ -2565,7 +2565,7 @@ internal static class BytecodeCfgOptimizer
         {
             ResolvedVariable? rv = TryGetStaticVar(staticVars, slotId);
             return rv is not null
-                && !rv.IsCalc
+                && !rv.IsSetByGame && !rv.IsCalc
                 && !rv.IsCharaData
                 && !rv.IsByRef
                 && (isStr ? rv.ValueKind == VariableValueKind.Str : rv.ValueKind != VariableValueKind.Str)
@@ -2608,7 +2608,7 @@ internal static class BytecodeCfgOptimizer
         {
             ResolvedVariable? rv = TryGetStaticVar(staticVars, slotId);
             return rv is not null
-                && !rv.IsCalc
+                && !rv.IsSetByGame && !rv.IsCalc
                 && !rv.IsCharaData
                 && !rv.IsByRef
                 && (isStr ? rv.ValueKind == VariableValueKind.Str : rv.ValueKind != VariableValueKind.Str)
@@ -2654,7 +2654,7 @@ internal static class BytecodeCfgOptimizer
         {
             ResolvedVariable? rv = TryGetStaticVar(staticVars, slotId);
             return rv is not null
-                && !rv.IsCalc
+                && !rv.IsSetByGame && !rv.IsCalc
                 && !rv.IsCharaData
                 && !rv.IsByRef
                 && (isStr ? rv.ValueKind == VariableValueKind.Str : rv.ValueKind != VariableValueKind.Str)
@@ -2677,7 +2677,7 @@ internal static class BytecodeCfgOptimizer
         IReadOnlyList<ResolvedVariable> staticVars)
     {
         ResolvedVariable? rv = TryGetStaticVar(staticVars, insn.Immediate);
-        if (rv is null || !rv.IsCharaData || rv.IsCalc || rv.IsByRef)
+        if (rv is null || !rv.IsCharaData || rv.IsSetByGame || rv.IsCalc || rv.IsByRef)
         {
             return false;
         }

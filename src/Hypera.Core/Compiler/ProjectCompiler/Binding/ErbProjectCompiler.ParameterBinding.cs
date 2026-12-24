@@ -230,11 +230,19 @@ public sealed partial class ErbProjectCompiler
                 for (int sIdx = 0; sIdx < paramVar.Subscripts.Length; sIdx++)
                 {
                     ExprNode subExpr = paramVar.Subscripts[sIdx];
-                    if (subExpr is not IntLiteralExpr
-                        && constantFolder.TryFoldInt(subExpr, out long foldedSub, out _, out _, fn, fn.FilePath, unit.HeaderLine.LineNo))
+                    if (subExpr is IntLiteralExpr)
+                    {
+                        continue;
+                    }
+
+                    if (constantFolder.TryFoldInt(subExpr, out long foldedSub, out _, out _, fn, fn.FilePath, unit.HeaderLine.LineNo))
                     {
                         foldedSubs ??= paramVar.Subscripts.ToBuilder();
                         foldedSubs[sIdx] = new IntLiteralExpr(foldedSub, subExpr.Span);
+                    }
+                    else
+                    {
+                        constantFolder.ReportGameValue(diagnostics, subExpr.Span, fn.FilePath);
                     }
                 }
 
@@ -294,7 +302,7 @@ public sealed partial class ErbProjectCompiler
 
                     symbols.ResizeFunctionArgArrays(fn);
                 }
-                else
+                else if (paramVar.Subscripts is not [KeywordSubscriptExpr { ByPosition: true }])
                 {
                     diagnostics.ReportError(
                         "ERA1534",
@@ -309,7 +317,8 @@ public sealed partial class ErbProjectCompiler
             {
                 for (int sIdx = 0; sIdx < paramVar.Subscripts.Length; sIdx++)
                 {
-                    if (paramVar.Subscripts[sIdx] is not IntLiteralExpr)
+                    // A name in a plugin unit has been reported above.
+                    if (paramVar.Subscripts[sIdx] is not (IntLiteralExpr or KeywordSubscriptExpr { ByPosition: true }))
                     {
                         diagnostics.ReportError(
                             "ERA1534",
@@ -353,14 +362,17 @@ public sealed partial class ErbProjectCompiler
                     else
                     {
                         string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                        diagnostics.ReportError(
-                            "ERA1536",
-                            $"Default value for string parameter '{v.Name}' in '@{fn.Name}' must be a compile-time string constant{detail}.",
-                            failSpan == default ? defExpr.Span : failSpan,
-                            fn.FilePath,
-                            null,
-                            [v.Name, fn.Name],
-                            "diag.ERA1536.str");
+                        if (!constantFolder.ReportGameValue(diagnostics, defExpr.Span, fn.FilePath))
+                        {
+                            diagnostics.ReportError(
+                                "ERA1536",
+                                $"Default value for string parameter '{v.Name}' in '@{fn.Name}' must be a compile-time string constant{detail}.",
+                                failSpan == default ? defExpr.Span : failSpan,
+                                fn.FilePath,
+                                null,
+                                [v.Name, fn.Name],
+                                "diag.ERA1536.str");
+                        }
                     }
                 }
                 else if (v.ValueKind == VariableValueKind.Real)
@@ -373,14 +385,17 @@ public sealed partial class ErbProjectCompiler
                     else
                     {
                         string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                        diagnostics.ReportError(
-                            "ERA1536",
-                            $"Default value for real parameter '{v.Name}' in '@{fn.Name}' must be a compile-time numeric constant{detail}.",
-                            failSpan == default ? defExpr.Span : failSpan,
-                            fn.FilePath,
-                            null,
-                            [v.Name, fn.Name],
-                            "diag.ERA1536.int");
+                        if (!constantFolder.ReportGameValue(diagnostics, defExpr.Span, fn.FilePath))
+                        {
+                            diagnostics.ReportError(
+                                "ERA1536",
+                                $"Default value for real parameter '{v.Name}' in '@{fn.Name}' must be a compile-time numeric constant{detail}.",
+                                failSpan == default ? defExpr.Span : failSpan,
+                                fn.FilePath,
+                                null,
+                                [v.Name, fn.Name],
+                                "diag.ERA1536.int");
+                        }
                     }
                 }
                 else
@@ -393,14 +408,17 @@ public sealed partial class ErbProjectCompiler
                     else
                     {
                         string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                        diagnostics.ReportError(
-                            "ERA1536",
-                            $"Default value for integer parameter '{v.Name}' in '@{fn.Name}' must be a compile-time integer constant{detail}.",
-                            failSpan == default ? defExpr.Span : failSpan,
-                            fn.FilePath,
-                            null,
-                            [v.Name, fn.Name],
-                            "diag.ERA1536.int");
+                        if (!constantFolder.ReportGameValue(diagnostics, defExpr.Span, fn.FilePath))
+                        {
+                            diagnostics.ReportError(
+                                "ERA1536",
+                                $"Default value for integer parameter '{v.Name}' in '@{fn.Name}' must be a compile-time integer constant{detail}.",
+                                failSpan == default ? defExpr.Span : failSpan,
+                                fn.FilePath,
+                                null,
+                                [v.Name, fn.Name],
+                                "diag.ERA1536.int");
+                        }
                     }
                 }
             }

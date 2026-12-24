@@ -156,29 +156,8 @@ public sealed partial class RuntimeDynamicCompiler
         }
 
         CallFrame caller = CreateUserCallHostFrame(um.TargetFunctionId, um.Arguments, expectsStr: false, engine, activeFrame, out Instruction callInsn);
-        int depthBefore = engine.InternalCallStack.Count;
-        engine.InternalCallStack.Add(caller);
-        try
-        {
-            engine.InvokeStaticCall(caller, callInsn, isTry: false, isJump: false);
-            while (engine.InternalCallStack.Count > depthBefore + 1)
-            {
-                EngineStepStatus st = VmDispatcher.ExecuteStep(engine, 100_000, minCallDepth: depthBefore + 1);
-                if (st is EngineStepStatus.Faulted or EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
-                {
-                    break;
-                }
-            }
-
-            return caller.IntRegisters[0];
-        }
-        finally
-        {
-            while (engine.InternalCallStack.Count > depthBefore)
-            {
-                engine.InternalCallStack.RemoveAt(engine.InternalCallStack.Count - 1);
-            }
-        }
+        engine.RunSynchronousCall(caller, callInsn);
+        return caller.IntRegisters[0];
     }
 
     private string EvalUserMethodStr(UserMethodCallExpr um, EmueraEngine engine, CallFrame? activeFrame)
@@ -189,29 +168,8 @@ public sealed partial class RuntimeDynamicCompiler
         }
 
         CallFrame caller = CreateUserCallHostFrame(um.TargetFunctionId, um.Arguments, expectsStr: true, engine, activeFrame, out Instruction callInsn);
-        int depthBefore = engine.InternalCallStack.Count;
-        engine.InternalCallStack.Add(caller);
-        try
-        {
-            engine.InvokeStaticCall(caller, callInsn, isTry: false, isJump: false);
-            while (engine.InternalCallStack.Count > depthBefore + 1)
-            {
-                EngineStepStatus st = VmDispatcher.ExecuteStep(engine, 100_000, minCallDepth: depthBefore + 1);
-                if (st is EngineStepStatus.Faulted or EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
-                {
-                    break;
-                }
-            }
-
-            return caller.StrRegisters[0];
-        }
-        finally
-        {
-            while (engine.InternalCallStack.Count > depthBefore)
-            {
-                engine.InternalCallStack.RemoveAt(engine.InternalCallStack.Count - 1);
-            }
-        }
+        engine.RunSynchronousCall(caller, callInsn);
+        return caller.StrRegisters[0];
     }
 
     private CallFrame CreateUserCallHostFrame(

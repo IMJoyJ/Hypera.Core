@@ -258,29 +258,8 @@ internal static partial class VmBuiltinExecutor
         ushort aux = BytecodeAbi.PackUserCallAux(tags, expectsStr, isMethodCall: true);
         var callInsn = Instruction.Reg4(OpCode.Call, 0, intBase, strBase, (ushort)forwardedCount, target.FunctionId, aux);
 
-        int depthBefore = engine.InternalCallStack.Count;
-        engine.InternalCallStack.Add(hostFrame);
-        try
-        {
-            engine.InvokeStaticCall(hostFrame, callInsn, isTry: false, isJump: false);
-            while (engine.InternalCallStack.Count > depthBefore + 1)
-            {
-                EngineStepStatus st = VmDispatcher.ExecuteStep(engine, 100_000, minCallDepth: depthBefore + 1);
-                if (st is EngineStepStatus.Faulted or EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
-                {
-                    break;
-                }
-            }
-
-            return (hostFrame.IntRegisters[0], hostFrame.StrRegisters[0] ?? string.Empty);
-        }
-        finally
-        {
-            while (engine.InternalCallStack.Count > depthBefore)
-            {
-                engine.InternalCallStack.RemoveAt(engine.InternalCallStack.Count - 1);
-            }
-        }
+        engine.RunSynchronousCall(hostFrame, callInsn);
+        return (hostFrame.IntRegisters[0], hostFrame.StrRegisters[0] ?? string.Empty);
     }
 
     // -------------------------------------------------------------------------

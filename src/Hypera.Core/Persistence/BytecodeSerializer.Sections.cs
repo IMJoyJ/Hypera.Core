@@ -147,9 +147,21 @@ public static partial class BytecodeSerializer
         byte extOptByte = (modeByte & ModeByteHasExtendedOptMask) != 0
             ? ReadByteOrThrow(input, "Truncated .heb CompilerOptions extended byte.")
             : (byte)0;
+        if (HasReservedOptionValue(modeByte, extOptByte))
+        {
+            throw new InvalidDataException($"Invalid .heb CompilerOptions: reserved value in 0x{modeByte:X2} 0x{extOptByte:X2}.");
+        }
+
         string continuationBr = ReadVarUtf8String(input, opts, state);
         return BuildCompilerOptions(flags, modeByte, extOptByte, continuationBr);
     }
+
+    private static bool HasReservedOptionValue(byte modeByte, byte extOptByte) =>
+        (modeByte & 0x03) > (byte)SifBlankLineBehavior.EramakerBlankLineConsumesCondition
+        || ((modeByte >> 2) & 0x03) == 3
+        || ((modeByte >> 5) & 0x03) == 3
+        || ((extOptByte >> 3) & 0x03) == 3
+        || (extOptByte & 0xE0) != 0;
 
     private static CompilerOptions BuildCompilerOptions(uint flags, byte modeByte, byte extOptByte, string continuationBr)
     {
@@ -246,7 +258,13 @@ public static partial class BytecodeSerializer
     {
         const string msg = "Truncated .heb ReplaceConfig section.";
         string moneyLabel = ReadVarUtf8String(input, opts, state);
-        bool moneyFirst = ReadByteOrThrow(input, msg) != 0;
+        byte moneyFirstByte = ReadByteOrThrow(input, msg);
+        if (moneyFirstByte > 1)
+        {
+            throw new InvalidDataException($"Invalid .heb ReplaceConfig: reserved value {moneyFirstByte}.");
+        }
+
+        bool moneyFirst = moneyFirstByte == 1;
         string loadLabel = ReadVarUtf8String(input, opts, state);
         int maxShopItem = ReadZigZagInt32(input, msg);
         string drawLineString = ReadVarUtf8String(input, opts, state);
@@ -1774,7 +1792,8 @@ public static partial class BytecodeSerializer
         ImmutableArray<FunctionDescriptor> functions,
         ImmutableArray<VariableSlotDescriptor> staticVariables,
         ImmutableArray<EventFunctionGroup> eventGroups,
-        ImmutableArray<string> definedMacros)
+        ImmutableArray<string> definedMacros,
+        ImmutableArray<string> definedMacroBodies)
     {
         int funcCount = functions.Length;
         int staticCount = staticVariables.Length;
@@ -1884,6 +1903,7 @@ public static partial class BytecodeSerializer
             if (sv.IsConst) flagsByte |= 1 << 3;
             if (hasDefInts) flagsByte |= 1 << 4;
             if (hasDefStrs) flagsByte |= 1 << 5;
+            if (sv.IsGameDefined) flagsByte |= 1 << 6;
             bw.Write(flagsByte);
 
             WriteVarUInt32(bw, (uint)staticNameSymIndices[i]);
@@ -2184,10 +2204,11 @@ public static partial class BytecodeSerializer
             }
         }
 
-        // 8. DefinedMacros (deterministic SoA blob)
+        // 8. DefinedMacros: count, names (SoA blob), then their replacement texts (SoA blob of the same count)
         WriteVarUInt32(bw, (uint)definedMacros.Length);
         bw.Flush();
         WriteSoAStringBlob(bodyStream, definedMacros);
+        WriteSoAStringBlob(bodyStream, definedMacroBodies);
 
         // Prefix: metaFlags + shortSymTable + funcNames SoA blob
         using var prefixStream = new MemoryStream(Math.Max(64, shortSyms.Count * 12 + funcCount * 16));
@@ -2259,6 +2280,9 @@ public static partial class BytecodeSerializer
             cancellationToken);
 
         // 3. StaticVariables.
+        long scopedNameText = 0;
+        long staticRefTotal = 0;
+        VariableSlotDescriptor?[]? shortNamed = null;
         var staticVars = staticVarCount == 0 ? Array.Empty<VariableSlotDescriptor>() : new VariableSlotDescriptor[staticVarCount];
         var staticSplitPrefixes = staticVarCount == 0 ? Array.Empty<string?>() : new string?[staticVarCount];
 
@@ -2283,7 +2307,7 @@ public static partial class BytecodeSerializer
             int dimBits = (headerByte >> 6) & 0x03;
 
             byte flagsByte = ReadSpanByte(payload, ref pos, truncMsg);
-            if ((flagsByte & 0xC0) != 0)
+            if ((flagsByte & 0x80) != 0)
             {
                 throw new InvalidDataException($"Invalid reserved bits in static variable flags 0x{flagsByte:X2} at index {i}.");
             }
@@ -2310,6 +2334,13 @@ public static partial class BytecodeSerializer
 
                 string prefix = shortSyms[symIdx];
                 staticSplitPrefixes[i] = prefix;
+                scopedNameText += prefix.Length + 1 + funcNames[ownerFuncIdx].Length;
+                if (scopedNameText > opts.MaxScopedNameTextLength)
+                {
+                    throw new InvalidDataException(
+                        $"Invalid .heb module: the names of its static variables take more than {opts.MaxScopedNameTextLength} characters.");
+                }
+
                 name = string.Concat(prefix, "@", funcNames[ownerFuncIdx]);
             }
 
@@ -2336,7 +2367,8 @@ public static partial class BytecodeSerializer
                 IsGlobal: (flagsByte & (1 << 2)) != 0,
                 IsConst: (flagsByte & (1 << 3)) != 0,
                 DefaultIntValues: defInts,
-                DefaultStrValues: defStrs);
+                DefaultStrValues: defStrs,
+                IsGameDefined: (flagsByte & (1 << 6)) != 0);
         }
 
         // 4. FunctionDescriptors.
@@ -2550,6 +2582,13 @@ public static partial class BytecodeSerializer
                     1,
                     "FunctionStaticLocalRefCount");
                 long totalLocalCount = (long)inlineCount + staticRefCount;
+                staticRefTotal += staticRefCount;
+                if (staticRefTotal > opts.MaxStaticLocalReferenceCount)
+                {
+                    throw new InvalidDataException(
+                        $"Invalid .heb module: its functions refer to their static variables more than {opts.MaxStaticLocalReferenceCount} times.");
+                }
+
                 ValidateSpanCount(
                     (ulong)totalLocalCount,
                     opts.MaxLocalVariablesPerFunction,
@@ -2607,7 +2646,9 @@ public static partial class BytecodeSerializer
                                     prefix = staticDesc.Name[..at];
                                 }
 
-                                combined[inlineCount + r] = staticDesc with { Name = prefix };
+                                // One object for every function that shares the variable.
+                                shortNamed ??= new VariableSlotDescriptor?[staticVarCount];
+                                combined[inlineCount + r] = shortNamed[sIdx] ??= staticDesc with { Name = prefix };
                             }
                         }
 
@@ -2745,8 +2786,17 @@ public static partial class BytecodeSerializer
             payload,
             ref pos,
             macroCount,
-            requireExactEnd: true,
+            requireExactEnd: false,
             "DefinedMacros",
+            opts,
+            state,
+            cancellationToken);
+        string[] macroBodies = DecodeSoAStringBlob(
+            payload,
+            ref pos,
+            macroCount,
+            requireExactEnd: true,
+            "DefinedMacroBodies",
             opts,
             state,
             cancellationToken);
@@ -2755,7 +2805,8 @@ public static partial class BytecodeSerializer
             ImmutableCollectionsMarshal.AsImmutableArray(functions),
             ImmutableCollectionsMarshal.AsImmutableArray(staticVars),
             eventGroups,
-            ImmutableCollectionsMarshal.AsImmutableArray(macros));
+            ImmutableCollectionsMarshal.AsImmutableArray(macros),
+            ImmutableCollectionsMarshal.AsImmutableArray(macroBodies));
     }
 
     private static bool TryMatchStaticLocalRef(

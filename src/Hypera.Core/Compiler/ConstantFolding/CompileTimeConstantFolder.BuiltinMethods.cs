@@ -22,6 +22,11 @@ public sealed partial class CompileTimeConstantFolder
         ImmutableArray<ExprNode?> rawArgs = call.Arguments;
         SourceSpan span = call.Span;
 
+        if (_symbols.External.IsPluginUnit && RefuseGameMethod(kind, rawArgs, span) is { } refused)
+        {
+            return refused;
+        }
+
         // Methods whose first argument is a variable reference (NOT evaluated as a scalar value)
         switch (kind)
         {
@@ -481,6 +486,11 @@ public sealed partial class CompileTimeConstantFolder
                     && (foldedArgs.Length == 1 || foldedArgs[1] is null or IntLiteralExpr):
                 {
                     long dim = foldedArgs.Length == 2 && foldedArgs[1] is IntLiteralExpr dimLit ? dimLit.Value : 0L;
+                    if (_symbols.External.IsPluginUnit && !IsOwnVariable(varNameExpr.Value, activeFunction))
+                    {
+                        return RefuseGameValue(span, GameSize, varNameExpr.Value);
+                    }
+
                     if (TryFoldVarSize(varNameExpr.Value, dim, activeFunction, out long size))
                     {
                         return ConstantFoldResult.FromLiteral(new IntLiteralExpr(size, span));
@@ -488,6 +498,14 @@ public sealed partial class CompileTimeConstantFolder
 
                     return ConstantFoldResult.Fail(span, $"VARSIZE target '{varNameExpr.Value}' cannot be resolved at compile time");
                 }
+
+                case BuiltinMethodKind.ISDEFINED when foldedArgs is [StrLiteralExpr macroName]
+                    && _symbols.External.IsPluginUnit && !_symbols.IsMacroDefined(macroName.Value):
+                    return RefuseGameValue(span, GameSymbol, macroName.Value);
+
+                case BuiltinMethodKind.EXISTVAR when foldedArgs is [StrLiteralExpr missing]
+                    && _symbols.External.IsPluginUnit && EvaluateExistVar(missing.Value, activeFunction) == 0L:
+                    return RefuseGameValue(span, GameSymbol, missing.Value);
 
                 case BuiltinMethodKind.ISDEFINED when foldedArgs is [StrLiteralExpr macroName]:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(_symbols.IsMacroDefined(macroName.Value) ? 1L : 0L, span));
@@ -537,6 +555,36 @@ public sealed partial class CompileTimeConstantFolder
         {
             return ConstantFoldResult.Fail(span, $"compile-time evaluation of '{kind}' failed: {ex.Message}");
         }
+    }
+
+    private ConstantFoldResult? RefuseGameMethod(BuiltinMethodKind kind, ImmutableArray<ExprNode?> args, SourceSpan span)
+    {
+        string name = kind.ToString();
+        return kind switch
+        {
+            BuiltinMethodKind.GETNUM or BuiltinMethodKind.GETNUMB or BuiltinMethodKind.ERDNAME or BuiltinMethodKind.EXISTCSV
+                or BuiltinMethodKind.CSVNAME or BuiltinMethodKind.CSVCALLNAME or BuiltinMethodKind.CSVNICKNAME
+                or BuiltinMethodKind.CSVMASTERNAME or BuiltinMethodKind.CSVCSTR or BuiltinMethodKind.CSVBASE
+                or BuiltinMethodKind.CSVABL or BuiltinMethodKind.CSVMARK or BuiltinMethodKind.CSVEXP
+                or BuiltinMethodKind.CSVRELATION or BuiltinMethodKind.CSVTALENT or BuiltinMethodKind.CSVCFLAG
+                or BuiltinMethodKind.CSVEQUIP or BuiltinMethodKind.CSVJUEL
+                => RefuseGameValue(span, GameCsv, name),
+
+            // Settings, among them the code page that decides how many bytes a character counts for.
+            BuiltinMethodKind.GETCONFIG or BuiltinMethodKind.GETCONFIGS or BuiltinMethodKind.GETDEFCOLOR
+                or BuiltinMethodKind.GETDEFBGCOLOR or BuiltinMethodKind.GETFOCUSCOLOR or BuiltinMethodKind.PRINTCPERLINE
+                or BuiltinMethodKind.PRINTCLENGTH or BuiltinMethodKind.SAVENOS or BuiltinMethodKind.BARSTR
+                or BuiltinMethodKind.MONEYSTR or BuiltinMethodKind.GETLINESTR or BuiltinMethodKind.STRLENS
+                or BuiltinMethodKind.SUBSTRING or BuiltinMethodKind.STRFIND or BuiltinMethodKind.TOINT
+                => RefuseGameValue(span, GameSetting, name),
+
+            // Searching or joining a CSV name array. #DIM CONST arrays are the plugin's own.
+            BuiltinMethodKind.FINDELEMENT or BuiltinMethodKind.FINDLASTELEMENT or BuiltinMethodKind.STRJOIN
+                when args.Length > 0 && args[0] is { } first && ExtractVariableReference(first) is { IsSetByGame: true } array
+                => RefuseGameValue(span, GameCsv, array.Name),
+
+            _ => null,
+        };
     }
 
     private static bool IsFoldableValueMethod(BuiltinMethodKind kind) =>

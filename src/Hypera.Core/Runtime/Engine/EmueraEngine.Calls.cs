@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Data;
@@ -22,6 +23,51 @@ public sealed partial class EmueraEngine
     internal bool FunctionExists(string name) =>
         !string.IsNullOrWhiteSpace(name) &&
         (_functionsByName.ContainsKey(name.Trim()) || _eventGroupsByName.ContainsKey(name.Trim()));
+
+    /// <summary>
+    /// Runs the function that <paramref name="call"/> names to its end, for a caller that needs the value now: a
+    /// run-time string, <c>GETMETH</c> or the debug console. Such a caller cannot be suspended, so a wait for input
+    /// is cancelled and reported as an error.
+    /// </summary>
+    internal void RunSynchronousCall(CallFrame host, Instruction call)
+    {
+        EngineStepStatus status = Status;
+        InputRequest? request = PendingInputRequest;
+        PendingScriptInputMeta? meta = _pendingScriptInputMeta;
+        int depthBefore = _callStack.Count;
+        _callStack.Add(host);
+        try
+        {
+            InvokeStaticCall(host, call, isTry: false, isJump: false);
+            while (_callStack.Count > depthBefore + 1)
+            {
+                EngineStepStatus step = VmDispatcher.ExecuteStep(this, 100_000, minCallDepth: depthBefore + 1);
+                if (step == EngineStepStatus.WaitingInput)
+                {
+                    Status = status;
+                    PendingInputRequest = request;
+                    _pendingScriptInputMeta = meta;
+                    throw new InvalidOperationException(HyperaLocalizer.Default.Format(
+                        "diag.runtime.wait_in_synchronous_call",
+                        null,
+                        "'@{0}' waited for input, but a run-time string, GETMETH or the debug console needs its value at once.",
+                        Module.Functions[(int)call.Immediate].Name));
+                }
+
+                if (step is EngineStepStatus.Faulted or EngineStepStatus.Completed)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            while (_callStack.Count > depthBefore)
+            {
+                _callStack.RemoveAt(_callStack.Count - 1);
+            }
+        }
+    }
 
     internal bool IsInsideMethodFunction()
     {

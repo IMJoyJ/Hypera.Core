@@ -182,11 +182,11 @@ public sealed class Phase2HebV4WireFormatTests
             DefaultFunctionStaticSizes = new FunctionStaticDefaultSizes(500, 50, 200, 20, 0, 10),
         };
 
-        Assert.Equal(4, BytecodeModuleHeader.CurrentVersion);
+        Assert.Equal(5, BytecodeModuleHeader.CurrentVersion);
         byte[] raw = BytecodeSerializer.Serialize(module);
         BytecodeModule loaded = BytecodeSerializer.Deserialize(raw, BytecodeReadOptions.Default, verify: true);
 
-        Assert.Equal((ushort)4, loaded.Header.Version);
+        Assert.Equal((ushort)5, loaded.Header.Version);
         Assert.Equal(compact, loaded.ModuleFlags.HasFlag(BytecodeModuleFlags.CompactAosInstructions));
         Assert.Equal(module.ModuleFlags, loaded.ModuleFlags);
         Assert.Equal((ushort)module.ModuleFlags, loaded.Header.Flags);
@@ -308,6 +308,7 @@ public sealed class Phase2HebV4WireFormatTests
                 ]),
             ],
             DefinedMacros = ["MACRO_B", "MACRO_A"],
+            DefinedMacroBodies = ["2", "1"],
             SourceMap = smBuilder.Build(),
             DefaultFunctionStaticSizes = new FunctionStaticDefaultSizes(1000, 100, 1000, 100, 0, 0),
         };
@@ -371,13 +372,13 @@ public sealed class Phase2HebV4WireFormatTests
             SoftLimitApprovalCallback = _ => { callbackCount++; return true; },
         };
 
-        // 1. Friendly error on legacy v3 header
+        // 1. Friendly error on a legacy header
         byte[] v3 = BytecodeSerializer.Serialize(BytecodeModule.Empty);
         BinaryPrimitives.WriteUInt16LittleEndian(v3.AsSpan(4, 2), 3);
         var v3Ex = Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(v3, approvingOpts));
         Assert.Contains("3", v3Ex.Message, StringComparison.Ordinal);
-        Assert.Contains("4", v3Ex.Message, StringComparison.Ordinal);
-        Assert.Contains("recompil", v3Ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("5", v3Ex.Message, StringComparison.Ordinal);
+        Assert.Contains("repackage", v3Ex.Message, StringComparison.OrdinalIgnoreCase);
 
         // 2. Hard reject unknown Flags bits 8..15 in TryRead, Deserialize, Serialize, and Verify
         foreach (ushort badBit in new ushort[] { 0x0100, 0x0800, 0x8000, 0xFF00 })

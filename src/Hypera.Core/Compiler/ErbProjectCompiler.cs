@@ -89,6 +89,9 @@ public sealed partial class ErbProjectCompiler
         return compiler.CompileProject(vfs, throwOnError: true).Module;
     }
 
+    /// <summary>Only tests set this, to run their games from the <c>.heb</c> file instead of from the compiler's memory.</summary>
+    internal static AsyncLocal<Func<CompilationResult, CompilerExternalContext, CompilationResult>?> ThroughFile { get; } = new();
+
     /// <summary>
     /// Runs the 4-pass static compilation pipeline on <paramref name="vfs"/>.
     /// </summary>
@@ -109,9 +112,15 @@ public sealed partial class ErbProjectCompiler
             external = CompilerExternalContext.FromGameData(loadedGameData, _options.IgnoreCase);
         }
 
+        if (external.IsPluginUnit)
+        {
+            external = external.WithoutGameData();
+            loadedGameData = null;
+        }
+
         ConfigLoadResult config = _configOverride ?? ConfigLoader.Default.Load(vfs);
         GameBaseData gameBase = loadedGameData?.GameBase
-            ?? (vfs.FileExists("csv/GameBase.csv")
+            ?? (!external.IsPluginUnit && vfs.FileExists("csv/GameBase.csv")
                 ? CsvGameDataLoader.ParseGameBase(vfs.ReadAllText("csv/GameBase.csv"))
                 : GameBaseData.Default);
 
@@ -125,7 +134,9 @@ public sealed partial class ErbProjectCompiler
             gameBase,
             lexer,
             exprParser,
-            lazyGameDataProvider: loadedGameData is null ? () => CsvGameDataLoader.Default.Load(vfs, _options) : null,
+            lazyGameDataProvider: loadedGameData is null && !external.IsPluginUnit
+                ? () => CsvGameDataLoader.Default.Load(vfs, _options)
+                : null,
             preloadedGameData: loadedGameData);
         var erhCompiler = new ErhCompiler(symbols, lexer, exprParser, constantFolder);
         var moduleBuilder = new ModuleEmitBuilder(symbols);
@@ -156,6 +167,7 @@ public sealed partial class ErbProjectCompiler
             erhCompiler.ProcessHeaderLines(lines, diagnostics);
         }
 
+        symbols.SortExtensions();
         erhCompiler.FinalizeGlobalDimDeclarations(diagnostics);
         if (_options.CompatiErrorLine && diagnostics.HasErrors)
         {
@@ -190,6 +202,7 @@ public sealed partial class ErbProjectCompiler
         }
 
         erhCompiler.FinalizeGlobalDimDeclarations(diagnostics);
+        symbols.ValidateExtensionNames(diagnostics);
         if (_options.CompatiErrorLine && diagnostics.HasErrors)
         {
             diagnostics.DowngradeErrorsFrom(0);
@@ -276,7 +289,7 @@ public sealed partial class ErbProjectCompiler
                 }
             }
 
-            bool skipBody = _options.IgnoreUncalledFunction && isUncalled;
+            bool skipBody = _options.IgnoreUncalledFunction && isUncalled && !fn.IsExported;
             descriptorsById[fn.FunctionId] = CompileFunctionUnit(
                 unit,
                 skipBody,
@@ -331,6 +344,7 @@ public sealed partial class ErbProjectCompiler
         ImmutableArray<EventFunctionGroup> eventGroups = symbols.BuildEventGroups();
         ImmutableArray<VariableSlotDescriptor> staticVars = [.. symbols.StaticVariables.Select(static v => v.ToDescriptor())];
         ImmutableArray<string> definedMacros = [.. symbols.Macros.Keys];
+        ImmutableArray<string> definedMacroBodies = [.. symbols.Macros.Values.Select(static m => m.Body)];
 
         BytecodeModule module = BytecodePostLinkOptimizer.BuildOptimizedModule(
             _options,
@@ -347,9 +361,12 @@ public sealed partial class ErbProjectCompiler
             moduleBuilder.SourceMap.Build(),
             denseJumpTables,
             sparseJumpTables,
-            strJumpTables);
+            strJumpTables,
+            [.. symbols.Extensions.Select(d => new ExtensionImport(d.Signature, moduleBuilder.UsedExtensions.Contains(d.Index), d.IsForm))],
+            definedMacroBodies: definedMacroBodies);
 
-        return new CompilationResult(module, symbols, diagnostics.ToImmutableArray());
+        var result = new CompilationResult(module, symbols, diagnostics.ToImmutableArray());
+        return ThroughFile.Value is { } throughFile ? throughFile(result, external) : result;
     }
 
     private sealed class ParsedFunctionUnit(

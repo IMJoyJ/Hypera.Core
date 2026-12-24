@@ -18,6 +18,26 @@ public sealed partial class CompileTimeConstantFolder
     {
         ResolvedVariable v = varAccess.Variable;
 
+        if (v.IsSetByGame)
+        {
+            if (v.Name.StartsWith("GAMEBASE_", StringComparison.OrdinalIgnoreCase))
+            {
+                return RefuseGameValue(varAccess.Span, GameBaseValue, v.Name);
+            }
+
+            if (v.Name.Equals("MONEYLABEL", StringComparison.OrdinalIgnoreCase)
+                || v.Name.Equals("DRAWLINESTR", StringComparison.OrdinalIgnoreCase))
+            {
+                return RefuseGameValue(varAccess.Span, GameSetting, v.Name);
+            }
+
+            // ITEMPRICE and the CSV name arrays
+            if (v is { IsConst: true, IsCalc: false })
+            {
+                return RefuseGameValue(varAccess.Span, GameCsv, v.Name);
+            }
+        }
+
         // 1. User #DIM(S) CONST (scalar or 1D array element)
         if (v.Scope == VariableScopeKind.Constant && v.IsConst && !v.IsCalc)
         {
@@ -260,6 +280,22 @@ public sealed partial class CompileTimeConstantFolder
         }
 
         return true;
+    }
+
+    /// <summary>A variable whose size the plugin unit itself decides.</summary>
+    private bool IsOwnVariable(string variableName, UserFunctionSymbol? activeFunction)
+    {
+        string name = variableName.Trim();
+        string? function = null;
+        int at = name.IndexOf('@');
+        if (at > 0)
+        {
+            function = name[(at + 1)..].Trim();
+            name = name[..at].Trim();
+        }
+
+        return _symbols.TryResolveVariable(name, function, activeFunction, out ResolvedVariable? variable)
+            && variable is { IsSetByGame: false };
     }
 
     private long EvaluateExistVar(string variableName, UserFunctionSymbol? activeFunction)

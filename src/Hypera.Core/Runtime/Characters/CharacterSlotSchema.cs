@@ -17,5 +17,5 @@ public sealed record CharacterSlotSchema(
     bool IsSavedata,
     bool IsUserDefined)
 {
-    public int TotalLength { get; } = Math.Max(1, checked(Dim0 * Dim1 * Dim2));
+    public int TotalLength => Math.Max(1, checked(Dim0 * Dim1 * Dim2));
 }

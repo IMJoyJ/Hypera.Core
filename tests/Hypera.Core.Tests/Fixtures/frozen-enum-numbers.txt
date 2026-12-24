@@ -1018,6 +1018,7 @@ ReplayEventKind, KeyState, 11
 ReplayEventKind, MouseCoord, 12
 ReplayEventKind, ElapsedAnimationMs, 13
 ReplayEventKind, StateCheckpointDigest, 14
+ReplayEventKind, AudioPlaying, 15
 ReplayEventKind, AsyncTaskCompleted, 128
 ReplayEventKind, HttpResponseChunk, 129
 ReplayEventKind, WebSocketFrame, 130

@@ -76,7 +76,14 @@ public sealed record KeywordSubscriptExpr(
     int DimensionIndex,
     ExprNode KeyStringExpr,
     SourceSpan Span)
-    : ExprNode(VariableValueKind.Int, Span);
+    : ExprNode(VariableValueKind.Int, Span)
+{
+    /// <summary>
+    /// <see cref="DimensionIndex"/> is the position of the subscript, resolved as the compiler resolves it for a
+    /// known game. Set in plugin units.
+    /// </summary>
+    public bool ByPosition { get; init; }
+}
 
 public sealed record VariableAccessExpr(
     ResolvedVariable Variable,
@@ -115,6 +122,13 @@ public sealed record BuiltinMethodCallExpr(
     SourceSpan Span,
     VariableValueKind? ReturnKindOverride = null)
     : ExprNode(ReturnKindOverride ?? Method.ReturnKind, Span);
+
+/// <summary>A use of a declared <c>#HPR_FUNC</c> or <c>#HPR_FUNCS</c> inside an expression.</summary>
+public sealed record ExtensionCallExpr(
+    ExtensionDeclaration Declaration,
+    ImmutableArray<ExprNode?> Arguments,
+    SourceSpan Span)
+    : ExprNode(Declaration.Signature.ReturnKind == ExtensionValueKind.Str ? VariableValueKind.Str : VariableValueKind.Int, Span);
 
 public sealed record UserMethodCallExpr(
     string FunctionName,
@@ -159,6 +173,15 @@ public sealed class ResolvedVariable
     public string? AssociatedCsvNameTable { get; init; }
 
     /// <summary>
+    /// Built-in variable seen by a plugin unit: its size, its index names and its contents belong to a game
+    /// that is not known at compile time.
+    /// </summary>
+    public bool IsSetByGame { get; init; }
+
+    /// <summary>One of the engine's own variables, not one that the game declared.</summary>
+    public bool IsEngineBuiltin { get; init; }
+
+    /// <summary>
     /// True if this dynamic scalar local is promoted directly to a <see cref="Runtime.CallFrame"/> register.
     /// </summary>
     public bool IsRegisterPromoted { get; set; }
@@ -199,7 +222,8 @@ public sealed class ResolvedVariable
             IsGlobal,
             IsConst,
             DefaultIntValues,
-            DefaultStrValues);
+            DefaultStrValues,
+            IsGameDefined: !IsEngineBuiltin);
 }
 
 /// <summary>
@@ -218,7 +242,8 @@ public sealed record DeferredRuntimeInitTokens(
 public sealed record DefineMacroSymbol(
     string Name,
     ImmutableArray<ErbToken> ReplacementTokens,
-    SourceSpan DeclarationSpan);
+    SourceSpan DeclarationSpan,
+    string Body = "");
 
 /// <summary>
 /// Represents a <c>#FUNCTION</c> / <c>#FUNCTIONS</c> function reference variable declared in <c>.ERH</c>.

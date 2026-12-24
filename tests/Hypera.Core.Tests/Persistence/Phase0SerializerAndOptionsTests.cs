@@ -11,6 +11,8 @@ namespace Hypera.Tests.Persistence;
 
 public sealed class Phase0SerializerAndOptionsTests
 {
+    private const int EmptyExtensionAreaBytes = sizeof(uint);
+
     [Fact]
     public void CompilerOptions_OptimizationProfiles_DefaultsAndEffectiveCompactInstructions()
     {
@@ -104,9 +106,9 @@ public sealed class Phase0SerializerAndOptionsTests
         };
 
         byte[] raw = BytecodeSerializer.Serialize(module);
-        // HEB v4 prefix: 28B header + DefaultFunctionStaticSizes.Default (1000,100,1000,100,1000,1000 = 10B ULEB128)
+        // Prefix: 28B header + 4B empty extension area + DefaultFunctionStaticSizes.Default (1000,100,1000,100,1000,1000 = 10B ULEB128)
         const int DefaultSizesWireBytes = 10;
-        int compilerOptsOffset = BytecodeModuleHeader.SizeInBytes + DefaultSizesWireBytes;
+        int compilerOptsOffset = BytecodeModuleHeader.SizeInBytes + EmptyExtensionAreaBytes + DefaultSizesWireBytes;
         byte modeByte = raw[compilerOptsOffset + 4];
         bool expectExtByte = stripDebug || adceElideBounds || forceDiscardArgs || compactInstructions.HasValue;
         Assert.Equal(expectExtByte, (modeByte & 0x80) != 0);
@@ -126,7 +128,7 @@ public sealed class Phase0SerializerAndOptionsTests
         BytecodeModule fromStream = BytecodeSerializer.Deserialize(ms);
         Assert.Equal(opts, fromStream.CompilerOptions);
 
-        // Zero-copy TryReadCompilerOptions on full buffer AND minimal HEB v4 prefix slice (ULEB128 strLen = 1B for "<br/>")
+        // Zero-copy TryReadCompilerOptions on full buffer AND minimal prefix slice (ULEB128 strLen = 1B for "<br/>")
         Assert.True(BytecodeSerializer.TryReadCompilerOptions(raw, out CompilerOptions? peekFull));
         Assert.Equal(opts, peekFull);
 
@@ -141,8 +143,8 @@ public sealed class Phase0SerializerAndOptionsTests
         Assert.False(BytecodeSerializer.TryReadCompilerOptions([], out _));
         Assert.False(BytecodeSerializer.TryReadCompilerOptions(new byte[20], out _));
 
-        // 28B header + 6x1B zero DefaultFunctionStaticSizes = offset 34
-        const int OptsOffset = BytecodeModuleHeader.SizeInBytes + 6;
+        // 28B header + 4B empty extension area + 6x1B zero DefaultFunctionStaticSizes = offset 38
+        const int OptsOffset = BytecodeModuleHeader.SizeInBytes + EmptyExtensionAreaBytes + 6;
 
         // Valid v4 header, but extended mode byte bit 7 set without extOptByte + strLen room
         byte[] truncExt = new byte[OptsOffset + 4 + 1 + 1];
@@ -164,11 +166,11 @@ public sealed class Phase0SerializerAndOptionsTests
         hugeStr[OptsOffset + 9] = 0x10;
         Assert.False(BytecodeSerializer.TryReadCompilerOptions(hugeStr, out _));
 
-        // Legacy v3 version header rejected
-        byte[] v3Header = new byte[OptsOffset + 4 + 1 + 1];
-        BytecodeModuleHeader.Create(0, 0, 0, 0, 0).WriteTo(v3Header);
-        BinaryPrimitives.WriteUInt16LittleEndian(v3Header.AsSpan(4, 2), 3);
-        Assert.False(BytecodeSerializer.TryReadCompilerOptions(v3Header, out _));
+        // Legacy v4 version header rejected
+        byte[] v4Header = new byte[OptsOffset + 4 + 1 + 1];
+        BytecodeModuleHeader.Create(0, 0, 0, 0, 0).WriteTo(v4Header);
+        BinaryPrimitives.WriteUInt16LittleEndian(v4Header.AsSpan(4, 2), 4);
+        Assert.False(BytecodeSerializer.TryReadCompilerOptions(v4Header, out _));
 
         // Default zero modeByte bits 5..7 decode as DebugOptimized + false/null opt-in flags
         byte[] minimal = new byte[OptsOffset + 4 + 1 + 1];

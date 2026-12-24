@@ -17,11 +17,19 @@ public sealed partial class ExpressionParser
     {
         bool ignoreFuncCase = _symbols.Options.IgnoreCase && !_symbols.Options.CompatiFunctionNoIgnoreCase;
 
+        if (_symbols.TryGetExtension(name, out ExtensionDeclaration extension))
+        {
+            return BindExtensionFunctionCall(extension, rawArgs, callSpan, ref ctx);
+        }
+
         UserFunctionSymbol? userFn = _symbols.TryResolveCallableFunction(name, allowEventIfCompati: false);
         BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, _symbols.Options.SkiaRealNumericProfile, out BuiltinMethodSpec? builtinSpec);
 
         // Priority: when AllowFunctionOverloading is true, user #FUNCTION/#FUNCTIONS overrides built-in method!
-        if (_symbols.Options.AllowFunctionOverloading && userFn is { IsMethod: true })
+        // In text read at run time, a name of the game also wins over a method that is newer than the game.
+        if (userFn is { IsMethod: true }
+            && (_symbols.Options.AllowFunctionOverloading
+                || (builtinSpec is not null && MethodIsNewerThanGame?.Invoke(builtinSpec.Kind) == true)))
         {
             return BindUserMethodCall(userFn, rawArgs, callSpan, ref ctx);
         }
@@ -64,7 +72,7 @@ public sealed partial class ExpressionParser
                 callSpan,
                 [name]);
         }
-        else if (_symbols.Options.FunctionNotFoundWarning != DisplayWarningFlag.IGNORE)
+        else if (_symbols.Options.FunctionNotFoundWarning != DisplayWarningFlag.IGNORE && !_symbols.External.IsPluginUnit)
         {
             ctx.Diagnostics.ReportWarning(
                 "ERA1436",
@@ -73,6 +81,11 @@ public sealed partial class ExpressionParser
                 ctx.FilePath,
                 null,
                 [name]);
+        }
+
+        if (ctx.OnMissingFunction is null)
+        {
+            _symbols.ReportGameFunction(name, callSpan, ctx.FilePath, ctx.Diagnostics);
         }
 
         return new UserMethodCallExpr(
@@ -318,6 +331,21 @@ public sealed partial class ExpressionParser
                 if (canFold && TryFoldBuiltinMethod(spec.Kind, resolvedArgs, callSpan, ctx.ActiveFunction, out ExprNode? folded))
                 {
                     return folded!;
+                }
+
+                if (spec.Kind is BuiltinMethodKind.GETNUM or BuiltinMethodKind.GETNUMB
+                    && resolvedArgs is [_, StrLiteralExpr keyword, ..])
+                {
+                    string? variable = resolvedArgs[0] switch
+                    {
+                        VariableAccessExpr { Variable.IsSetByGame: true } access => access.Variable.Name,
+                        StrLiteralExpr named => named.Value,
+                        _ => null,
+                    };
+                    if (variable is not null)
+                    {
+                        _symbols.ReportGameName(keyword.Value, variable, keyword.Span, ctx.FilePath, ctx.Diagnostics);
+                    }
                 }
 
                 return new BuiltinMethodCallExpr(spec, resolvedArgs, callSpan);

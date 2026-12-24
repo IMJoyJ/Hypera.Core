@@ -611,6 +611,23 @@ public sealed partial class ErbProjectCompiler
                     return;
                 }
 
+                case BuiltinInstructionKind.HPR_OVERLAY:
+                    EmitEffectInstruction(spec, 3, line, argSpan, argCol, lineSpan);
+                    return;
+
+                case BuiltinInstructionKind.HPR_TEXT_OUTLINE:
+                case BuiltinInstructionKind.HPR_TEXT_BGCOLOR:
+                    EmitEffectInstruction(spec, 2, line, argSpan, argCol, lineSpan);
+                    return;
+
+                case BuiltinInstructionKind.HPR_LAYER_TRANSFORM:
+                    EmitEffectInstruction(spec, 6, line, argSpan, argCol, lineSpan);
+                    return;
+
+                case BuiltinInstructionKind.HPR_AUDIO_FADE:
+                    EmitEffectInstruction(spec, 3, line, argSpan, argCol, lineSpan);
+                    return;
+
                 case BuiltinInstructionKind.TIMES:
                     CompileTimes(line, argSpan, argCol, lineSpan);
                     return;

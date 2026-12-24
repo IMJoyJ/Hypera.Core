@@ -55,6 +55,11 @@ public sealed partial class ErbProjectCompiler
             return;
         }
 
+        if (symbols.ReportLocalVariableNameClash(varName, span, fn.FilePath, diagnostics))
+        {
+            return;
+        }
+
         if (fn.PrivateVariables.TryGetValue(varName, out ResolvedVariable? existing))
         {
             if (existing.ValueKind != (isString ? VariableValueKind.Str : VariableValueKind.Int))
@@ -81,6 +86,11 @@ public sealed partial class ErbProjectCompiler
                 string dimStr = parts[i].Trim();
                 if (!TryFoldScopedVarDimension(dimStr, line, fn, lexer, exprParser, constantFolder, out int d))
                 {
+                    if (constantFolder.ReportGameValue(diagnostics, span, fn.FilePath))
+                    {
+                        return;
+                    }
+
                     diagnostics.ReportError("ERA1522", $"Invalid array dimension '{dimStr}' in {kind}.", span, fn.FilePath, null, [dimStr, kind]);
                     return;
                 }

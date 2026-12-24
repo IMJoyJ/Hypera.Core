@@ -495,6 +495,97 @@ public sealed class ReplayDeterminismTests
     }
 
     [Fact]
+    public void KeyframesOfAnOlderHypera_AreIgnoredBySeeking()
+    {
+        var vfs = CreateMultiTurnRngVfs(turns: 10);
+        var digests = new List<string>();
+        ReplayTape tape;
+
+        HyperaGameHost Load() => HyperaGameHost.LoadFromVfs(vfs, ownsVfs: false, options: new HyperaGameLoadOptions
+        {
+            RandomSeed = 123456L,
+            AutoStartSystemFlow = false,
+        });
+
+        using (HyperaGameHost host = Load())
+        {
+            using var recorder = new ReplayRecorder(host.Engine, new ReplayRecordingOptions { KeyframeIntervalInputs = 3 });
+            host.Engine.StartSystemFlow();
+            for (int i = 0; i < 10; i++)
+            {
+                AdvanceUntilWaitOrStop(host.Engine);
+                digests.Add(host.Engine.ComputeDeterministicStateDigestHex());
+                host.Engine.SubmitInput(new InputResponse(host.Engine.PendingInputRequest!.GenerationId, IntValue: i));
+            }
+
+            AdvanceUntilWaitOrStop(host.Engine);
+            tape = recorder.BuildTape();
+        }
+
+        foreach (ReplayKeyframe keyframe in tape.Keyframes)
+        {
+            keyframe.HssBytes[4] = 1;
+        }
+
+        var hosts = new List<HyperaGameHost> { Load() };
+        EmueraEngine CreateClean(long seed, INondeterministicBoundary boundary)
+        {
+            hosts.Add(Load());
+            hosts[^1].Engine.Boundary = boundary;
+            return hosts[^1].Engine;
+        }
+
+        try
+        {
+            using var player = new ReplayPlayer(hosts[0].Engine, tape);
+            foreach (int target in new[] { 8, 9, 2, 0, 7 })
+            {
+                ReplaySeekResult seek = player.SeekToInputIndex(target, CreateClean);
+
+                Assert.True(seek.Succeeded, seek.Divergence?.Message);
+                Assert.False(seek.UsedKeyframe);
+                Assert.Equal(target, seek.LandedInputIndex);
+                Assert.Equal(digests[target], player.Engine.ComputeDeterministicStateDigestHex());
+            }
+        }
+        finally
+        {
+            hosts.ForEach(h => h.Dispose());
+        }
+    }
+
+    [Fact]
+    public void ReplayStartingFromAStateOfAnOlderHypera_SaysSo()
+    {
+        var vfs = CreateMultiTurnRngVfs(turns: 3);
+        ReplayTape tape;
+        using (HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, ownsVfs: false, options: new HyperaGameLoadOptions { AutoStartSystemFlow = false }))
+        {
+            host.Engine.StartSystemFlow();
+            AdvanceUntilWaitOrStop(host.Engine);
+            host.Engine.SubmitInput(new InputResponse(host.Engine.PendingInputRequest!.GenerationId, IntValue: 1));
+            AdvanceUntilWaitOrStop(host.Engine);
+            using var recorder = new ReplayRecorder(host.Engine, new ReplayRecordingOptions());
+            tape = recorder.BuildTape();
+        }
+
+        Assert.True(tape.InitialSnapshotBytes.Length > 0);
+        tape.InitialSnapshotBytes[4] = 1;
+        using HyperaGameHost replayHost = HyperaGameHost.LoadFromVfs(vfs, ownsVfs: false, options: new HyperaGameLoadOptions { AutoStartSystemFlow = false });
+        using var player = new ReplayPlayer(replayHost.Engine, tape);
+
+        ReplayStepResult result = player.Initialize();
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ReplayDivergenceKind.SnapshotRestoreFailed, result.Divergence!.Kind);
+        Assert.Equal(Hypera.Localization.HyperaLocalizer.Default.Get("diag.replay_older_start_state", null), result.Divergence.Message);
+        foreach (string locale in new[] { "en", "ja", "zh-CN" })
+        {
+            Assert.Contains("Hypera", Hypera.Localization.HyperaLocalizer.Default.Get("diag.replay_older_start_state", locale));
+        }
+    }
+
+    [Fact]
     public void MinimalReproExporter_FromRecorderCrash_TrimsToNearestKeyframeAndReproducesExactFault()
     {
         var vfs = CreateCrashableVfs();

@@ -18,6 +18,10 @@ public sealed partial class VariableStore
         Action<int, int>? slotProgressCallback,
         CancellationToken cancellationToken)
     {
+        // Variables of the game that have the name of a built-in. The name stays theirs, and the built-in gets a
+        // slot of its own under a name that no script, save or lookup can mean.
+        HashSet<string>? gameOwnedBuiltinNames = null;
+
         // 1. Scan module static descriptors without eagerly allocating FunctionStatic/GlobalDim arrays.
         //    Only character schemas (~29) and BuiltinStatic slots (~125) are materialized immediately (with lazy backing arrays).
         if (module is not null)
@@ -33,13 +37,19 @@ public sealed partial class VariableStore
                 }
 
                 VariableSlotDescriptor desc = module.StaticVariables[i];
+                if (desc.IsGameDefined && IsBuiltinName(desc.Name))
+                {
+                    (gameOwnedBuiltinNames ??= new HashSet<string>(_identComparer)).Add(desc.Name);
+                }
+
                 bool isChara = desc.IsCharaData || desc.Scope == VariableScopeKind.CharacterDim;
                 if (isChara || desc.Scope == VariableScopeKind.BuiltinStatic)
                 {
                     MaterializeDescriptorSlot(desc, registerLocalName: true);
                 }
-                else if ((desc.Scope != VariableScopeKind.FunctionStatic || desc.Name.Length <= 6)
-                         && BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out _))
+                else if (!desc.IsGameDefined
+                         && (desc.Scope != VariableScopeKind.FunctionStatic || desc.Name.Length <= 6)
+                         && IsBuiltinName(desc.Name))
                 {
                     _localNameToSlot.TryAdd(desc.Name, desc.SlotId);
                 }
@@ -64,7 +74,8 @@ public sealed partial class VariableStore
                 continue;
             }
 
-            if (_localNameToSlot.TryGetValue(spec.Name, out int existingId))
+            bool isShadowed = gameOwnedBuiltinNames?.Contains(spec.Name) == true;
+            if (!isShadowed && _localNameToSlot.TryGetValue(spec.Name, out int existingId))
             {
                 // Ensure built-in specs that came from module as Constant/CharaData still get hot-ID cached & schema registered
                 if (TryGetMaterializedSlot(existingId) is null &&
@@ -82,7 +93,7 @@ public sealed partial class VariableStore
                 nextAutoSlotId++;
             }
 
-            RegisterBuiltinSpecSlot(nextAutoSlotId++, spec);
+            RegisterBuiltinSpecSlot(nextAutoSlotId++, spec, isShadowed);
         }
 
         if (_compilerOptions.SkiaRealNumericProfile)
@@ -94,7 +105,8 @@ public sealed partial class VariableStore
                     continue;
                 }
 
-                if (_localNameToSlot.TryGetValue(spec.Name, out int existingId))
+                bool isShadowed = gameOwnedBuiltinNames?.Contains(spec.Name) == true;
+                if (!isShadowed && _localNameToSlot.TryGetValue(spec.Name, out int existingId))
                 {
                     CacheHotSlotId(spec.Name, existingId);
                     continue;
@@ -105,10 +117,16 @@ public sealed partial class VariableStore
                     nextAutoSlotId++;
                 }
 
-                RegisterBuiltinSpecSlot(nextAutoSlotId++, spec);
+                RegisterBuiltinSpecSlot(nextAutoSlotId++, spec, isShadowed);
             }
         }
     }
+
+    // Not a character that an identifier can contain.
+    internal const char ShadowedBuiltinPrefix = '~';
+
+    private bool IsBuiltinName(string name) =>
+        BuiltinVariableCatalog.TryGet(name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out _);
 
     private bool IsSlotOccupied(int slotId) =>
         TryGetMaterializedSlot(slotId) is not null ||
@@ -121,8 +139,13 @@ public sealed partial class VariableStore
             return existing;
         }
 
-        BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out BuiltinVariableSpec? builtinSpec);
-        BuiltinCalcKind calcKind = ResolveCalcKind(desc.Name);
+        BuiltinVariableSpec? builtinSpec = null;
+        if (!desc.IsGameDefined)
+        {
+            BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out builtinSpec);
+        }
+
+        BuiltinCalcKind calcKind = CalcKindOf(desc);
 
         int rank = desc.Dimensions.Length;
         int d0 = rank >= 1 ? Math.Max(1, desc.Dimensions[0]) : 1;
@@ -162,7 +185,7 @@ public sealed partial class VariableStore
             InitialStrValues = initialStrs,
         };
 
-        StoreSlotAt(desc.SlotId, storage, registerLocalName: registerLocalName);
+        StoreSlotAt(desc.SlotId, storage, registerLocalName: registerLocalName, isEngineSlot: !desc.IsGameDefined);
 
         if (isChara)
         {
@@ -173,8 +196,9 @@ public sealed partial class VariableStore
         return storage;
     }
 
-    private void RegisterBuiltinSpecSlot(int slotId, BuiltinVariableSpec spec)
+    private void RegisterBuiltinSpecSlot(int slotId, BuiltinVariableSpec spec, bool isShadowed)
     {
+        string name = isShadowed ? ShadowedBuiltinPrefix + spec.Name : spec.Name;
         BuiltinCalcKind calcKind = ResolveCalcKind(spec.Name);
         int rank = spec.ArrayRank;
         int d0 = rank >= 1 && spec.DefaultDimensions.Length >= 1 ? Math.Max(1, spec.DefaultDimensions[0]) : 1;
@@ -185,7 +209,7 @@ public sealed partial class VariableStore
         var storage = new VariableSlotStorage
         {
             SlotId = slotId,
-            Name = spec.Name,
+            Name = name,
             ValueKind = spec.ValueKind,
             Scope = spec.IsConst ? VariableScopeKind.Constant : spec.IsFunctionLocal ? VariableScopeKind.FunctionStatic : VariableScopeKind.BuiltinStatic,
             Rank = rank,
@@ -203,11 +227,15 @@ public sealed partial class VariableStore
         };
 
         StoreSlotAt(slotId, storage, registerLocalName: true);
+        if (isShadowed)
+        {
+            CacheHotSlotId(spec.Name, slotId);
+        }
 
         if (spec.IsCharaData)
         {
             ImmutableArray<int> dims = rank == 0 ? [] : spec.DefaultDimensions;
-            _characters.RegisterSlotSchema(slotId, spec.Name, spec.ValueKind, dims, spec.IsSavedata, isUserDefined: false);
+            _characters.RegisterSlotSchema(slotId, name, spec.ValueKind, dims, spec.IsSavedata, isUserDefined: false);
         }
     }
 
@@ -235,7 +263,7 @@ public sealed partial class VariableStore
     private static void ResizeSlotStorage(VariableSlotStorage slot, ReadOnlySpan<int> dims) =>
         slot.ResizeAndClear(dims);
 
-    private void StoreSlotAt(int slotId, VariableSlotStorage storage, bool registerLocalName)
+    private void StoreSlotAt(int slotId, VariableSlotStorage storage, bool registerLocalName, bool isEngineSlot = true)
     {
         storage.AttachUndoContext(_undoContext);
         if ((uint)slotId < HotSlotCapacity)
@@ -257,7 +285,11 @@ public sealed partial class VariableStore
             _localNameToSlot.TryAdd(storage.Name, slotId);
         }
 
-        CacheHotSlotId(storage.Name, slotId);
+        // The engine writes RESULT, COUNT and the like by slot, so a game's own variable never takes that place.
+        if (isEngineSlot)
+        {
+            CacheHotSlotId(storage.Name, slotId);
+        }
     }
 
     private void ApplyDefaultSystemValues()
@@ -337,6 +369,8 @@ public sealed partial class VariableStore
             BuiltinCalcKind.IsTimeout => LastInputWasTimeout ? 1L : 0L,
             BuiltinCalcKind.IntMax => long.MaxValue,
             BuiltinCalcKind.IntMin => long.MinValue,
+            BuiltinCalcKind.EnvPlugins => EnvironmentProvider?.Invoke().PluginsAllowed == true ? 1L : 0L,
+            BuiltinCalcKind.EnvNetwork => EnvironmentProvider?.Invoke().NetworkAllowed == true ? 1L : 0L,
             BuiltinCalcKind.Line => CurrentLineProvider?.Invoke() ?? 0L,
             BuiltinCalcKind.LastLoadNo => LastLoadNo,
             BuiltinCalcKind.LastLoadVersion => LastLoadVersion,
@@ -386,6 +420,7 @@ public sealed partial class VariableStore
     private string EvaluateCalcStr(BuiltinCalcKind kind) =>
         kind switch
         {
+            BuiltinCalcKind.EnvHost => EnvironmentProvider?.Invoke().Host ?? string.Empty,
             BuiltinCalcKind.File => CurrentFileProvider?.Invoke() ?? string.Empty,
             BuiltinCalcKind.Function => CurrentFunctionProvider?.Invoke() ?? string.Empty,
             BuiltinCalcKind.EmueraVersion => "Hypera 1.0",
@@ -401,6 +436,9 @@ public sealed partial class VariableStore
             BuiltinCalcKind.GameBaseVersionName => _gameBase.VersionName,
             _ => string.Empty,
         };
+
+    private static BuiltinCalcKind CalcKindOf(VariableSlotDescriptor desc) =>
+        desc.IsGameDefined ? BuiltinCalcKind.None : ResolveCalcKind(desc.Name);
 
     private static BuiltinCalcKind ResolveCalcKind(string name) =>
         name.ToUpperInvariant() switch
@@ -432,6 +470,9 @@ public sealed partial class VariableStore
             "GAMEBASE_ALLOWVERSION" => BuiltinCalcKind.GameBaseAllowVersion,
             "GAMEBASE_DEFAULTCHARA" => BuiltinCalcKind.GameBaseDefaultChara,
             "GAMEBASE_NOITEM" => BuiltinCalcKind.GameBaseNoItem,
+            "HPR_ENV_HOST" => BuiltinCalcKind.EnvHost,
+            "HPR_ENV_PLUGINS" => BuiltinCalcKind.EnvPlugins,
+            "HPR_ENV_NETWORK" => BuiltinCalcKind.EnvNetwork,
             _ => BuiltinCalcKind.None,
         };
 

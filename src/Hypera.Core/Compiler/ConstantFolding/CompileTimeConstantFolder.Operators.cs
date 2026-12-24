@@ -275,6 +275,12 @@ public sealed partial class CompileTimeConstantFolder
                             return ConstantFoldResult.Fail(valSeg.Width.Span, "FORM format width must be an integer constant");
                         }
 
+                        // The padding counts bytes in the game's code page, which only ASCII is independent of.
+                        if (_symbols.External.IsPluginUnit && !System.Text.Ascii.IsValid(rawText))
+                        {
+                            return RefuseGameValue(valSeg.Width.Span, GameSetting, "FORM width");
+                        }
+
                         AppendFormattedWidth(sb, rawText, widthInt.Value, valSeg.LeftAlign, codePage);
                     }
 
@@ -352,6 +358,11 @@ public sealed partial class CompileTimeConstantFolder
         int depth,
         int strFormDepth)
     {
+        if (kwSub.ByPosition)
+        {
+            return RefuseGameValue(kwSub.Span, GameCsv, kwSub.VariableName);
+        }
+
         ConstantFoldResult keyRes = FoldCore(kwSub.KeyStringExpr, activeFunction, filePath, lineNo, depth, strFormDepth);
         if (!keyRes.IsSuccess)
         {

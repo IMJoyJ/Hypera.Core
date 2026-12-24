@@ -388,6 +388,13 @@ public static class BuiltinInstructionCatalog
         list.Add(new(BuiltinInstructionKind.SETSOUNDVOLUME, "SETSOUNDVOLUME", InstructionArgumentPattern.IntExpr, SafeExt));
         list.Add(new(BuiltinInstructionKind.SETBGMVOLUME, "SETBGMVOLUME", InstructionArgumentPattern.IntExpr, SafeExt));
 
+        // Hypera screen and audio effects (5)
+        list.Add(new(BuiltinInstructionKind.HPR_OVERLAY, "HPR_OVERLAY", InstructionArgumentPattern.IntExprList, SafeExt));
+        list.Add(new(BuiltinInstructionKind.HPR_TEXT_OUTLINE, "HPR_TEXT_OUTLINE", InstructionArgumentPattern.IntExprList, SafeExt));
+        list.Add(new(BuiltinInstructionKind.HPR_TEXT_BGCOLOR, "HPR_TEXT_BGCOLOR", InstructionArgumentPattern.IntExprList, SafeExt));
+        list.Add(new(BuiltinInstructionKind.HPR_LAYER_TRANSFORM, "HPR_LAYER_TRANSFORM", InstructionArgumentPattern.IntExprList, SafeExt));
+        list.Add(new(BuiltinInstructionKind.HPR_AUDIO_FADE, "HPR_AUDIO_FADE", InstructionArgumentPattern.IntExprList, SafeExt));
+
         // Bit, Array, String, Math & RNG Statement Instructions
         list.Add(new(BuiltinInstructionKind.STRLEN, "STRLEN", InstructionArgumentPattern.RawStringNullable, SafeExt));
         list.Add(new(BuiltinInstructionKind.STRLENFORM, "STRLENFORM", InstructionArgumentPattern.FormStringNullable, SafeExt));

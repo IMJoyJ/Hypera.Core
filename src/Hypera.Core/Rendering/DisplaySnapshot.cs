@@ -37,7 +37,10 @@ public sealed record DisplayOperation(
     long? ButtonGeneration = null,
     long? ButtonIntValue = null,
     string? ButtonStrValue = null,
-    string? ResourceKey = null);
+    string? ResourceKey = null,
+    uint OutlineColorRgba = 0u,
+    int OutlineWidth = 0,
+    uint BackgroundRgba = 0u);
 
 public sealed record DisplaySnapshot(
     long FrameSequence,

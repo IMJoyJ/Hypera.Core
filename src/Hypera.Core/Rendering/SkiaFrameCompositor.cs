@@ -130,7 +130,9 @@ public sealed class SkiaFrameCompositor : IDisposable
                     op.FontFamily,
                     FontStyleFlags.Regular,
                     RenderingColor.FromRgba(op.ColorRgba),
-                    op.SamplingMode);
+                    op.SamplingMode,
+                    RenderingColor.FromRgba(op.OutlineColorRgba),
+                    op.OutlineWidth);
             }
             else if (op.Kind == DisplayOperationKind.DrawShape)
             {
@@ -202,13 +204,30 @@ public sealed class SkiaFrameCompositor : IDisposable
             {
                 if (sprites.TryResolveFrame(bg.SpriteName, graphics, scene.ElapsedAnimationMs, out SpriteResolvedFrame frame))
                 {
+                    float opacity = bg.Opacity * (bg.TransformOpacity / 255f);
                     using var paint = new SKPaint
                     {
-                        Color = new SKColor(255, 255, 255, (byte)Math.Clamp((int)MathF.Round(bg.Opacity * 255f), 0, 255)),
+                        Color = new SKColor(255, 255, 255, (byte)Math.Clamp((int)MathF.Round(opacity * 255f), 0, 255)),
                     };
                     var src = new SKRect(frame.SourceRect.Left, frame.SourceRect.Top, frame.SourceRect.Right, frame.SourceRect.Bottom);
                     var dst = new SKRect(0, 0, scene.Viewport.LogicalWidth, scene.Viewport.LogicalHeight);
+                    bool moved = bg.OffsetX != 0 || bg.OffsetY != 0 || bg.ScalePercent != 100 || bg.RotationDegrees != 0;
+                    if (moved)
+                    {
+                        float centerX = scene.Viewport.LogicalWidth * 0.5f;
+                        float centerY = scene.Viewport.LogicalHeight * 0.5f;
+                        canvas.Save();
+                        canvas.Translate(centerX + bg.OffsetX, centerY + bg.OffsetY);
+                        canvas.RotateDegrees(bg.RotationDegrees % 360);
+                        canvas.Scale(bg.ScalePercent / 100f);
+                        canvas.Translate(-centerX, -centerY);
+                    }
+
                     DrawBitmapZeroCopy(canvas, frame.Bitmap, src, dst, SmoothNoMipmapSampling, paint);
+                    if (moved)
+                    {
+                        canvas.Restore();
+                    }
                 }
             }
         }
@@ -252,6 +271,7 @@ public sealed class SkiaFrameCompositor : IDisposable
             }
         }
 
+        var batch = new PaintBatch(this, canvas, scene, graphics, sprites);
         List<int> sortedDepths = [.. depths];
         sortedDepths.Sort((a, b) => b.CompareTo(a)); // Descending: high depth = back, negative depth = front
 
@@ -291,9 +311,11 @@ public sealed class SkiaFrameCompositor : IDisposable
                             continue;
                         }
 
-                        DrawPart(canvas, part, lineY, originOffsetX: 0f, scene, graphics, sprites);
+                        batch.Add(part, lineY, originOffsetX: 0f);
                     }
                 }
+
+                batch.Flush();
             }
 
             // 3c. Explicit non-zero depth parts (depth > 0 behind flow lines, depth < 0 in front of flow lines)
@@ -302,8 +324,10 @@ public sealed class SkiaFrameCompositor : IDisposable
             {
                 foreach (var (part, lineY) in layeredList)
                 {
-                    DrawPart(canvas, part, lineY, originOffsetX: 0f, scene, graphics, sprites);
+                    batch.Add(part, lineY, originOffsetX: 0f);
                 }
+
+                batch.Flush();
             }
         }
 
@@ -317,15 +341,28 @@ public sealed class SkiaFrameCompositor : IDisposable
                 {
                     foreach (ConsoleRenderPart part in line.Parts)
                     {
-                        DrawPart(canvas, part, y, originOffsetX: 0f, scene, graphics, sprites);
+                        batch.Add(part, y, originOffsetX: 0f);
                     }
 
                     y += Math.Max(1, line.LineHeight);
                 }
+
+                batch.Flush();
             }
         }
 
-        // 5. Tooltip (always on top)
+        // 5. HPR_OVERLAY mask: covers the game's picture, not the tooltip
+        if (scene.Overlay is { } overlay)
+        {
+            uint rgba = overlay.Evaluate(scene.ElapsedAnimationMs);
+            if ((rgba & 0xFFu) != 0)
+            {
+                using var overlayPaint = new SKPaint { Color = RenderingColor.FromRgba(rgba), Style = SKPaintStyle.Fill };
+                canvas.DrawRect(0, 0, scene.Viewport.LogicalWidth, scene.Viewport.LogicalHeight, overlayPaint);
+            }
+        }
+
+        // 6. Tooltip (always on top)
         if (!string.IsNullOrEmpty(scene.Tooltip.ActiveText))
         {
             DrawTooltip(canvas, scene.Tooltip, scene.Viewport, scene.DefaultFontFamily);
@@ -393,32 +430,8 @@ public sealed class SkiaFrameCompositor : IDisposable
             case ConsolePartKind.Text:
                 if (!string.IsNullOrEmpty(part.Text))
                 {
-                    if (isHoveredButton &&
-                        part.ColorRgba == part.FocusColorRgba &&
-                        part.Width > 0f &&
-                        part.Height > 0f &&
-                        !string.IsNullOrWhiteSpace(part.Text))
-                    {
-                        using var focusBgPaint = new SKPaint
-                        {
-                            Color = new SKColor(128, 128, 128, 104),
-                            Style = SKPaintStyle.Fill,
-                            IsAntialias = false,
-                        };
-                        canvas.DrawRect(originOffsetX + part.X, lineTopY + part.YOffset, part.Width, part.Height, focusBgPaint);
-                    }
-
-                    uint rgba = isHoveredButton ? part.FocusColorRgba : part.ColorRgba;
-                    _glyphMeasurer.DrawText(
-                        canvas,
-                        part.Text,
-                        originOffsetX + part.X,
-                        lineTopY + part.YOffset,
-                        part.FontSize,
-                        part.FontFamily,
-                        part.FontStyle,
-                        RenderingColor.FromRgba(rgba),
-                        part.SamplingMode);
+                    DrawTextBackground(canvas, part, lineTopY, originOffsetX, isHoveredButton);
+                    DrawTextGlyphs(canvas, part, lineTopY, originOffsetX, isHoveredButton, part.OutlineWidth);
                 }
 
                 break;
@@ -449,6 +462,177 @@ public sealed class SkiaFrameCompositor : IDisposable
                 }
 
                 break;
+        }
+    }
+
+    private static void DrawTextBackground(
+        SKCanvas canvas,
+        ConsoleRenderPart part,
+        float lineTopY,
+        float originOffsetX,
+        bool isHoveredButton)
+    {
+        if ((part.BackgroundRgba & 0xFFu) != 0 && part.Width > 0f && part.Height > 0f)
+        {
+            using var textBgPaint = new SKPaint
+            {
+                Color = RenderingColor.FromRgba(part.BackgroundRgba),
+                Style = SKPaintStyle.Fill,
+                IsAntialias = false,
+            };
+            canvas.DrawRect(originOffsetX + part.X, lineTopY + part.YOffset, part.Width, part.Height, textBgPaint);
+        }
+
+        if (isHoveredButton &&
+            part.ColorRgba == part.FocusColorRgba &&
+            part.Width > 0f &&
+            part.Height > 0f &&
+            !string.IsNullOrWhiteSpace(part.Text))
+        {
+            using var focusBgPaint = new SKPaint
+            {
+                Color = new SKColor(128, 128, 128, 104),
+                Style = SKPaintStyle.Fill,
+                IsAntialias = false,
+            };
+            canvas.DrawRect(originOffsetX + part.X, lineTopY + part.YOffset, part.Width, part.Height, focusBgPaint);
+        }
+    }
+
+    private void DrawTextGlyphs(
+        SKCanvas canvas,
+        ConsoleRenderPart part,
+        float lineTopY,
+        float originOffsetX,
+        bool isHoveredButton,
+        float outlineWidth,
+        bool fill = true)
+    {
+        _glyphMeasurer.DrawText(
+            canvas,
+            part.Text!,
+            originOffsetX + part.X,
+            lineTopY + part.YOffset,
+            part.FontSize,
+            part.FontFamily,
+            part.FontStyle,
+            RenderingColor.FromRgba(isHoveredButton ? part.FocusColorRgba : part.ColorRgba),
+            part.SamplingMode,
+            RenderingColor.FromRgba(part.OutlineColorRgba),
+            outlineWidth,
+            fill);
+    }
+
+    /// <summary>
+    /// Paints the parts of one layer in the order they are added. An outline or a text background reaches
+    /// over neighbouring text, so while one is pending the letters are held back until the backgrounds and
+    /// outlines of the later text are painted. A picture, shape or box keeps its place in the order: the
+    /// backgrounds and outlines collected before it are painted first, and if it touches collected text the
+    /// letters are painted before it too.
+    /// </summary>
+    private sealed class PaintBatch(
+        SkiaFrameCompositor owner,
+        SKCanvas canvas,
+        ConsoleScene scene,
+        GraphicsManager? graphics,
+        SpriteRegistry? sprites)
+    {
+        private readonly List<(ConsoleRenderPart Part, float LineTopY, float OriginX)> _text = [];
+        private bool _decorated;
+        private int _underlaid;
+
+        public void Add(ConsoleRenderPart part, float lineTopY, float originOffsetX)
+        {
+            if (part.Kind == ConsolePartKind.Text)
+            {
+                if (!string.IsNullOrEmpty(part.Text))
+                {
+                    _text.Add((part, lineTopY, originOffsetX));
+                    _decorated |= part.OutlineWidth > 0 || (part.BackgroundRgba & 0xFFu) != 0;
+                }
+
+                return;
+            }
+
+            if (_text.Count > 0 && part.Kind != ConsolePartKind.SpaceShape)
+            {
+                if (!_decorated || Touches(part, lineTopY, originOffsetX))
+                {
+                    Flush();
+                }
+                else
+                {
+                    PaintUnderlay();
+                }
+            }
+
+            owner.DrawPart(canvas, part, lineTopY, originOffsetX, scene, graphics, sprites);
+        }
+
+        public void Flush()
+        {
+            if (!_decorated)
+            {
+                foreach (var (part, lineTopY, originX) in _text)
+                {
+                    owner.DrawPart(canvas, part, lineTopY, originX, scene, graphics, sprites);
+                }
+            }
+            else
+            {
+                PaintUnderlay();
+                foreach (var (part, lineTopY, originX) in _text)
+                {
+                    owner.DrawTextGlyphs(canvas, part, lineTopY, originX, IsHovered(part), outlineWidth: 0f);
+                }
+            }
+
+            _text.Clear();
+            _decorated = false;
+            _underlaid = 0;
+        }
+
+        // Backgrounds, then outlines, of the text that does not have them yet.
+        private void PaintUnderlay()
+        {
+            for (int i = _underlaid; i < _text.Count; i++)
+            {
+                var (part, lineTopY, originX) = _text[i];
+                DrawTextBackground(canvas, part, lineTopY, originX, IsHovered(part));
+            }
+
+            for (int i = _underlaid; i < _text.Count; i++)
+            {
+                var (part, lineTopY, originX) = _text[i];
+                if (part.OutlineWidth > 0)
+                {
+                    owner.DrawTextGlyphs(canvas, part, lineTopY, originX, IsHovered(part), part.OutlineWidth, fill: false);
+                }
+            }
+
+            _underlaid = _text.Count;
+        }
+
+        private bool IsHovered(ConsoleRenderPart part) =>
+            part.Button is not null && ReferenceEquals(part.Button, scene.HoveredButton);
+
+        private bool Touches(ConsoleRenderPart part, float lineTopY, float originOffsetX)
+        {
+            LogicalRect area = part.Kind == ConsolePartKind.Div && part.Div is not null
+                ? ConsoleHitTester.ComputeDivOuterRect(part with { X = part.X + originOffsetX }, part.Div, lineTopY, scene.Viewport)
+                : new LogicalRect(originOffsetX + part.X, lineTopY + part.YOffset, part.Width, part.Height);
+
+            foreach (var (text, textTopY, textOriginX) in _text)
+            {
+                float x = textOriginX + text.X;
+                float y = textTopY + text.YOffset;
+                if (area.X < x + text.Width && x < area.Right && area.Y < y + text.Height && y < area.Bottom)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 
@@ -613,15 +797,18 @@ public sealed class SkiaFrameCompositor : IDisposable
             }
 
             float childY = content.Y;
+            var batch = new PaintBatch(this, canvas, scene, graphics, sprites);
             foreach (ConsoleLine childLine in div.Children)
             {
                 foreach (ConsoleRenderPart childPart in childLine.Parts)
                 {
-                    DrawPart(canvas, childPart, childY, content.X, scene, graphics, sprites);
+                    batch.Add(childPart, childY, content.X);
                 }
 
                 childY += Math.Max(1, childLine.LineHeight);
             }
+
+            batch.Flush();
 
             canvas.Restore();
         }

@@ -22,8 +22,17 @@ public static partial class HtmlPrintEngine
         ArgumentNullException.ThrowIfNull(measurer);
         html ??= string.Empty;
 
-        var fontStack = new Stack<(string Family, uint Color, uint FocusColor)>();
-        fontStack.Push((baseStyle.FontFamily, baseStyle.ForeColorRgba, baseStyle.FocusColorRgba));
+        var fontStack = new Stack<(string Family, uint Color, uint FocusColor, EffectOverride Effect)>();
+        fontStack.Push((baseStyle.FontFamily, baseStyle.ForeColorRgba, baseStyle.FocusColorRgba, default));
+
+        // What the text gets where no <font> says otherwise; effect markers change it.
+        var ambient = new TextEffect(baseStyle.OutlineColorRgba, baseStyle.OutlineWidth, baseStyle.BackgroundRgba);
+
+        (string Family, uint Color, uint FocusColor, TextEffect Effect) ActiveFont()
+        {
+            var top = fontStack.Peek();
+            return (top.Family, top.Color, top.FocusColor, top.Effect.Over(ambient));
+        }
 
         int boldDepth = (baseStyle.FontStyle & FontStyleFlags.Bold) != 0 ? 1 : 0;
         int italicDepth = (baseStyle.FontStyle & FontStyleFlags.Italic) != 0 ? 1 : 0;
@@ -70,7 +79,7 @@ public static partial class HtmlPrintEngine
                 IsLogicalLine: firstPhysicalLine,
                 Alignment: alignment,
                 NoWrap: noWrap || lineHadNoWrap,
-                RawHtml: firstPhysicalLine ? html : string.Empty,
+                RawHtml: firstPhysicalLine ? StripEffectMarkers(html) : string.Empty,
                 PlainText: currentPlain.ToString(),
                 ContentWidth: contentW,
                 LineHeight: effectiveLineHeight,
@@ -115,6 +124,10 @@ public static partial class HtmlPrintEngine
 
                 switch (lower)
                 {
+                    case "\u0001":
+                        ambient = ReadTextEffect(attrs, default).Over(default);
+                        break;
+
                     case "p":
                         if (!isClosing && attrs.TryGetValue("align", out string? alignVal))
                         {
@@ -181,7 +194,7 @@ public static partial class HtmlPrintEngine
                             uint bcolor = attrs.TryGetValue("bcolor", out string? bc) && RenderingColor.TryParseHtmlColor(bc, out uint parsedBc)
                                 ? parsedBc
                                 : top.FocusColor;
-                            fontStack.Push((face, color, bcolor));
+                            fontStack.Push((face, color, bcolor, ReadTextEffect(attrs, top.Effect)));
                         }
 
                         break;
@@ -266,7 +279,7 @@ public static partial class HtmlPrintEngine
                     case "shape":
                         if (!isClosing)
                         {
-                            ConsoleRenderPart? shapePart = BuildShapePart(attrs, cursorX, baseStyle, fontStack.Peek(), currentButton);
+                            ConsoleRenderPart? shapePart = BuildShapePart(attrs, cursorX, baseStyle, ActiveFont(), currentButton);
                             if (shapePart is not null)
                             {
                                 if (shapePart.Width > 0f && !noWrap && maxWidth > 0 && cursorX > 0f && shapePart.X + shapePart.Width > maxWidth + 0.01f)
@@ -297,13 +310,23 @@ public static partial class HtmlPrintEngine
                                     logicalLineId,
                                     buttonGeneration,
                                     baseStyle,
-                                    fontStack.Peek(),
+                                    ActiveFont(),
                                     measurer,
                                     sprites,
                                     structuralDepth + 1,
                                     clearButtonActive: clearButtonStack.Count > 0,
                                     clearButtonNoTooltip: clearButtonStack.Count > 0 && clearButtonStack.Peek());
                                 currentParts.Add(divPart);
+                            }
+
+                            // The div's content took its effect markers with it; the text after the div
+                            // still follows the last of them.
+                            int marker = innerHtml.LastIndexOf(EffectMarkerPrefix, StringComparison.Ordinal);
+                            if (marker >= 0)
+                            {
+                                string last = innerHtml[marker..(innerHtml.IndexOf('>', marker) + 1)];
+                                ParseTagHeader(last, out _, out _, out _, out Dictionary<string, string> effects);
+                                ambient = ReadTextEffect(effects, default).Over(default);
                             }
                         }
 
@@ -321,7 +344,7 @@ public static partial class HtmlPrintEngine
                 continue;
             }
 
-            var activeFont = fontStack.Peek();
+            var activeFont = ActiveFont();
             FontStyleFlags activeStyle = CurrentFontStyle();
             int partFontSize = baseStyle.FontSize;
 
@@ -342,7 +365,10 @@ public static partial class HtmlPrintEngine
                     FontSize: partFontSize,
                     FontStyle: activeStyle,
                     SamplingMode: baseStyle.SamplingMode,
-                    Button: currentButton));
+                    Button: currentButton,
+                    OutlineColorRgba: activeFont.Effect.OutlineRgba,
+                    OutlineWidth: activeFont.Effect.OutlineWidth,
+                    BackgroundRgba: activeFont.Effect.BackgroundRgba));
                 currentPlain.Append(display);
                 cursorX += w;
                 lineMaxRight = MathF.Max(lineMaxRight, cursorX);
@@ -372,7 +398,10 @@ public static partial class HtmlPrintEngine
                             FontSize: partFontSize,
                             FontStyle: activeStyle,
                             SamplingMode: baseStyle.SamplingMode,
-                            Button: currentButton));
+                            Button: currentButton,
+                            OutlineColorRgba: activeFont.Effect.OutlineRgba,
+                            OutlineWidth: activeFont.Effect.OutlineWidth,
+                            BackgroundRgba: activeFont.Effect.BackgroundRgba));
                         currentPlain.Append(piece);
                         cursorX += fullWidth;
                         lineMaxRight = MathF.Max(lineMaxRight, cursorX);
@@ -417,7 +446,10 @@ public static partial class HtmlPrintEngine
                         FontSize: partFontSize,
                         FontStyle: activeStyle,
                         SamplingMode: baseStyle.SamplingMode,
-                        Button: currentButton));
+                        Button: currentButton,
+                        OutlineColorRgba: activeFont.Effect.OutlineRgba,
+                        OutlineWidth: activeFont.Effect.OutlineWidth,
+                        BackgroundRgba: activeFont.Effect.BackgroundRgba));
                     currentPlain.Append(slice);
                     cursorX += sliceW;
                     lineMaxRight = MathF.Max(lineMaxRight, cursorX);
@@ -433,6 +465,31 @@ public static partial class HtmlPrintEngine
 
         FlushCurrentLine(forceEmpty: lines.Count == 0);
         return lines;
+    }
+
+    private readonly record struct TextEffect(uint OutlineRgba, int OutlineWidth, uint BackgroundRgba);
+
+    /// <summary>The effects a tag sets itself; what it leaves null follows the surrounding text.</summary>
+    private readonly record struct EffectOverride((uint Rgba, int Width)? Outline, uint? BackgroundRgba)
+    {
+        public TextEffect Over(TextEffect ambient) => new(
+            Outline?.Rgba ?? ambient.OutlineRgba,
+            Outline?.Width ?? ambient.OutlineWidth,
+            BackgroundRgba ?? ambient.BackgroundRgba);
+    }
+
+    private static EffectOverride ReadTextEffect(Dictionary<string, string> attrs, EffectOverride inherited)
+    {
+        if (attrs.TryGetValue("hproutline", out string? o) && RenderingColor.TryParseHtmlColor(o, out uint outline) &&
+            attrs.TryGetValue("hproutlinewidth", out string? w) &&
+            int.TryParse(w, NumberStyles.Integer, CultureInfo.InvariantCulture, out int width))
+        {
+            inherited = inherited with { Outline = (outline, Math.Clamp(width, 0, VirtualConsoleBuffer.MaxTextOutlineWidth)) };
+        }
+
+        return attrs.TryGetValue("hprbg", out string? b) && RenderingColor.TryParseHtmlColor(b, out uint background)
+            ? inherited with { BackgroundRgba = background }
+            : inherited;
     }
 
     private static List<ConsoleRenderPart> ApplyAlignment(

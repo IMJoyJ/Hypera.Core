@@ -56,7 +56,11 @@ public sealed partial class RuntimeDynamicCompiler : IDynamicEvaluator
         _options = module.CompilerOptions;
         _symbols = symbols ?? CreateSharedSymbolTable(module, externalContext);
         _lexer = new ErbLexer(_options, isDebugMode: true, _symbols.TryGetMacroTokens);
-        _exprParser = new ExpressionParser(_symbols) { AllowDeferredMissingFunctions = true };
+        _exprParser = new ExpressionParser(_symbols)
+        {
+            AllowDeferredMissingFunctions = true,
+            MethodIsNewerThanGame = BuiltinMethodBaseline.IsNewer,
+        };
 
         if (symbols is not null && symbols.LazyFunctionHydrator is null)
         {
@@ -75,6 +79,12 @@ public sealed partial class RuntimeDynamicCompiler : IDynamicEvaluator
     {
         ArgumentNullException.ThrowIfNull(module);
         return RebuildSymbolTableFromModule(module, externalContext);
+    }
+
+    /// <summary>Only tests replace this, to stand in for a method that a later engine adds.</summary>
+    internal Func<BuiltinMethodKind, bool> MethodIsNewerThanGame
+    {
+        set => _exprParser.MethodIsNewerThanGame = value;
     }
 
     public BytecodeModule Module => _module;

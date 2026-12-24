@@ -67,6 +67,9 @@ public interface INondeterministicBoundary
     /// <summary>Reads host virtual-key state for <c>GETKEY</c> and <c>GETKEYTRIGGERED</c>.</summary>
     bool ReadKeyState(int virtualKeyCode, bool isTriggeredQuery, bool liveValue);
 
+    /// <summary>Reads whether an audio channel is playing for <c>HPR_AUDIO_STATE</c> (0 = BGM, 1..10 = SE).</summary>
+    bool ReadAudioPlaying(int channel, bool liveValue);
+
     /// <summary>Reads host pointer coordinate for <c>MOUSEX</c> / <c>MOUSEY</c>.</summary>
     int ReadMouseCoordinate(bool isY, int liveValue);
 
@@ -128,6 +131,8 @@ public sealed class SystemNondeterministicBoundary : INondeterministicBoundary
     public long ReadMemoryUsageBytes() => GC.GetTotalMemory(forceFullCollection: false);
 
     public bool ReadWindowActive(bool liveValue) => liveValue;
+
+    public bool ReadAudioPlaying(int channel, bool liveValue) => liveValue;
 
     public bool ReadSkipFlag(BoundarySkipKind kind, bool liveValue) => liveValue;
 

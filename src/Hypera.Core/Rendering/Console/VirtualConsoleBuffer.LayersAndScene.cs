@@ -112,7 +112,7 @@ public sealed partial class VirtualConsoleBuffer
 
     public void HtmlPrintIsland(string html, int depth = 0)
     {
-        HtmlParseStyle style = BuildCurrentParseStyle();
+        HtmlParseStyle style = BuildCurrentParseStyle(applyTextEffects: true);
         IReadOnlyList<ConsoleLine> lines = HtmlPrintEngine.ParseToLines(
             html ?? string.Empty,
             logicalLineId: -1,
@@ -257,6 +257,7 @@ public sealed partial class VirtualConsoleBuffer
             ElapsedAnimationMs: elapsedAnimationMs,
             DefaultFontFamily: DefaultFontFamily,
             DynamicAssetVersions: dynamicAssetVersions,
-            DefaultForeColorRgba: DefaultForeColorRgba);
+            DefaultForeColorRgba: DefaultForeColorRgba,
+            Overlay: _overlay);
     }
 }

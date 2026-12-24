@@ -7,7 +7,7 @@ namespace Hypera.Bytecode;
 
 /// <summary>
 /// Feature and encoding flags stored in <see cref="BytecodeModuleHeader.Flags"/> and
-/// <see cref="BytecodeModule.ModuleFlags"/> for HEB v4 modules.
+/// <see cref="BytecodeModule.ModuleFlags"/> for HEB modules.
 /// Reserved bits <c>8..15</c> are hard-rejected during deserialization and verification.
 /// </summary>
 [Flags]
@@ -40,12 +40,21 @@ public readonly record struct BytecodeModuleHeader(
     uint StaticVariableCount)
 {
     public const uint ExpectedMagic = 0x43424548u; // "HEBC" in little-endian ASCII
-    public const ushort CurrentVersion = 4;
+    /// <summary>Format version this engine writes.</summary>
+    public const ushort CurrentVersion = 5;
+
+    /// <summary>
+    /// Oldest format version this engine reads. It stays 5: published packages carry no source, so every later
+    /// engine reads every v5 file.
+    /// </summary>
+    public const ushort LowestReadableVersion = 5;
     public const int SizeInBytes = 28;
 
     public bool HasUnknownFlags => (Flags & ~(ushort)BytecodeModuleFlags.KnownMask) != 0;
 
-    public bool IsValid => Magic == ExpectedMagic && Version == CurrentVersion && !HasUnknownFlags;
+    public bool IsValid => Magic == ExpectedMagic
+        && Version is >= LowestReadableVersion and <= CurrentVersion
+        && !HasUnknownFlags;
 
     public static BytecodeModuleHeader Create(
         uint instructionCount,
@@ -143,7 +152,8 @@ public sealed record VariableSlotDescriptor(
     bool IsGlobal = false,
     bool IsConst = false,
     ImmutableArray<long> DefaultIntValues = default,
-    ImmutableArray<string> DefaultStrValues = default);
+    ImmutableArray<string> DefaultStrValues = default,
+    bool IsGameDefined = false);
 
 /// <summary>
 /// Properties of a compiled function that matter to plugins.
@@ -222,6 +232,7 @@ public sealed class BytecodeModule
     private Dictionary<string, int>? _engineFunctionNameMap;
     private Dictionary<string, EventFunctionGroup>? _eventGroupMap;
     private Runtime.SharedFunctionBindingPlan?[]? _sharedFunctionPlans;
+    private Lazy<string>? _gameFingerprint;
 
     public required BytecodeModuleHeader Header { get; init; }
     public BytecodeModuleFlags ModuleFlags { get; init; }
@@ -237,10 +248,27 @@ public sealed class BytecodeModule
     public ImmutableArray<EventFunctionGroup> EventGroups { get; init; } = [];
     public ImmutableArray<VariableSlotDescriptor> StaticVariables { get; init; } = [];
     public ImmutableArray<string> DefinedMacros { get; init; } = [];
+
+    /// <summary>
+    /// Replacement text of every <c>#DEFINE</c>, in the order of <see cref="DefinedMacros"/>. Text that a game
+    /// reads while it runs (<c>STRFORM</c>, <c>GETVAR</c>, ...) expands macros with it.
+    /// </summary>
+    public ImmutableArray<string> DefinedMacroBodies { get; init; } = [];
     public ImmutableArray<ExtensionImport> ExtensionImports { get; init; } = [];
     public ImmutableArray<string> RequiredFeatures { get; init; } = [];
     public SourceMap SourceMap { get; init; } = SourceMap.Empty;
     public FunctionStaticDefaultSizes DefaultFunctionStaticSizes { get; init; } = FunctionStaticDefaultSizes.Default;
+
+    /// <summary>
+    /// Identity of the game for save states and replays: the SHA-256 of the <c>.heb</c> bytes the game was loaded
+    /// from, so that it survives engine updates. A module compiled in memory has no such bytes and is identified
+    /// by what this engine would write.
+    /// </summary>
+    internal string GameFingerprint => LazyInitializer.EnsureInitialized(
+        ref _gameFingerprint,
+        () => new Lazy<string>(() => Persistence.SaveStateGameIdentity.HashSerialized(this))).Value;
+
+    internal void SetGameFingerprint(Lazy<string> fingerprint) => _gameFingerprint = fingerprint;
 
     public static BytecodeModule Empty { get; } = new()
     {

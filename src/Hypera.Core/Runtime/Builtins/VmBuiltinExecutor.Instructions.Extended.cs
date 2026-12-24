@@ -302,7 +302,8 @@ internal static partial class VmBuiltinExecutor
             case BuiltinInstructionKind.HPR_TEXT_BGCOLOR:
             case BuiltinInstructionKind.HPR_LAYER_TRANSFORM:
             case BuiltinInstructionKind.HPR_AUDIO_FADE:
-                throw new NotSupportedException($"Built-in instruction '{kind}' is not implemented yet.");
+                ExecuteEffectInstruction(engine, kind, w);
+                return null;
 
             default:
                 return null;

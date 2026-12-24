@@ -160,6 +160,11 @@ internal sealed partial class FunctionBytecodeEmitter
                 }
         }
 
+        if (bm.Method.Kind == BuiltinMethodKind.HPR_HASINSTR && bm.Arguments is [ExprNode asked])
+        {
+            UseExtensionNamedBy(asked);
+        }
+
         // Determine matching overload so ByRef arguments are tagged as CallArgTag.ByRef
         MethodOverloadSpec? matchedOv = null;
         foreach (MethodOverloadSpec ov in bm.Method.Overloads)

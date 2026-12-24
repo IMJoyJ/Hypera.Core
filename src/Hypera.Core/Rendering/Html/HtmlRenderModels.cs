@@ -146,7 +146,10 @@ public sealed record ConsoleRenderPart(
     string? ImageSrcMap = null,
     bool FlipX = false,
     bool FlipY = false,
-    DivBoxStyle? Div = null)
+    DivBoxStyle? Div = null,
+    uint OutlineColorRgba = 0u,
+    int OutlineWidth = 0,
+    uint BackgroundRgba = 0u)
 {
     public bool IsEscapedFromLine(int lineHeight) =>
         Depth != 0 ||
@@ -181,4 +184,7 @@ public sealed record HtmlParseStyle(
     bool ButtonWrap = false,
     bool ExpandTabs = false,
     bool ClearButtonActive = false,
-    bool ClearButtonNoTooltip = false);
+    bool ClearButtonNoTooltip = false,
+    uint OutlineColorRgba = 0u,
+    int OutlineWidth = 0,
+    uint BackgroundRgba = 0u);

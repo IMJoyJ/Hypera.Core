@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Globalization;
+using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Persistence.Replay;
 using Hypera.Runtime.Determinism;
@@ -128,7 +130,7 @@ public sealed class ReplayPlayer : IDisposable
                     ReplayDivergenceKind.SnapshotRestoreFailed,
                     0,
                     0,
-                    $"Failed to restore replay initial snapshot: {restore.ErrorMessage}");
+                    DescribeInitialSnapshotFailure(restore));
                 LastDivergence = div;
                 return new ReplayStepResult(false, false, 0, _totalInputCount, 0, _engine.Status, div);
             }
@@ -176,6 +178,20 @@ public sealed class ReplayPlayer : IDisposable
 
         _initialized = true;
         return AdvanceUntilInputOrStop();
+    }
+
+    private string DescribeInitialSnapshotFailure(SaveStateRestoreResult restore)
+    {
+        // The .hss header is the magic followed by the format version.
+        ReadOnlySpan<byte> snapshot = _tape.InitialSnapshotBytes;
+        bool older = restore.FailureReason == SaveStateRestoreFailureReason.UnsupportedFormatVersion &&
+            BinaryPrimitives.ReadUInt16LittleEndian(snapshot[4..]) < SaveStateMetadata.CurrentFormatVersion;
+        return older
+            ? HyperaLocalizer.Default.Format(
+                "diag.replay_older_start_state",
+                cultureCode: null,
+                "This replay starts from a saved state made by an older Hypera, so it cannot be played.")
+            : $"Failed to restore replay initial snapshot: {restore.ErrorMessage}";
     }
 
     /// <summary>
@@ -350,39 +366,38 @@ public sealed class ReplayPlayer : IDisposable
         int? keyframeIndex = null;
 
         // 1. Check whether an embedded keyframe gets us closer (or is needed to move backwards).
-        ReplayKeyframe? bestKf = _canSeekWithKeyframes ? FindNearestKeyframeAtOrBefore(clampedTarget) : null;
+        // A keyframe that cannot be restored (one of an older .hss format, say) is passed over: the turns
+        // are replayed instead, from the start when moving backwards.
         bool needRewind = !_initialized || clampedTarget < _currentInputIndex;
-        bool keyframeIsCloser = bestKf is not null && (needRewind || bestKf.InputIndex > _currentInputIndex);
-
-        if (keyframeIsCloser && bestKf is not null)
+        int keyframeLimit = clampedTarget;
+        while (_canSeekWithKeyframes && FindNearestKeyframeAtOrBefore(keyframeLimit) is { } keyframe &&
+               (needRewind || keyframe.InputIndex > _currentInputIndex))
         {
             AttachBoundaryToEngine(_engine);
             SaveStateRestoreResult restore = _engine.ImportSaveState(
-                bestKf.HssBytes,
+                keyframe.HssBytes,
                 new SaveStateRestoreOptions
                 {
                     PushUndoCheckpoint = false,
                 });
             if (!restore.Succeeded)
             {
-                var div = new ReplayDivergence(
-                    ReplayDivergenceKind.SnapshotRestoreFailed,
-                    bestKf.EventCursor,
-                    bestKf.InputIndex,
-                    $"Failed to restore replay keyframe at input #{bestKf.InputIndex}: {restore.ErrorMessage}");
-                LastDivergence = div;
-                return new ReplaySeekResult(false, clampedTarget, _currentInputIndex, false, null, _engine.Status, div);
+                keyframeLimit = keyframe.InputIndex - 1;
+                continue;
             }
 
-            _eventCursor = bestKf.EventCursor;
-            _currentInputIndex = bestKf.InputIndex;
+            _eventCursor = keyframe.EventCursor;
+            _currentInputIndex = keyframe.InputIndex;
             _pendingBoundaryDivergence = null;
             LastDivergence = null;
             _initialized = true;
+            needRewind = false;
             usedKeyframe = true;
-            keyframeIndex = bestKf.InputIndex;
+            keyframeIndex = keyframe.InputIndex;
+            break;
         }
-        else if (needRewind)
+
+        if (needRewind)
         {
             ReplayStepResult reset = Initialize(cleanEngineFactory);
             if (!reset.Succeeded)
@@ -718,6 +733,9 @@ public sealed class ReplayPlayer : IDisposable
 
         public bool ReadWindowActive(bool liveValue) =>
             _owner.TryConsumeBoundaryEvent(ReplayEventKind.WindowActive, out ReplayEvent ev) && ev.Flags != 0;
+
+        public bool ReadAudioPlaying(int channel, bool liveValue) =>
+            _owner.TryConsumeBoundaryEvent(ReplayEventKind.AudioPlaying, out ReplayEvent ev) && ev.Flags != 0;
 
         public bool ReadSkipFlag(BoundarySkipKind kind, bool liveValue) =>
             _owner.TryConsumeBoundaryEvent(ReplayEventKind.SkipFlag, out ReplayEvent ev) && ev.Flags != 0;

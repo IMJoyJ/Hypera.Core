@@ -36,6 +36,16 @@ public interface IAudioBackend : IDisposable
     void StopBgm();
     void SetBgmVolume(int volume);
     AudioChannelSnapshot GetBgmChannel();
+
+    /// <summary>
+    /// Moves a sound-effect channel (0..9) to <paramref name="volume"/> over <paramref name="durationMs"/> milliseconds.
+    /// The channel snapshot reports the target volume as soon as the call returns, and a later volume or play call
+    /// ends the fade. Backends that cannot fade jump to the target, which is what this default does.
+    /// </summary>
+    void FadeSoundEffectVolume(int channelIndex, int volume, int durationMs) => SetSoundEffectVolume(channelIndex, volume);
+
+    /// <summary>Same as <see cref="FadeSoundEffectVolume"/> for the BGM channel.</summary>
+    void FadeBgmVolume(int volume, int durationMs) => SetBgmVolume(volume);
 }
 
 /// <summary>

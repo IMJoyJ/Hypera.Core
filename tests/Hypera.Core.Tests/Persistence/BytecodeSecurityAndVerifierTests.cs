@@ -286,7 +286,7 @@ public sealed class BytecodeSecurityAndVerifierTests
         Assert.Throws<InvalidDataException>(() => BytecodeVerifier.Verify(badEvent));
 
         // 11. Deserialize(..., verify: true) invokes BytecodeVerifier automatically
-        byte[] badBytes = BytecodeSerializer.Serialize(badIntReg);
+        byte[] badBytes = BytecodeSerializer.SerializeUnchecked(badIntReg);
         Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(badBytes, BytecodeReadOptions.Default, verify: true));
     }
 

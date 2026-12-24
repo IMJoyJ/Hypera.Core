@@ -8,17 +8,36 @@ using Hypera.Bytecode;
 using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Diagnostics;
+using Hypera.Localization;
 using Hypera.VirtualFs;
 
 namespace Hypera.Persistence;
 
 /// <summary>
-/// Binary serializer/deserializer for compiled <see cref="BytecodeModule"/> (<c>.heb</c> v4, magic <c>"HEBC"</c>)
+/// Binary serializer/deserializer for compiled <see cref="BytecodeModule"/> (<c>.heb</c> v5, magic <c>"HEBC"</c>)
 /// featuring <c>AoS-Compact PC-rel</c> and flat <c>AoS16</c> instruction streams, order-preserving SoA string blobs,
 /// deduplicated <c>MetaV4NoDup</c> metadata, SoA delta+ZigZag <c>SourceMap</c> runs, defense-in-depth hard/soft
 /// allocation caps, zero-copy prefix peeking, CRC-verified sequential stream I/O, optional bounded parallel pure-CPU
 /// section decoding, and optional <see cref="BytecodeVerifier"/> validation.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Published games carry no source, so every later engine must run every v5 file with the same result. A file does
+/// not hold everything: names that run-time strings are read with, start values, configuration and file format
+/// defaults come from the engine. <c>FrozenDefaultsTests</c> in the test project lists them. Two rules keep them
+/// in order:
+/// </para>
+/// <list type="number">
+/// <item>A file without an engine stamp gets the behaviour of Hypera 6.0 for everything that it does not hold
+/// itself. A name in the file (variable, function, macro) always wins over a name of the engine.</item>
+/// <item>The first engine that changes one of these things writes a stamp into a new optional section, and keeps
+/// the old behaviour for files without it.</item>
+/// </list>
+/// <para>
+/// Additions need a feature name (<see cref="BytecodeFeatures"/>) or a new section. Reserved values and reserved
+/// bits are refused, so that a later engine can give them a meaning.
+/// </para>
+/// </remarks>
 public static partial class BytecodeSerializer
 {
     private const int MinCompactInstructionBytes = 2;  // u8 denseOp + u8 mask
@@ -44,7 +63,46 @@ public static partial class BytecodeSerializer
         return ms.ToArray();
     }
 
+    /// <summary>
+    /// Writes <paramref name="module"/> as a <c>.heb</c> file. The bytes are read back first, so that nothing is ever
+    /// published that this Hypera would refuse to load.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The module would be refused; nothing has been written.</exception>
     public static void Serialize(BytecodeModule module, Stream output)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(output);
+        using var buffer = new MemoryStream();
+        try
+        {
+            SerializeUnchecked(module, buffer);
+            // A file that needs a feature can be written by whoever has it.
+            var options = new BytecodeReadOptions
+            {
+                SupportedFeatures = (module.RequiredFeatures.IsDefault ? [] : module.RequiredFeatures).ToHashSet(StringComparer.Ordinal),
+            };
+            Deserialize(new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length), options, verify: true);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ResourceLimitExceededException)
+        {
+            throw new InvalidDataException(HyperaLocalizer.Default.Format("diag.heb.unwritable", null, null, ex.Message), ex);
+        }
+
+        output.Write(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    internal static byte[] SerializeUnchecked(BytecodeModule module)
+    {
+        using var ms = new MemoryStream();
+        SerializeUnchecked(module, ms);
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// The bytes without the check that they can be loaded: for the identity of a game compiled in memory, and for
+    /// tests that write bad files.
+    /// </summary>
+    internal static void SerializeUnchecked(BytecodeModule module, Stream output)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(output);
@@ -59,6 +117,12 @@ public static partial class BytecodeSerializer
         ImmutableArray<VariableSlotDescriptor> staticVariables = module.StaticVariables.IsDefault ? [] : module.StaticVariables;
         ImmutableArray<EventFunctionGroup> eventGroups = module.EventGroups.IsDefault ? [] : module.EventGroups;
         ImmutableArray<string> definedMacros = module.DefinedMacros.IsDefault ? [] : module.DefinedMacros;
+        ImmutableArray<string> macroBodies = module.DefinedMacroBodies.IsDefault ? [] : module.DefinedMacroBodies;
+        if (macroBodies.Length != definedMacros.Length)
+        {
+            throw new InvalidDataException("Invalid .heb module: every #DEFINE macro needs its replacement text.");
+        }
+
         SourceMap sourceMap = module.SourceMap ?? SourceMap.Empty;
         CompilerOptions compilerOptions = module.CompilerOptions ?? CompilerOptions.Default;
         ReplaceConfiguration replaceConfig = module.ReplaceConfig ?? ReplaceConfiguration.Default;
@@ -80,6 +144,8 @@ public static partial class BytecodeSerializer
         Span<byte> headerBytes = stackalloc byte[BytecodeModuleHeader.SizeInBytes];
         header.WriteTo(headerBytes);
         output.Write(headerBytes);
+
+        WriteExtensionArea(output, module.RequiredFeatures, module.ExtensionImports, functions);
 
         using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
 
@@ -114,7 +180,7 @@ public static partial class BytecodeSerializer
         WriteStringConstantsSoA(output, stringConstants.AsSpan());
 
         // 7. Metadata (MetaV4NoDup framed by sectionByteLength)
-        WriteMetadataSection(output, functions, staticVariables, eventGroups, definedMacros);
+        WriteMetadataSection(output, functions, staticVariables, eventGroups, definedMacros, macroBodies);
 
         // 8. SourceMap (v4 SoA delta+ZigZag framed by sectionByteLength)
         WriteSourceMapSection(output, sourceMap, hasLineSourceMap);
@@ -215,17 +281,18 @@ public static partial class BytecodeSerializer
                 throw new InvalidDataException("Invalid .heb bytecode magic.");
             }
 
-            if (header.Version != BytecodeModuleHeader.CurrentVersion)
+            if (header.Version > 0
+                && header.Version is < BytecodeModuleHeader.LowestReadableVersion or > BytecodeModuleHeader.CurrentVersion)
             {
-                throw new InvalidDataException(
-                    $"Unsupported .heb bytecode format version {header.Version} (expected HEB v{BytecodeModuleHeader.CurrentVersion}). " +
-                    $"HEB v{header.Version} bytecode requires recompilation/repackaging for HEB v{BytecodeModuleHeader.CurrentVersion}.");
+                // A package entry that is damaged must be reported as damaged, not as an old version.
+                boundedStream?.VerifyToEnd(cancellationToken);
+                throw BytecodeCompatibilityException.ForVersion(header.Version);
             }
 
             if (header.HasUnknownFlags)
             {
-                throw new InvalidDataException(
-                    $"Unsupported .heb bytecode header flags 0x{header.Flags:X4}: reserved bits 8..15 must be zero.");
+                boundedStream?.VerifyToEnd(cancellationToken);
+                throw BytecodeCompatibilityException.ForHeaderFlags(header.Version, header.Flags);
             }
 
             throw new InvalidDataException("Invalid .heb bytecode header.");
@@ -238,6 +305,9 @@ public static partial class BytecodeSerializer
         int minInsnBytes = compactInstructions ? MinCompactInstructionBytes : Instruction.SizeInBytes;
 
         var state = new BytecodeReadState(input, opts);
+
+        ExtensionArea extensions = ReadExtensionArea(
+            input, header.Version, hasKnownLength, opts, state, MaybeReportProgress, cancellationToken);
 
         // Pre-validate all header counts against hard ceilings, remaining stream capacity, and soft caps BEFORE allocating.
         int insnCount = ValidateCount(
@@ -390,6 +460,11 @@ public static partial class BytecodeSerializer
                 "SourceMap");
             using var sourceMapBuf = ReadSectionBytes(input, sourceMapLen, hasKnownLength, "Truncated .heb SourceMap section.", MaybeReportProgress, cancellationToken);
 
+            if (input.ReadByte() >= 0)
+            {
+                throw new InvalidDataException("Malformed .heb file: there are bytes after the last section.");
+            }
+
             // Guarantee full EOF +1B decompression-bomb probe and CRC-32 verification BEFORE parallel decode or returning any module.
             boundedStream?.VerifyToEnd(cancellationToken);
 
@@ -513,13 +588,18 @@ public static partial class BytecodeSerializer
                 StringJumpTables = jumpTables.Strings,
                 IntConstants = intConstants,
                 StringConstants = strConstants,
-                Functions = metadata.Functions,
+                Functions = ApplyFunctionAttributes(metadata.Functions, extensions.Attributes),
+                ExtensionImports = extensions.Imports,
+                RequiredFeatures = extensions.RequiredFeatures,
                 EventGroups = metadata.EventGroups,
                 StaticVariables = metadata.StaticVariables,
                 DefinedMacros = metadata.DefinedMacros,
+                DefinedMacroBodies = metadata.DefinedMacroBodies,
                 SourceMap = sourceMap,
                 DefaultFunctionStaticSizes = defaultStaticSizes,
             };
+
+            CheckContents(module, state.BuildEffectiveVerifyOptions());
 
             if (verify || opts.VerifyBytecode)
             {
@@ -539,15 +619,16 @@ public static partial class BytecodeSerializer
     }
 
     /// <summary>
-    /// Safely peeks just the <see cref="CompilerOptions"/> prefix from a raw HEB v4 <c>.heb</c> span without
+    /// Safely peeks just the <see cref="CompilerOptions"/> prefix from a raw HEB v5 <c>.heb</c> span without
     /// copying the payload or running full deserialization.
     /// Used by <see cref="HepPackageWriter"/> to auto-populate <c>compilerOptionsSummary</c> in v2 manifests.
     /// </summary>
     internal static bool TryReadCompilerOptions(ReadOnlySpan<byte> hebBytes, out CompilerOptions? compilerOptions)
     {
         compilerOptions = null;
-        // Minimum possible HEB v4 prefix: 28B header + 6x1B DefaultFunctionStaticSizes + 4B flags + 1B modeByte + 1B strLen(0)
-        const int MinFixedPrefixBytes = BytecodeModuleHeader.SizeInBytes + 6 + 4 + 1 + 1;
+        // Minimum possible prefix: 28B header + 4B empty extension area + 6x1B DefaultFunctionStaticSizes
+        // + 4B flags + 1B modeByte + 1B strLen(0)
+        const int MinFixedPrefixBytes = BytecodeModuleHeader.SizeInBytes + 4 + 6 + 4 + 1 + 1;
         if (hebBytes.Length < MinFixedPrefixBytes)
         {
             return false;
@@ -559,6 +640,10 @@ public static partial class BytecodeSerializer
         }
 
         int pos = BytecodeModuleHeader.SizeInBytes;
+        if (!TrySkipExtensionArea(hebBytes, ref pos))
+        {
+            return false;
+        }
 
         // Skip 6 x ULEB128 DefaultFunctionStaticSizes (each must fit in non-negative int32).
         for (int i = 0; i < 6; i++)
@@ -601,6 +686,11 @@ public static partial class BytecodeSerializer
         string continuationBr = strLen == 0
             ? string.Empty
             : Encoding.UTF8.GetString(hebBytes.Slice(pos, (int)strLen));
+
+        if (HasReservedOptionValue(modeByte, extOptByte))
+        {
+            return false;
+        }
 
         compilerOptions = BuildCompilerOptions(flags, modeByte, extOptByte, continuationBr);
         return true;
@@ -1005,7 +1095,8 @@ public static partial class BytecodeSerializer
         ImmutableArray<FunctionDescriptor> Functions,
         ImmutableArray<VariableSlotDescriptor> StaticVariables,
         ImmutableArray<EventFunctionGroup> EventGroups,
-        ImmutableArray<string> DefinedMacros);
+        ImmutableArray<string> DefinedMacros,
+        ImmutableArray<string> DefinedMacroBodies);
 
     /// <summary>
     /// Thread-safe soft-limit approval gate shared across sequential header checks and optional parallel section decoders.

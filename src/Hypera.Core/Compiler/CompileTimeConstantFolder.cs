@@ -49,6 +49,7 @@ public sealed partial class CompileTimeConstantFolder
 
     private GameData? _cachedGameData;
     private RegexCache? _regexCache;
+    private (string Code, string Message, string Subject)? _gameValue;
 
     public CompileTimeConstantFolder(
         SymbolTable symbols,
@@ -76,8 +77,42 @@ public sealed partial class CompileTimeConstantFolder
         int lineNo = 0)
     {
         ArgumentNullException.ThrowIfNull(expr);
+        _gameValue = null;
         return FoldCore(expr, activeFunction, filePath, lineNo, depth: 0, strFormDepth: 0);
     }
+
+    /// <summary>
+    /// If the last <see cref="TryFold"/> failed because a plugin unit needs a value that only the game has,
+    /// reports why and returns true, so that the caller does not add its own, less specific error.
+    /// </summary>
+    internal bool ReportGameValue(DiagnosticBag diagnostics, SourceSpan span, string? filePath)
+    {
+        if (_gameValue is not { } value)
+        {
+            return false;
+        }
+
+        _gameValue = null;
+        diagnostics.ReportError(value.Code, string.Format(System.Globalization.CultureInfo.InvariantCulture, value.Message, value.Subject), span, filePath, null, [value.Subject]);
+        return true;
+    }
+
+    private ConstantFoldResult RefuseGameValue(SourceSpan span, (string Code, string Message) kind, string subject)
+    {
+        _gameValue = (kind.Code, kind.Message, subject);
+        return ConstantFoldResult.Fail(span, $"'{subject}' is only known when the game runs");
+    }
+
+    private static readonly (string, string) GameSize =
+        ("ERA1930", "The size of '{0}' is decided by the game, so a plugin cannot use it where a constant is required.");
+    private static readonly (string, string) GameCsv =
+        ("ERA1931", "'{0}' reads the game's CSV data, so a plugin cannot use it where a constant is required.");
+    private static readonly (string, string) GameBaseValue =
+        ("ERA1932", "'{0}' comes from the game's GameBase.csv, so a plugin cannot use it where a constant is required.");
+    private static readonly (string, string) GameSetting =
+        ("ERA1933", "'{0}' depends on the game's settings, so a plugin cannot use it where a constant is required.");
+    private static readonly (string, string) GameSymbol =
+        ("ERA1934", "The plugin does not define '{0}' and the game might, so a plugin cannot test for it where a constant is required.");
 
     public bool TryFoldInt(
         ExprNode expr,

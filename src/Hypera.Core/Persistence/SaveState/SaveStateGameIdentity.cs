@@ -8,7 +8,7 @@ namespace Hypera.Persistence;
 /// <summary>
 /// Deterministic identity &amp; path-confinement helpers for Hypera save states:
 /// <list type="bullet">
-/// <item>SHA-256 module fingerprint over canonical <see cref="BytecodeSerializer"/> output (strict PC/slot safety).</item>
+/// <item>SHA-256 game fingerprint over the loaded <c>.heb</c> bytes (strict PC/slot safety).</item>
 /// <item>Filesystem-safe per-game isolation key derived from <see cref="GameBaseData"/> (<c>GAMEBASE</c> code + title + hash).</item>
 /// </list>
 /// </summary>
@@ -25,15 +25,20 @@ public static class SaveStateGameIdentity
     };
 
     /// <summary>
-    /// Computes the deterministic lowercase 64-char SHA-256 hex fingerprint of <paramref name="module"/>
-    /// by streaming canonical <see cref="BytecodeSerializer.Serialize(BytecodeModule, Stream)"/> output directly into
-    /// an incremental SHA-256 hasher with O(1) memory overhead.
+    /// Returns the deterministic lowercase 64-char SHA-256 hex fingerprint of <paramref name="module"/>: the hash
+    /// of the <c>.heb</c> bytes it was loaded from, or for a module compiled in memory, of
+    /// <see cref="BytecodeSerializer.Serialize(BytecodeModule, Stream)"/> output.
     /// </summary>
     public static string ComputeModuleFingerprint(BytecodeModule module)
     {
         ArgumentNullException.ThrowIfNull(module);
+        return module.GameFingerprint;
+    }
+
+    internal static string HashSerialized(BytecodeModule module)
+    {
         using var shaStream = new Sha256WriteStream();
-        BytecodeSerializer.Serialize(module, shaStream);
+        BytecodeSerializer.SerializeUnchecked(module, shaStream);
         return shaStream.CompleteHexLower();
     }
 

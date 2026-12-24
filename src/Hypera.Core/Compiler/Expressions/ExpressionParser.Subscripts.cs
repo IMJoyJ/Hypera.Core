@@ -295,6 +295,20 @@ public sealed partial class ExpressionParser
     private ExprNode ConvertSubscriptExpr(ResolvedVariable variable, int dimIndex, ExprNode sub, ref ParseContext ctx)
     {
         EnsureValueExpression(sub, ref ctx);
+
+        // Dimension 0 of a character variable is always the runtime character index (0..CHARANUM-1),
+        // never a CSV *Name / ERD / Chara*.csv keyword.
+        bool allowKeywordLookup = !(variable.IsCharaData && dimIndex == 0);
+        if (sub.ValueKind == VariableValueKind.Str && allowKeywordLookup && variable is { IsSetByGame: true, IsCalc: false })
+        {
+            if (sub is StrLiteralExpr gameName)
+            {
+                _symbols.ReportGameName(gameName.Value, variable.Name, sub.Span, ctx.FilePath, ctx.Diagnostics);
+            }
+
+            return new KeywordSubscriptExpr(variable.Name, dimIndex, sub, sub.Span) { ByPosition = true };
+        }
+
         if (sub.ValueKind == VariableValueKind.Int)
         {
             return sub;
@@ -309,9 +323,6 @@ public sealed partial class ExpressionParser
         // else runtime KeywordSubscriptExpr for dynamic string expressions.
         if (sub is StrLiteralExpr constKey)
         {
-            // Dimension 0 of a character variable is always the runtime character index (0..CHARANUM-1),
-            // never a CSV *Name / ERD / Chara*.csv keyword.
-            bool allowKeywordLookup = !(variable.IsCharaData && dimIndex == 0);
             if (allowKeywordLookup
                 && _symbols.External.KeywordResolver is not null
                 && _symbols.External.KeywordResolver(variable.Name, dimIndex, constKey.Value, out long idx))

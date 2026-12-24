@@ -109,8 +109,8 @@ public sealed class ConfigVarExtAndErdTests
 
         Assert.Equal(original.CompilerOptions, loaded.CompilerOptions);
 
-        // Verify HEB v4 wire layout: the mode byte sits immediately after the 28-byte header + 6x ULEB128 DefaultFunctionStaticSizes + 4-byte flags.
-        int optsOffset = BytecodeModuleHeader.SizeInBytes;
+        // Verify wire layout: the mode byte sits immediately after the 28-byte header + empty extension area + 6x ULEB128 DefaultFunctionStaticSizes + 4-byte flags.
+        int optsOffset = BytecodeModuleHeader.SizeInBytes + sizeof(uint);
         for (int i = 0; i < 6; i++)
         {
             while ((serialized[optsOffset++] & 0x80) != 0)

@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Hypera.Localization;
 using Hypera.VirtualFs;
 using ZstdSharp;
 
@@ -159,14 +160,7 @@ public static partial class SaveStateCodec
         ArgumentNullException.ThrowIfNull(input);
         SaveStateReadOptions opts = options ?? SaveStateReadOptions.Default;
 
-        (SaveStateMetadata metadata, ushort formatVersion, ushort flags) = ReadHeaderAndMetadata(input, opts);
-        if (formatVersion != CurrentFormatVersion)
-        {
-            throw new SaveStateFormatException(
-                SaveStateRestoreFailureReason.UnsupportedFormatVersion,
-                $"Unsupported .hss format version {formatVersion} (expected {CurrentFormatVersion}).");
-        }
-
+        (SaveStateMetadata metadata, _, ushort flags) = ReadHeaderAndMetadata(input, opts);
         Span<byte> envelope = stackalloc byte[20];
         ReadExactlyOrThrow(input, envelope, SaveStateRestoreFailureReason.CorruptPayload, "Truncated .hss payload envelope.");
 
@@ -259,7 +253,14 @@ public static partial class SaveStateCodec
         {
             throw new SaveStateFormatException(
                 SaveStateRestoreFailureReason.UnsupportedFormatVersion,
-                $"Unsupported .hss format version {version} (expected {CurrentFormatVersion}).");
+                version < CurrentFormatVersion
+                    ? HyperaLocalizer.Default.Format(
+                        "diag.savestate_older_version",
+                        cultureCode: null,
+                        "This save state (.hss format {0}) was made by an older Hypera and cannot be loaded (this version reads format {1}).",
+                        version.ToString(CultureInfo.InvariantCulture),
+                        CurrentFormatVersion.ToString(CultureInfo.InvariantCulture))
+                    : $"Unsupported .hss format version {version} (expected {CurrentFormatVersion}).");
         }
 
         ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(prefix[6..8]);
@@ -274,8 +275,18 @@ public static partial class SaveStateCodec
         byte[] metaBytes = new byte[metaLen];
         ReadExactlyOrThrow(input, metaBytes, SaveStateRestoreFailureReason.InvalidFormat, "Truncated .hss metadata JSON section.");
 
-        SaveStateMetadata metadata = DeserializeMetadataJson(metaBytes, version);
-        return (metadata, version, flags);
+        try
+        {
+            return (DeserializeMetadataJson(metaBytes, version), version, flags);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Reading a string that is not valid UTF-8 throws InvalidOperationException.
+            throw new SaveStateFormatException(
+                SaveStateRestoreFailureReason.InvalidFormat,
+                "Corrupt .hss metadata JSON section.",
+                ex);
+        }
     }
 
     private static byte[] SerializeMetadataJson(SaveStateMetadata meta)

@@ -13,7 +13,7 @@ namespace Hypera.Persistence;
 /// </summary>
 public sealed record SaveStateMetadata
 {
-    public const ushort CurrentFormatVersion = 1;
+    public const ushort CurrentFormatVersion = 2;
 
     public required string GameKey { get; init; }
     public required string GameTitle { get; init; }

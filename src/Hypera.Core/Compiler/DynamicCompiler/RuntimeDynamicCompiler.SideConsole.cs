@@ -137,6 +137,11 @@ public sealed partial class RuntimeDynamicCompiler
             return false;
         }
 
+        if (_symbols.TryGetExtension(head, out ExtensionDeclaration extension) && extension.IsStatement)
+        {
+            return true;
+        }
+
         // Control-flow or scoped-var keywords always belong to the full block compiler.
         if (head.Equals("IF", StringComparison.OrdinalIgnoreCase) ||
             head.Equals("SIF", StringComparison.OrdinalIgnoreCase) ||

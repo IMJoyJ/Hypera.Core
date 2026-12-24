@@ -305,6 +305,22 @@ public sealed class GameData
     public required ResourceCatalog Resources { get; init; }
     public ImmutableArray<Diagnostic> Diagnostics { get; init; } = ImmutableArray<Diagnostic>.Empty;
 
+    internal GameData WithReplaceConfig(ReplaceConfiguration replaceConfig) => new()
+    {
+        GameBase = GameBase,
+        ReplaceConfig = replaceConfig,
+        RenameDictionary = RenameDictionary,
+        VariableSizes = VariableSizes,
+        NameTables = NameTables,
+        ItemPrices = ItemPrices,
+        Characters = Characters,
+        SpCharacters = SpCharacters,
+        ErdDefinitions = ErdDefinitions,
+        VarExtDefinitions = VarExtDefinitions,
+        Resources = Resources,
+        Diagnostics = Diagnostics,
+    };
+
     public int GetVariableSize(string variableName, int dimension = 0, int fallback = 1000)
     {
         if (VariableSizes.TryGetValue(variableName, out int[]? dims) && (uint)dimension < (uint)dims.Length)

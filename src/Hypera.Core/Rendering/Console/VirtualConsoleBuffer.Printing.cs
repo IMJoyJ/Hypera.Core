@@ -119,8 +119,7 @@ public sealed partial class VirtualConsoleBuffer
             if (!string.IsNullOrEmpty(html))
             {
                 FlushPendingRunsToHtml();
-                _pendingHtmlBuffer.Append(html);
-                InvalidatePendingCache();
+                AppendScriptFragment(html);
             }
 
             return;
@@ -131,7 +130,30 @@ public sealed partial class VirtualConsoleBuffer
             NewLine();
         }
 
-        CommitHtmlLine(html ?? string.Empty, noWrap);
+        CommitHtmlLine(html ?? string.Empty, noWrap, applyTextEffects: true);
+    }
+
+    // The effects in force travel beside the script's markup, in markers of their own, so that a tag the
+    // script leaves open is not closed by them. A marker never goes inside a tag that is still incomplete.
+    private void AppendScriptFragment(string html)
+    {
+        string effects = TextEffectAttributes(TextOutlineRgba, TextOutlineWidth, TextBackgroundRgba);
+        if (effects.Length == 0)
+        {
+            _pendingHtmlBuffer.Append(html);
+        }
+        else
+        {
+            _pendingHtmlBuffer.Insert(
+                HtmlPrintEngine.IncompleteTagStart(_pendingHtmlBuffer),
+                $"{HtmlPrintEngine.EffectMarkerPrefix}{effects}>");
+            _pendingHtmlBuffer.Append(html);
+            _pendingHtmlBuffer.Insert(
+                HtmlPrintEngine.IncompleteTagStart(_pendingHtmlBuffer),
+                $"{HtmlPrintEngine.EffectMarkerPrefix}>");
+        }
+
+        InvalidatePendingCache();
     }
 
     /// <summary>
@@ -143,7 +165,7 @@ public sealed partial class VirtualConsoleBuffer
         string pending = _pendingHtmlBuffer.ToString();
         _pendingHtmlBuffer.Clear();
         InvalidatePendingCache();
-        return pending;
+        return HtmlPrintEngine.StripEffectMarkers(pending);
     }
 
     /// <summary>

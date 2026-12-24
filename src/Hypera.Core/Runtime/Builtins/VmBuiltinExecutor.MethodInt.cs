@@ -1,6 +1,7 @@
 using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
+using Hypera.Localization;
 using Hypera.Rendering;
 
 namespace Hypera.Runtime;
@@ -25,6 +26,20 @@ internal static partial class VmBuiltinExecutor
                 string varName = w.GetStr(0);
                 int dim = (int)w.GetInt(1, 1);
                 string key = w.GetStr(2);
+                if (w.Count > 3)
+                {
+                    // A plugin unit's subscript: the number is its position, the character index being 0.
+                    int position = (int)w.GetInt(1);
+                    return vars.TryResolveSubscriptName(varName, position, key, out long found)
+                        ? found
+                        : throw new KeyNotFoundException(HyperaLocalizer.Default.Format(
+                            "diag.runtime.unknown_index_name",
+                            null,
+                            "Variable '{0}' has no index named '{1}' in this game.",
+                            varName,
+                            key));
+                }
+
                 if (vars.TryResolveKeywordIndex(varName, dim, key, out long resolved))
                 {
                     return resolved;

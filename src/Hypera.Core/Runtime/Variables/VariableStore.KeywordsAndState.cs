@@ -1,5 +1,6 @@
 using System.Data;
 using Hypera.Bytecode;
+using Hypera.Compiler;
 using Hypera.Data;
 
 namespace Hypera.Runtime;
@@ -102,6 +103,69 @@ public sealed partial class VariableStore
             }
         }
 
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves a name written as a subscript the way the compiler does for a game it knows
+    /// (<see cref="CompilerExternalContext.FromGameData"/>). <paramref name="position"/> counts every subscript
+    /// from 0, the character index included.
+    /// </summary>
+    internal bool TryResolveSubscriptName(string variableName, int position, string keyword, out long index)
+    {
+        index = -1L;
+        if (!BuiltinVariableCatalog.TryGet(variableName, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out BuiltinVariableSpec? spec)
+            || spec is null
+            || string.IsNullOrEmpty(keyword))
+        {
+            return false;
+        }
+
+        string upperVar = spec.Name.ToUpperInvariant();
+        if ((_erdNameToIndex.TryGetValue((upperVar, spec.IsCharaData ? position : position + 1), out Dictionary<string, long>? erd)
+                && erd.TryGetValue(keyword, out index))
+            || (!spec.IsCharaData
+                && _erdNameToIndex.TryGetValue((upperVar, position), out erd)
+                && erd.TryGetValue(keyword, out index)))
+        {
+            return true;
+        }
+
+        if (position == 1 && upperVar == "RELATION")
+        {
+            StringComparison cmp = _compilerOptions.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach ((int charaNo, CharacterTemplate tmpl) in _characters.Templates)
+            {
+                if (string.Equals(tmpl.Name, keyword, cmp) || string.Equals(tmpl.CallName, keyword, cmp))
+                {
+                    index = charaNo;
+                    return true;
+                }
+            }
+        }
+
+        string? table = upperVar == "CDFLAG"
+            ? position == 1 ? "CDFLAGNAME1" : position == 2 ? "CDFLAGNAME2" : null
+            : position == (spec.IsCharaData ? 1 : 0) ? spec.AssociatedCsvNameTable : null;
+        if (string.IsNullOrEmpty(table))
+        {
+            return false;
+        }
+
+        if (!table.EndsWith("NAME", StringComparison.OrdinalIgnoreCase)
+            && !table.EndsWith("NAME1", StringComparison.OrdinalIgnoreCase)
+            && !table.EndsWith("NAME2", StringComparison.OrdinalIgnoreCase))
+        {
+            table += "NAME";
+        }
+
+        if (_csvNameTables.TryGetValue(table, out CsvNameTable? names) && names.TryGetIndex(keyword, out int found))
+        {
+            index = found;
+            return true;
+        }
+
+        index = -1L;
         return false;
     }
 

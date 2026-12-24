@@ -361,6 +361,13 @@ public sealed class ReplayRecorder : IDisposable
             return active;
         }
 
+        public bool ReadAudioPlaying(int channel, bool liveValue)
+        {
+            bool playing = _inner.ReadAudioPlaying(channel, liveValue);
+            _owner.RecordEvent(ReplayEvent.AudioPlaying(channel, playing));
+            return playing;
+        }
+
         public bool ReadSkipFlag(BoundarySkipKind kind, bool liveValue)
         {
             bool skipping = _inner.ReadSkipFlag(kind, liveValue);

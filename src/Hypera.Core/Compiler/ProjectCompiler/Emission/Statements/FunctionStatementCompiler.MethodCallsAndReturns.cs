@@ -45,13 +45,14 @@ public sealed partial class ErbProjectCompiler
             }
 
             bool ignoreFuncCase = _options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase;
-            if (BuiltinMethodCatalog.TryGet(rawName, ignoreFuncCase, _options.SkiaRealNumericProfile, out BuiltinMethodSpec? bm) && bm is not null)
+            if ((BuiltinMethodCatalog.TryGet(rawName, ignoreFuncCase, _options.SkiaRealNumericProfile, out BuiltinMethodSpec? bm) && bm is not null)
+                || (_symbols.TryGetExtension(rawName, out ExtensionDeclaration extension) && !extension.IsStatement))
             {
                 CompileBareMethodCallStatement(rawName, argSpan[rawName.Length..], line, argCol, lineSpan);
                 return;
             }
 
-            if (!isTry)
+            if (!isTry || _symbols.External.IsPluginUnit)
             {
                 ReportMissingFunctionWarning(
                     "ERA1616",
@@ -62,15 +63,28 @@ public sealed partial class ErbProjectCompiler
                 ImmutableArray<ExprNode?> lateArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
                 var mark = _emitter.MarkTempRegs();
                 ushort dstInt = _emitter.AllocateIntReg();
+
+                // A missing TRYCALLF target must leave RESULT:0 alone, so it jumps over the store.
+                int skip = isTry ? _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0)) : -1;
                 _emitter.EmitDynamicUserCall(
                     new StrLiteralExpr(rawName, lineSpan),
                     lateArgs,
                     dstReturnReg: dstInt,
                     expectsStr: false,
                     isMethodCall: true,
-                    isTry: false,
+                    isTry: isTry,
                     isJump: false);
+                if (isTry)
+                {
+                    _module.Emit(Instruction.Simple(OpCode.CatchLeave));
+                }
+
                 StoreIntoResult0(dstInt);
+                if (isTry)
+                {
+                    _module.PatchImmediate(skip, _module.CurrentPc);
+                }
+
                 _emitter.ReleaseTempRegs(mark);
             }
         }
@@ -81,6 +95,13 @@ public sealed partial class ErbProjectCompiler
             SourceSpan span,
             ImmutableArray<string> arguments)
         {
+            // A plugin unit expects to call functions that only the game has.
+            if (_symbols.External.IsPluginUnit)
+            {
+                _symbols.ReportGameFunction(arguments[^1], span, _fn.FilePath, _diagnostics);
+                return;
+            }
+
             switch (_options.FunctionNotFoundWarning)
             {
                 case DisplayWarningFlag.IGNORE:
@@ -168,6 +189,7 @@ public sealed partial class ErbProjectCompiler
                 return;
             }
 
+            ReportConstantGameTarget(nameForm, lineSpan);
             ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
 
             var mark = _emitter.MarkTempRegs();
@@ -259,6 +281,15 @@ public sealed partial class ErbProjectCompiler
             _emitter.ReleaseTempRegs(mark);
         }
 
+        /// <summary>A FORM target without placeholders that the unit does not define names a function of the game.</summary>
+        private void ReportConstantGameTarget(StrFormExpr nameForm, SourceSpan span)
+        {
+            if (TryExtractConstantCallFormTarget(nameForm, out string name) && _symbols.TryResolveCallableFunction(name) is null)
+            {
+                _symbols.ReportGameFunction(name, span, _fn.FilePath, _diagnostics);
+            }
+        }
+
         private void CompileCallEvent(ReadOnlySpan<char> argSpan, SourceSpan lineSpan)
         {
             if (_fn.IsEvent)
@@ -272,6 +303,11 @@ public sealed partial class ErbProjectCompiler
             {
                 _diagnostics.ReportError("ERA1619", "Missing event name after 'CALLEVENT'.", lineSpan, _fn.FilePath);
                 return;
+            }
+
+            if (!_symbols.TryGetFunctionsByName(evName, out _))
+            {
+                _symbols.ReportGameFunction(evName, lineSpan, _fn.FilePath, _diagnostics);
             }
 
             int poolIdx = _module.InternString(evName);

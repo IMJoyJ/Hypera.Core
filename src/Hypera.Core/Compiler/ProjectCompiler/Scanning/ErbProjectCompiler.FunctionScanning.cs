@@ -379,6 +379,19 @@ public sealed partial class ErbProjectCompiler
             return;
         }
 
+        if (directive.Equals("HPR_EXPORT", cmp))
+        {
+            ReadOnlySpan<char> rest = TrimSpaces(restSpan);
+            if (!rest.IsEmpty && rest[0] != ';')
+            {
+                diagnostics.ReportError("ERA1927", "'#HPR_EXPORT' takes nothing after it.", span, fn.FilePath);
+                return;
+            }
+
+            fn.IsExported = true;
+            return;
+        }
+
         if (directive.Equals("LOCALSIZE", cmp)
             || directive.Equals("LOCALSSIZE", cmp)
             || (_options.SkiaRealNumericProfile && directive.Equals("LOCALFSIZE", cmp)))
@@ -405,7 +418,11 @@ public sealed partial class ErbProjectCompiler
                 || sizeVal <= 0
                 || sizeVal > 1_000_000)
             {
-                diagnostics.ReportError("ERA1515", $"Invalid size in '#{directive}': expected positive constant integer.", span, fn.FilePath, null, [directive]);
+                if (!constantFolder.ReportGameValue(diagnostics, span, fn.FilePath))
+                {
+                    diagnostics.ReportError("ERA1515", $"Invalid size in '#{directive}': expected positive constant integer.", span, fn.FilePath, null, [directive]);
+                }
+
                 return;
             }
 

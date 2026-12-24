@@ -1,10 +1,11 @@
+using System.Globalization;
 using System.Text;
 
 namespace Hypera.Rendering;
 
 public sealed partial class VirtualConsoleBuffer
 {
-    private void CommitHtmlLine(string html, bool noWrapOverride, bool isTemporary = false)
+    private void CommitHtmlLine(string html, bool noWrapOverride, bool isTemporary = false, bool applyTextEffects = false)
     {
         // Match EmueraConsole.addDisplayLine: a preceding REUSELASTLINE temporary line is replaced automatically.
         if (LastLineIsTemporary)
@@ -17,7 +18,7 @@ public sealed partial class VirtualConsoleBuffer
         _pendingInPlaceReplacement = false;
         LastOutputWasInPlaceReplacement = inPlace;
 
-        HtmlParseStyle style = BuildCurrentParseStyle();
+        HtmlParseStyle style = BuildCurrentParseStyle(applyTextEffects);
         IReadOnlyList<ConsoleLine> parsed = HtmlPrintEngine.ParseToLines(
             html,
             logicalId,
@@ -62,6 +63,9 @@ public sealed partial class VirtualConsoleBuffer
             if (last.ForeColorRgba == color &&
                 last.FocusColorRgba == focus &&
                 last.FontStyle == style &&
+                last.OutlineRgba == TextOutlineRgba &&
+                last.OutlineWidth == TextOutlineWidth &&
+                last.BackgroundRgba == TextBackgroundRgba &&
                 string.Equals(last.FontFamily, font, StringComparison.Ordinal))
             {
                 _pendingStyledRuns[^1] = last with { Text = last.Text + text };
@@ -70,7 +74,8 @@ public sealed partial class VirtualConsoleBuffer
             }
         }
 
-        _pendingStyledRuns.Add(new PendingStyledRun(text, font, color, focus, style));
+        _pendingStyledRuns.Add(new PendingStyledRun(
+            text, font, color, focus, style, TextOutlineRgba, TextOutlineWidth, TextBackgroundRgba));
         InvalidatePendingCache();
     }
 
@@ -222,7 +227,8 @@ public sealed partial class VirtualConsoleBuffer
             target.Append(" face='").Append(HtmlPrintEngine.Escape(run.FontFamily)).Append('\'');
         }
 
-        target.Append(" color='").Append(colorHex).Append("' bcolor='").Append(focusHex).Append("'>");
+        target.Append(" color='").Append(colorHex).Append("' bcolor='").Append(focusHex).Append('\'');
+        target.Append(TextEffectAttributes(run.OutlineRgba, run.OutlineWidth, run.BackgroundRgba)).Append('>');
         target.Append(escaped);
         target.Append("</font>");
 
@@ -240,7 +246,8 @@ public sealed partial class VirtualConsoleBuffer
             ? $" face='{HtmlPrintEngine.Escape(CurrentFontFamily)}'"
             : string.Empty;
 
-        string wrapped = $"<font{faceAttr} color='{colorHex}' bcolor='{focusHex}'>{innerHtml}</font>";
+        string effects = TextEffectAttributes(TextOutlineRgba, TextOutlineWidth, TextBackgroundRgba);
+        string wrapped = $"<font{faceAttr} color='{colorHex}' bcolor='{focusHex}'{effects}>{innerHtml}</font>";
         if ((FontStyle & FontStyleFlags.Bold) != 0) wrapped = $"<b>{wrapped}</b>";
         if ((FontStyle & FontStyleFlags.Italic) != 0) wrapped = $"<i>{wrapped}</i>";
         if ((FontStyle & FontStyleFlags.Underline) != 0) wrapped = $"<u>{wrapped}</u>";
@@ -248,6 +255,17 @@ public sealed partial class VirtualConsoleBuffer
 
         _pendingHtmlBuffer.Append(wrapped);
         InvalidatePendingCache();
+    }
+
+    // The attribute names are Hypera's own so that no existing game HTML changes its meaning.
+    private static string TextEffectAttributes(uint outlineRgba, int outlineWidth, uint backgroundRgba)
+    {
+        string outline = outlineWidth > 0
+            ? $" hproutline='{RenderingColor.ToHtmlHex(outlineRgba)}' hproutlinewidth='{outlineWidth.ToString(CultureInfo.InvariantCulture)}'"
+            : string.Empty;
+        return (backgroundRgba & 0xFFu) != 0
+            ? $"{outline} hprbg='{RenderingColor.ToHtmlHex(backgroundRgba)}'"
+            : outline;
     }
 
     internal ConsoleLine? GetOrBuildPendingLine()
@@ -323,7 +341,11 @@ public sealed partial class VirtualConsoleBuffer
             Parts: []);
     }
 
-    private HtmlParseStyle BuildCurrentParseStyle() =>
+    /// <summary>
+    /// <paramref name="applyTextEffects"/> is for script HTML; buffered PRINT output carries the effects
+    /// it was printed with in its own tags.
+    /// </summary>
+    private HtmlParseStyle BuildCurrentParseStyle(bool applyTextEffects = false) =>
         new(
             FontFamily: CurrentFontFamily,
             FontSize: Viewport.FontSize,
@@ -335,7 +357,10 @@ public sealed partial class VirtualConsoleBuffer
             SamplingMode: SamplingMode,
             ReplaceBackslashWithYen: ReplaceBackslashWithYen,
             ButtonWrap: ButtonWrap,
-            ExpandTabs: ExpandTabs);
+            ExpandTabs: ExpandTabs,
+            OutlineColorRgba: applyTextEffects ? TextOutlineRgba : 0u,
+            OutlineWidth: applyTextEffects ? TextOutlineWidth : 0,
+            BackgroundRgba: applyTextEffects ? TextBackgroundRgba : 0u);
 
     internal sealed record ConsoleBufferUndoSnapshot(
         ConsoleLine[] PhysicalLines,
@@ -363,7 +388,11 @@ public sealed partial class VirtualConsoleBuffer
         bool ReplaceBackslashWithYen,
         bool ButtonWrap,
         bool ExpandTabs,
-        bool LastOutputWasInPlaceReplacement);
+        bool LastOutputWasInPlaceReplacement,
+        ColorTransition? Overlay = null,
+        uint TextOutlineRgba = 0u,
+        int TextOutlineWidth = 0,
+        uint TextBackgroundRgba = 0u);
 
     internal ConsoleBufferUndoSnapshot CaptureUndoSnapshot() =>
         new(
@@ -392,7 +421,11 @@ public sealed partial class VirtualConsoleBuffer
             ReplaceBackslashWithYen: ReplaceBackslashWithYen,
             ButtonWrap: ButtonWrap,
             ExpandTabs: ExpandTabs,
-            LastOutputWasInPlaceReplacement: LastOutputWasInPlaceReplacement);
+            LastOutputWasInPlaceReplacement: LastOutputWasInPlaceReplacement,
+            Overlay: _overlay?.Completed(),
+            TextOutlineRgba: TextOutlineRgba,
+            TextOutlineWidth: TextOutlineWidth,
+            TextBackgroundRgba: TextBackgroundRgba);
 
     internal void RestoreUndoSnapshot(ConsoleBufferUndoSnapshot snapshot)
     {
@@ -434,6 +467,10 @@ public sealed partial class VirtualConsoleBuffer
         ButtonWrap = snapshot.ButtonWrap;
         ExpandTabs = snapshot.ExpandTabs;
         LastOutputWasInPlaceReplacement = snapshot.LastOutputWasInPlaceReplacement;
+        _overlay = snapshot.Overlay;
+        TextOutlineRgba = snapshot.TextOutlineRgba;
+        TextOutlineWidth = snapshot.TextOutlineWidth;
+        TextBackgroundRgba = snapshot.TextBackgroundRgba;
 
         InvalidatePendingCache();
     }

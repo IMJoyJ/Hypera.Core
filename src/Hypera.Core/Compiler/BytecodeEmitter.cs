@@ -141,7 +141,8 @@ internal sealed partial class FunctionBytecodeEmitter
                     Dimensions: priv.Dimensions,
                     IsConst: priv.IsConst,
                     DefaultIntValues: priv.DefaultIntValues,
-                    DefaultStrValues: priv.DefaultStrValues));
+                    DefaultStrValues: priv.DefaultStrValues,
+                    IsGameDefined: !priv.IsEngineBuiltin));
             }
         }
     }

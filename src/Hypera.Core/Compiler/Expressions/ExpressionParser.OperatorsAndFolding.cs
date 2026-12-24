@@ -428,6 +428,7 @@ public sealed partial class ExpressionParser
             || !_symbols.TryResolveVariable(targetName, explicitSubFunc, activeFunction, out ResolvedVariable? rv)
             || rv is null
             || rv.IsByRef
+            || rv.IsSetByGame
             || rv.Scope == VariableScopeKind.Reference)
         {
             return false;

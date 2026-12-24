@@ -94,7 +94,7 @@ public static partial class HtmlPrintEngine
         Dictionary<string, string> attrs,
         float cursorX,
         HtmlParseStyle baseStyle,
-        (string Family, uint Color, uint FocusColor) activeFont,
+        (string Family, uint Color, uint FocusColor, TextEffect Effect) activeFont,
         HtmlButtonContext? button)
     {
         if (!attrs.TryGetValue("type", out string? typeStr))
@@ -180,7 +180,7 @@ public static partial class HtmlPrintEngine
         long logicalLineId,
         long buttonGeneration,
         HtmlParseStyle baseStyle,
-        (string Family, uint Color, uint FocusColor) activeFont,
+        (string Family, uint Color, uint FocusColor, TextEffect Effect) activeFont,
         GlyphMeasurer measurer,
         SpriteRegistry? sprites,
         int nextStructuralDepth,
@@ -276,6 +276,9 @@ public static partial class HtmlPrintEngine
             FontFamily = activeFont.Family,
             ForeColorRgba = activeFont.Color,
             FocusColorRgba = activeFont.FocusColor,
+            OutlineColorRgba = activeFont.Effect.OutlineRgba,
+            OutlineWidth = activeFont.Effect.OutlineWidth,
+            BackgroundRgba = activeFont.Effect.BackgroundRgba,
             Alignment = TextAlignment.Left,
             ClearButtonActive = clearButtonActive,
             ClearButtonNoTooltip = clearButtonNoTooltip,
@@ -621,7 +624,7 @@ public static partial class HtmlPrintEngine
 
         if (tagName.Equals("shape", StringComparison.OrdinalIgnoreCase))
         {
-            ConsoleRenderPart? part = BuildShapePart(attrs, 0f, dummyStyle, ("MS Gothic", 0xC0C0C0FFu, 0xFFFF00FFu), button: null);
+            ConsoleRenderPart? part = BuildShapePart(attrs, 0f, dummyStyle, ("MS Gothic", 0xC0C0C0FFu, 0xFFFF00FFu, default), button: null);
             if (part is null)
             {
                 return 0f;

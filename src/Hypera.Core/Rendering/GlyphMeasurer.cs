@@ -257,6 +257,8 @@ public sealed partial class GlyphMeasurer : IDisposable
     /// Renders text onto <paramref name="canvas"/> with exact zero-seam glyph positioning,
     /// full-width box-drawing alignment, and underline/strikeout decorations.
     /// <paramref name="topY"/> is the top of the text box (not baseline).
+    /// A positive <paramref name="outlineWidth"/> paints that many pixels of <paramref name="outlineColor"/>
+    /// around the glyphs without changing their advance.
     /// </summary>
     public float DrawText(
         SKCanvas canvas,
@@ -267,7 +269,25 @@ public sealed partial class GlyphMeasurer : IDisposable
         string? fontFamily,
         FontStyleFlags style,
         SKColor color,
-        PixelSamplingMode samplingMode = PixelSamplingMode.Auto)
+        PixelSamplingMode samplingMode = PixelSamplingMode.Auto,
+        SKColor outlineColor = default,
+        float outlineWidth = 0f)
+        => DrawText(canvas, text, x, topY, fontSize, fontFamily, style, color, samplingMode, outlineColor, outlineWidth, fill: true);
+
+    /// <summary>With <paramref name="fill"/> false only the outline is painted, without letters or decorations.</summary>
+    internal float DrawText(
+        SKCanvas canvas,
+        string text,
+        float x,
+        float topY,
+        float fontSize,
+        string? fontFamily,
+        FontStyleFlags style,
+        SKColor color,
+        PixelSamplingMode samplingMode,
+        SKColor outlineColor,
+        float outlineWidth,
+        bool fill)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(canvas);
@@ -308,18 +328,22 @@ public sealed partial class GlyphMeasurer : IDisposable
                 _reusableFillPaint.IsAntialias = !entry.IsCrispTileMode;
 
                 DrawPlanSegment[] segments = plan.Segments;
-                for (int i = 0; i < segments.Length; i++)
+                if (outlineWidth > 0f)
                 {
-                    DrawPlanSegment seg = segments[i];
-                    if (seg.Blob is not null)
-                    {
-                        canvas.DrawText(seg.Blob, startX, baselineY, _reusableFillPaint);
-                    }
-                    else if (seg.FallbackText is not null && seg.FallbackFont is not null)
-                    {
-                        canvas.DrawText(seg.FallbackText, startX + seg.FallbackOffsetX, baselineY, SKTextAlign.Left, seg.FallbackFont, _reusableFillPaint);
-                    }
+                    // The stroke is centred on the glyph edge; the fill below covers its inner half.
+                    _reusableStrokePaint.Color = outlineColor;
+                    _reusableStrokePaint.StrokeWidth = outlineWidth * 2f;
+                    _reusableStrokePaint.StrokeJoin = SKStrokeJoin.Round;
+                    _reusableStrokePaint.IsAntialias = !entry.IsCrispTileMode;
+                    DrawSegments(canvas, segments, startX, baselineY, _reusableStrokePaint);
                 }
+
+                if (!fill)
+                {
+                    return plan.TotalAdvance;
+                }
+
+                DrawSegments(canvas, segments, startX, baselineY, _reusableFillPaint);
 
                 if ((style & (FontStyleFlags.Underline | FontStyleFlags.Strikeout)) != 0 && plan.TotalAdvance > 0f)
                 {
@@ -334,6 +358,22 @@ public sealed partial class GlyphMeasurer : IDisposable
                 {
                     plan.Dispose();
                 }
+            }
+        }
+    }
+
+    private static void DrawSegments(SKCanvas canvas, DrawPlanSegment[] segments, float startX, float baselineY, SKPaint paint)
+    {
+        for (int i = 0; i < segments.Length; i++)
+        {
+            DrawPlanSegment seg = segments[i];
+            if (seg.Blob is not null)
+            {
+                canvas.DrawText(seg.Blob, startX, baselineY, paint);
+            }
+            else if (seg.FallbackText is not null && seg.FallbackFont is not null)
+            {
+                canvas.DrawText(seg.FallbackText, startX + seg.FallbackOffsetX, baselineY, SKTextAlign.Left, seg.FallbackFont, paint);
             }
         }
     }

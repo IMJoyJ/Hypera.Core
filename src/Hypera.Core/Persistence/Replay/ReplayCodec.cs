@@ -520,6 +520,11 @@ public static class ReplayCodec
                 writer.Write(ev.Flags);
                 break;
 
+            case ReplayEventKind.AudioPlaying:
+                writer.Write((byte)ev.Int32Aux0);
+                writer.Write(ev.Flags);
+                break;
+
             case ReplayEventKind.SkipFlag:
                 writer.Write((byte)ev.Int32Aux0);
                 writer.Write(ev.Flags);
@@ -613,6 +618,13 @@ public static class ReplayCodec
 
             case ReplayEventKind.WindowActive:
                 return new ReplayEvent(kind, Flags: reader.ReadByte());
+
+            case ReplayEventKind.AudioPlaying:
+            {
+                byte channel = reader.ReadByte();
+                byte playing = reader.ReadByte();
+                return new ReplayEvent(kind, Int32Aux0: channel, Flags: playing);
+            }
 
             case ReplayEventKind.SkipFlag:
             {

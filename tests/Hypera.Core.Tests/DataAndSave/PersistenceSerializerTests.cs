@@ -89,7 +89,7 @@ public sealed class PersistenceSerializerTests
             SourceMap = sourceMapBuilder.Build(),
         };
 
-        byte[] bytes = BytecodeSerializer.Serialize(original);
+        byte[] bytes = BytecodeSerializer.SerializeUnchecked(original);
         BytecodeModule loaded = BytecodeSerializer.Deserialize(bytes);
 
         Assert.True(loaded.Header.IsValid);
@@ -420,7 +420,7 @@ public sealed class PersistenceSerializerTests
         }
 
         byte[] defaultBytes = BytecodeSerializer.Serialize(CreateModule(CompilerOptions.Default));
-        int compilerOptsOffset = SkipVarUInt32Count(defaultBytes, BytecodeModuleHeader.SizeInBytes, 6);
+        int compilerOptsOffset = SkipVarUInt32Count(defaultBytes, BytecodeModuleHeader.SizeInBytes + sizeof(uint), 6);
         uint defaultFlags = BinaryPrimitives.ReadUInt32LittleEndian(defaultBytes.AsSpan(compilerOptsOffset, 4));
         // Bits 29..31 must be zero for default options to preserve compact wire compatibility in HEB v4 binaries.
         Assert.Equal(0u, defaultFlags & 0xE000_0000u);

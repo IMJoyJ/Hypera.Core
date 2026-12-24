@@ -1286,7 +1286,7 @@ internal static partial class VmDispatcher
 
                     case OpCode.CallExtension:
                         frame.ProgramCounter = pc;
-                        throw new NotSupportedException($"VM opcode '{insn.Op}' is not implemented yet.");
+                        throw engine.UnboundExtension(insn.Immediate);
 
                     case OpCode.ReturnVoid:
                         frame.ProgramCounter = pc;

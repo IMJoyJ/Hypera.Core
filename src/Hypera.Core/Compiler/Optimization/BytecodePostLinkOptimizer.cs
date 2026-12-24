@@ -84,7 +84,8 @@ internal static class BytecodePostLinkOptimizer
         ImmutableArray<SparseIntJumpTable> sparseJumpTables = default,
         ImmutableArray<StringJumpTable> strJumpTables = default,
         ImmutableArray<ExtensionImport> extensionImports = default,
-        ImmutableArray<string> requiredFeatures = default)
+        ImmutableArray<string> requiredFeatures = default,
+        ImmutableArray<string> definedMacroBodies = default)
     {
         ImmutableArray<DenseIntJumpTable> normDense = denseJumpTables.IsDefault ? [] : denseJumpTables;
         ImmutableArray<SparseIntJumpTable> normSparse = sparseJumpTables.IsDefault ? [] : sparseJumpTables;
@@ -133,6 +134,7 @@ internal static class BytecodePostLinkOptimizer
                 defaultSizes,
                 eventGroups,
                 definedMacros,
+                definedMacroBodies,
                 extensionImports,
                 requiredFeatures,
                 new PostLinkState(instructions, intConsts, strConsts, normDense, normSparse, normStr, functions, staticVars, sourceMap, baseFlags));
@@ -156,6 +158,7 @@ internal static class BytecodePostLinkOptimizer
 
         // Pass ④: Default FunctionStatic pruning (DebugOptimized + Release) + Release ParamBindKind.Discard gate.
         bool prunedAny = RunPass4_PruneDefaultFunctionStatics(
+            external.IsPluginUnit,
             options,
             symbols,
             diagnostics,
@@ -213,6 +216,7 @@ internal static class BytecodePostLinkOptimizer
             defaultSizes,
             eventGroups,
             definedMacros,
+            definedMacroBodies,
             extensionImports,
             requiredFeatures,
             new PostLinkState(
@@ -234,6 +238,7 @@ internal static class BytecodePostLinkOptimizer
         FunctionStaticDefaultSizes defaultSizes,
         ImmutableArray<EventFunctionGroup> eventGroups,
         ImmutableArray<string> definedMacros,
+        ImmutableArray<string> definedMacroBodies,
         ImmutableArray<ExtensionImport> extensionImports,
         ImmutableArray<string> requiredFeatures,
         in PostLinkState state)
@@ -260,9 +265,10 @@ internal static class BytecodePostLinkOptimizer
             EventGroups = eventGroups,
             StaticVariables = state.StaticVariables,
             DefinedMacros = definedMacros,
+            DefinedMacroBodies = definedMacroBodies,
             // CallExtension holds indexes into the imports, so no pass may reorder or prune them.
             ExtensionImports = extensionImports.IsDefault ? [] : extensionImports,
-            RequiredFeatures = requiredFeatures.IsDefault ? [] : requiredFeatures,
+            RequiredFeatures = requiredFeatures.IsDefault ? external.Features.Derive(state.Instructions) : requiredFeatures,
             SourceMap = state.SourceMap,
             DefaultFunctionStaticSizes = defaultSizes,
         };
@@ -273,6 +279,7 @@ internal static class BytecodePostLinkOptimizer
     // =========================================================================
 
     private static bool RunPass4_PruneDefaultFunctionStatics(
+        bool isPluginUnit,
         CompilerOptions options,
         SymbolTable symbols,
         DiagnosticBag diagnostics,
@@ -548,7 +555,11 @@ internal static class BytecodePostLinkOptimizer
         {
             FunctionDescriptor fn = functions[f];
             UserFunctionSymbol symFn = symFunctions[f];
-            bool explicitlyPinned = !forceDiscard && explicitPinnedFuncs.Contains(fn.Name);
+            // A plugin may call an exported function and read its arguments by name. Any function of a plugin unit
+            // can be a handler, whose callers are not seen here.
+            bool explicitlyPinned = isPluginUnit
+                || (!forceDiscard
+                    && (explicitPinnedFuncs.Contains(fn.Name) || (fn.Attributes & FunctionAttributes.Exported) != 0));
             bool selfPinned = !forceDiscard && selfPinnedFuncIds[f];
             bool allowDiscard = isRelease && !globalDiscardBlocked && !explicitlyPinned && !selfPinned;
 

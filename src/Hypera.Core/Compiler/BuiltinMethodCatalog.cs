@@ -50,6 +50,12 @@ public sealed record BuiltinMethodSpec(
     ImmutableArray<MethodOverloadSpec> Overloads,
     bool CanConstantFold = false);
 
+public static class BuiltinMethodBaseline
+{
+    /// <summary>Whether the method was added after HEB v5 was finalised, so that no older game can have meant it.</summary>
+    public static bool IsNewer(BuiltinMethodKind kind) => (int)kind is > 309 and < 1000 or > 1002;
+}
+
 /// <summary>
 /// Authoritative catalog of all 270 Emuera built-in expression methods and their overload signatures.
 /// </summary>
@@ -374,6 +380,7 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.BITMAP_CACHE_ENABLE, VariableValueKind.Int, Ov([I], opt: 0)),
             M(BuiltinMethodKind.HOTKEY_STATE, VariableValueKind.Int, Ov([I, I], opt: 1)),
             M(BuiltinMethodKind.HOTKEY_STATE_INIT, VariableValueKind.Int, Ov([I], opt: 0)),
+            M(BuiltinMethodKind.HPR_AUDIO_STATE, VariableValueKind.Int, Ov([I])),
 
             // XML (18)
             M(BuiltinMethodKind.XML_DOCUMENT, VariableValueKind.Int, Ov([A, S])),
@@ -488,6 +495,7 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.SQL_READER_ISNULL, VariableValueKind.Int, Ov([I, I])),
             M(BuiltinMethodKind.SQL_READER_CLOSE, VariableValueKind.Int, Ov([I])),
             M(BuiltinMethodKind.SQL_IMPORT_MAP_XML, VariableValueKind.Int, Ov([S, S, S])),
+            M(BuiltinMethodKind.HPR_HASINSTR, VariableValueKind.Int, Ov([S])),
         ];
     }
 

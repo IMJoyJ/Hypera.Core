@@ -200,7 +200,10 @@ public sealed partial class CharacterStore : ICharacterStore
         _schemasByName[name] = schema;
         EnsureSlotLookupCapacity(globalSlotId);
         _slotLookup[globalSlotId] = schema;
-        CacheBuiltinSlotId(name, globalSlotId);
+        if (!isUserDefined)
+        {
+            CacheBuiltinSlotId(name.TrimStart(VariableStore.ShadowedBuiltinPrefix), globalSlotId);
+        }
 
         // Expand any already-created characters if schema registered dynamically (leave new slots null/lazy)
         for (int c = 0; c < _characters.Count; c++)

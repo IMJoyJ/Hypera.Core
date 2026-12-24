@@ -178,6 +178,7 @@ public sealed partial class VariableStore : IVariableStore
     public string LastLoadText { get; set; } = string.Empty;
 
     public Func<string>? CurrentFileProvider { get; set; }
+    internal Func<HyperaEnvironment>? EnvironmentProvider { get; set; }
     public Func<long>? CurrentLineProvider { get; set; }
     public Func<string>? CurrentFunctionProvider { get; set; }
 

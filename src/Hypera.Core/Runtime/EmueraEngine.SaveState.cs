@@ -7,16 +7,14 @@ namespace Hypera.Runtime;
 
 public sealed partial class EmueraEngine
 {
-    private string? _cachedModuleFingerprint;
-
     /// <summary>
-    /// Computes (and caches) the deterministic lowercase SHA-256 hex fingerprint of this engine's compiled
-    /// <see cref="BytecodeModule"/>. Used to strictly verify save state PC / slot layout compatibility.
+    /// Computes (once per <see cref="BytecodeModule"/>) the lowercase SHA-256 hex fingerprint of this engine's
+    /// game. Used to strictly verify save state PC / slot layout compatibility.
     /// </summary>
     public string ComputeModuleFingerprint()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _cachedModuleFingerprint ??= SaveStateGameIdentity.ComputeModuleFingerprint(Module);
+        return Module.GameFingerprint;
     }
 
     /// <summary>

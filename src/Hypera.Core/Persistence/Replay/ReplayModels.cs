@@ -40,6 +40,7 @@ public enum ReplayEventKind : byte
     MouseCoord = 12,
     ElapsedAnimationMs = 13,
     StateCheckpointDigest = 14,
+    AudioPlaying = 15,
 
     // Reserved Phase C (v5.0) async/network boundary event kinds
     AsyncTaskCompleted = 0x80,
@@ -145,6 +146,9 @@ public readonly record struct ReplayEvent(
 
     public static ReplayEvent MouseCoord(bool isY, int value) =>
         new(ReplayEventKind.MouseCoord, Int32Aux0: value, Flags: isY ? (byte)1 : (byte)0);
+
+    public static ReplayEvent AudioPlaying(int channel, bool isPlaying) =>
+        new(ReplayEventKind.AudioPlaying, Int32Aux0: channel, Flags: isPlaying ? (byte)1 : (byte)0);
 
     public static ReplayEvent ElapsedAnimationMs(long elapsedMs) =>
         new(ReplayEventKind.ElapsedAnimationMs, Int64Value: elapsedMs);

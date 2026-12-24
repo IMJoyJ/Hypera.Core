@@ -106,6 +106,7 @@ public sealed partial class EmueraEngine : IDisposable
         if (concreteVars is not null)
         {
             concreteVars.BindBoundary(_boundary);
+            concreteVars.EnvironmentProvider = () => HostEnvironment;
             concreteVars.CurrentFileProvider = ResolveCurrentSourceFile;
             concreteVars.CurrentLineProvider = ResolveCurrentSourceLine;
             concreteVars.CurrentFunctionProvider = () => _callStack.Count > 0 ? _callStack[^1].FunctionName : string.Empty;
@@ -566,6 +567,17 @@ public sealed partial class EmueraEngine : IDisposable
 
     private void RecordDisplayOperation(DisplayOperation operation)
     {
+        if (operation.Kind is DisplayOperationKind.PrintTextSpan or DisplayOperationKind.PrintButtonSpan &&
+            (ConsoleBuffer.TextOutlineWidth > 0 || ConsoleBuffer.TextBackgroundRgba != 0))
+        {
+            operation = operation with
+            {
+                OutlineColorRgba = ConsoleBuffer.TextOutlineRgba,
+                OutlineWidth = ConsoleBuffer.TextOutlineWidth,
+                BackgroundRgba = ConsoleBuffer.TextBackgroundRgba,
+            };
+        }
+
         _displayOperations.Add(operation);
         int cap = Math.Max(8192, Options.MaxLog * 4);
         if (_displayOperations.Count >= cap * 2)

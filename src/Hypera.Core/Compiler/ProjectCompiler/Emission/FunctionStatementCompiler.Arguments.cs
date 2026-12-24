@@ -135,6 +135,24 @@ public sealed partial class ErbProjectCompiler
             return args;
         }
 
+        /// <summary>Screen and audio effects take a fixed number of integer arguments, none of them optional.</summary>
+        private void EmitEffectInstruction(
+            BuiltinInstructionSpec spec,
+            int count,
+            PreprocessedLine line,
+            ReadOnlySpan<char> argSpan,
+            int argCol,
+            SourceSpan lineSpan)
+        {
+            List<ExprNode?> args = ParseCommaExprList(line, argSpan, argCol, lineSpan, count, count, static _ => VariableValueKind.Int);
+            if (args.Count == count && args.Contains(null))
+            {
+                _diagnostics.ReportError("ERA1599", $"Expected at least {count} argument(s).", lineSpan, _fn.FilePath, null, [count.ToString()], "diag.ERA1599.min");
+            }
+
+            _emitter.EmitBuiltinInstruction(spec.Kind, args);
+        }
+
         private void ValidateTimedInputArgs(BuiltinInstructionSpec spec, List<ExprNode?> args)
         {
             if (args.Count >= 4 && args[3] is not null && args[2] is null)

@@ -1,12 +1,20 @@
 namespace Hypera.Rendering;
 
 /// <summary>
-/// Background image layer registered via SETBGIMAGE.
+/// Background image layer registered via SETBGIMAGE, stretched over the whole viewport.
+/// <c>HPR_LAYER_TRANSFORM</c> then moves it: scaled and rotated clockwise about the viewport centre,
+/// then shifted by (<paramref name="OffsetX"/>, <paramref name="OffsetY"/>) logical pixels, right and down.
+/// <paramref name="TransformOpacity"/> (0-255) multiplies <paramref name="Opacity"/>.
 /// </summary>
 public sealed record BackgroundImageLayer(
     string SpriteName,
     int Depth,
-    float Opacity = 1f);
+    float Opacity = 1f,
+    int OffsetX = 0,
+    int OffsetY = 0,
+    int ScalePercent = 100,
+    int RotationDegrees = 0,
+    byte TransformOpacity = 255);
 
 /// <summary>
 /// Client BackGround (CBG) layer registered via CBGSETG / CBGSETSPRITE / CBGSETBUTTONSPRITE.
@@ -66,8 +74,15 @@ public sealed record ConsoleScene(
     long ElapsedAnimationMs = 0,
     string? DefaultFontFamily = null,
     IReadOnlyDictionary<string, long>? DynamicAssetVersions = null,
-    uint DefaultForeColorRgba = 0xC0C0C0FFu)
+    uint DefaultForeColorRgba = 0xC0C0C0FFu,
+    ColorTransition? Overlay = null)
 {
+    /// <summary>
+    /// Returns <see langword="true"/> while a transition is still running at <paramref name="nowMs"/>,
+    /// which means the host has to keep drawing frames although the scene itself does not change.
+    /// </summary>
+    public bool HasActiveTransition(long nowMs) => Overlay?.IsActive(nowMs) == true;
+
     /// <summary>
     /// Computes (or refreshes) the deduplicated <see cref="DynamicAssetVersions"/> side table
     /// against the supplied <paramref name="graphics"/> and <paramref name="sprites"/> registries.

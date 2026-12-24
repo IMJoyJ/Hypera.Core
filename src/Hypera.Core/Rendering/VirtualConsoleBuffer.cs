@@ -24,7 +24,10 @@ public sealed partial class VirtualConsoleBuffer
         string FontFamily,
         uint ForeColorRgba,
         uint FocusColorRgba,
-        FontStyleFlags FontStyle);
+        FontStyleFlags FontStyle,
+        uint OutlineRgba = 0u,
+        int OutlineWidth = 0,
+        uint BackgroundRgba = 0u);
 
     private long _nextLogicalLineId = 1;
     private long _buttonGeneration = 1;

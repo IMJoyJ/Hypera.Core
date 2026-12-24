@@ -3,7 +3,7 @@ using Hypera.VirtualFs;
 namespace Hypera.Bytecode;
 
 /// <summary>
-/// Defense-in-depth deserialization and static verification resource caps for <c>.heb</c> v4 bytecode modules.
+/// Defense-in-depth deserialization and static verification resource caps for <c>.heb</c> bytecode modules.
 /// Prevents tiny-file OOM bombs, integer overflows in array dimensions, and malformed VM metadata.
 /// </summary>
 public sealed record BytecodeReadOptions
@@ -23,12 +23,26 @@ public sealed record BytecodeReadOptions
     public long MaxVariableTotalElements { get; init; } = 100_000_000L;
     public int MaxDefaultValueCount { get; init; } = 1_000_000;
     public int MaxDefinedMacroCount { get; init; } = 500_000;
+    /// <summary>Characters of one <c>#DEFINE</c> replacement text.</summary>
+    public int MaxMacroBodyLength { get; init; } = 64 * 1024;
+    /// <summary>Characters of all <c>#DEFINE</c> replacement texts together.</summary>
+    public int MaxMacroTextLength { get; init; } = 8 * 1024 * 1024;
+    public long MaxCharacterVariableElements { get; init; } = 1_000_000L;
+    /// <summary>Elements that all character variables give to one character.</summary>
+    public long MaxElementsPerCharacter { get; init; } = 8_000_000L;
+    /// <summary>Characters of all names of the form <c>VARIABLE@FUNCTION</c>, which the file stores in two parts.</summary>
+    public long MaxScopedNameTextLength { get; init; } = 64L * 1024 * 1024;
+    /// <summary>References from functions to their static variables, all functions together.</summary>
+    public int MaxStaticLocalReferenceCount { get; init; } = 4_000_000;
     public int MaxSourceFileCount { get; init; } = 200_000;
     public int MaxSourceMapRunCount { get; init; } = 20_000_000;
     public int MaxLongListCount { get; init; } = 1_000_000;
     public int MaxRegisterCount { get; init; } = 65_535;
     public int MaxJumpTableCount { get; init; } = 200_000;
     public int MaxJumpTableEntryCount { get; init; } = 4_000_000;
+
+    /// <summary>Feature names that this engine accepts in a <c>FEAT</c> section. Replaced only by tests.</summary>
+    internal IReadOnlySet<string> SupportedFeatures { get; init; } = BytecodeFeatures.Supported;
 
     /// <summary>
     /// When <see langword="true"/>, <see cref="Persistence.BytecodeSerializer"/> automatically

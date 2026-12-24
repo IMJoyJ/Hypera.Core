@@ -1,6 +1,6 @@
 # Hypera.Core
 
-Cross-platform, 100% instance-isolated `.NET 10` compiler, register virtual machine (`.heb` v4 bytecode), Skia/HarfBuzz compositor (with `ConsoleButtonNavigator` spatial focus traversal), two-tier `.hss` save states, copy-on-write undo, streaming hardened virtual filesystem (`.hep` v1/v2 / `.zip` / directory / overlay), audio mixer, database provider, and legacy `CALLSHARP` plugin shim for Emuera-compatible scripts.
+Cross-platform, 100% instance-isolated `.NET 10` compiler, register virtual machine (`.heb` v5 bytecode), Skia/HarfBuzz compositor (with `ConsoleButtonNavigator` spatial focus traversal), two-tier `.hss` save states, copy-on-write undo, streaming hardened virtual filesystem (`.hep` v1/v2 / `.zip` / directory / overlay), audio mixer, database provider, and legacy `CALLSHARP` plugin shim for Emuera-compatible scripts.
 
 > [!NOTE]
 > **Neutral Engine Notice**: This repository contains only the neutral runtime libraries and tests. It does not include, bundle, or distribute any third-party game scripts or game assets.
@@ -9,22 +9,35 @@ Cross-platform, 100% instance-isolated `.NET 10` compiler, register virtual mach
 
 | Project | Target | Responsibility |
 | --- | --- | --- |
-| `src/Hypera.Core` | `net10.0` | Static 4-pass ERB/ERH compiler (`.heb` v4 with 3-tier `BytecodeOptimizationProfile`), 16-byte register VM, two-tier `.hss` save states (`EngineSaveState` / Zstd `SaveStateCodec`), CoW undo, CSV/Config/Save persistence (STJ source-gen for NativeAOT), streaming `.hep` v1/v2 (atomic `HepPackageWriter`, Zstd/dict, SHA-512, optional ML-DSA-87) / `.zip` / overlay VFS with decoupled soft/hard resource limits, Skia/HarfBuzz rendering (HTML `<div>` border parity + `ConsoleButtonNavigator`), and `HyperaGameHost` |
+| `src/Hypera.Core` | `net10.0` | Static 4-pass ERB/ERH compiler (`.heb` v5 with 3-tier `BytecodeOptimizationProfile`), 16-byte register VM, two-tier `.hss` save states (`EngineSaveState` / Zstd `SaveStateCodec`), CoW undo, CSV/Config/Save persistence (STJ source-gen for NativeAOT), streaming `.hep` v1/v2 (atomic `HepPackageWriter`, Zstd/dict, SHA-512, optional ML-DSA-87) / `.zip` / overlay VFS with decoupled soft/hard resource limits, Skia/HarfBuzz rendering (HTML `<div>` border parity + `ConsoleButtonNavigator`), and `HyperaGameHost` |
 | `src/Hypera.Audio` | `net10.0` | Cross-platform 10-channel SE + 1-channel looping BGM software audio mixer |
 | `src/Hypera.LegacyPluginShim` | `net10.0` (`Emuera.dll`) | Isolated `AssemblyLoadContext` + `AsyncLocal` compatibility shim for legacy `CALLSHARP` plugins |
 | `src/Hypera.Database.Sqlite` | `net10.0` | Hardened SQLite database backend plugin for EE `SQL_*` runtime extensions |
 | `tests/Hypera.Core.Tests` | `net10.0` (xUnit) | Compiler, VM runtime, `.hss` save states, rendering, HTML `<div>` borders, `ConsoleButtonNavigator`, VFS, `.hep`/`.heb` binary formats, audio, plugin isolation, and integration tests |
 | `tests/Hypera.Database.Sqlite.Tests` | `net10.0` (xUnit) | SQLite database backend, sandboxing, and writable storage persistence tests |
 
-## HEB v4 Bytecode Format
+## HEB v5 Bytecode Format
 
-`Hypera.Core` v4.0.0 introduces the `.heb` v4 binary module format (`HEBC`), engineered for compact wire size, deterministic fingerprints, and fast load times:
+`.heb` (`HEBC`) is the compiled module format. Published packages carry no source, so v5 is the last breaking change: every later engine reads every v5 file (`BytecodeModuleHeader.LowestReadableVersion` stays 5). Later additions may only append extension sections, enum values or feature names.
+
+Layout: a 28-byte header, the extension area, then the sections below in a fixed order.
+
+The extension area is a `u32` section count followed, per section, by a 4-byte ASCII tag, `u16` flags (bit 0: required), `u16` section version, `u64` payload length and the payload, all little-endian. A reader refuses a required section whose tag or version it does not know, naming it, and skips an optional one. It checks this and the feature names before it decodes anything else. A file has at most 1024 sections and 4096 feature names, flag bits 1 to 15 are ignored, and a known tag that appears twice is refused.
+
+| Tag | Content | Written |
+| --- | --- | --- |
+| `FEAT` | Engine features the file needs. Everything present when v5 was finalised is the baseline and is not listed | When not empty |
+| `EXTI` | Extension instruction imports: name, return type, variadic, directly used, `FORM` tail, parameters | When not empty |
+| `FNAT` | Function attributes (exported, body omitted) by function position | When a function has any |
 
 - **Instruction streams**: variable-width `AoS-Compact PC-rel` wire encoding by default (with flat 16-byte `AoS16` available when uncompacted).
 - **Source maps**: SoA delta+ZigZag encoded `SourceMap` runs.
 - **Metadata & string pool**: deduplicated `MetaV4NoDup` metadata and an order-preserving `StringConstants` SoA UTF-8 blob.
 - **Jump tables**: dedicated position-independent `JumpTables` section supporting `DenseIntJumpTable`, sorted `SparseIntJumpTable`, and lazy shared `StringComparison.Ordinal` `StringJumpTable` dispatch tables (hash codes are never serialized).
-- **Version compatibility**: legacy `.heb` v3 modules are cleanly rejected with an actionable error indicating that recompilation to v4 is required.
+- **Version compatibility**: a version outside the readable range throws `InvalidDataException` with a `BytecodeCompatibilityException` inside, which tells too old (the author must repackage) from too new. `HyperaGameHost` compiles the package's ERB source instead of embedded bytecode that is too old, if there is source. A damaged file is never replaced by source.
+- **Game fingerprint**: save states and replays identify a game by the SHA-256 of its `.heb` bytes as they are in the package, or, for a game compiled from a loose folder, of what the running engine writes.
+- **Built-in variables**: the `Scope` of a stored variable, never its name, says whether it is the engine's or the game's own.
+- **Sample corpus**: every sample under `tests/Hypera.Core.Tests/Fixtures/HebCorpus` must load and print the same forever. Add one with `HYPERA_HEB_CORPUS_ADD=<game folder> dotnet test --filter AddSampleWhenAsked`; existing samples are refused.
 
 ## Compiler Optimization Profiles
 
