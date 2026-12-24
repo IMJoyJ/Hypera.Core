@@ -1,0 +1,18 @@
+﻿@INK_FLASH(ARG, ARG:1)
+;游戏自己的变量插件看不到名字，要用 GETVAR 读
+PRINTFORML ＊＊＊ 一笔飞白扫过纸面（客人心情 {GETVAR("GUEST_MOOD")}）＊＊＊
+
+@INK_SHAKE(ARG)
+REPEAT ARG
+    PRINT 咚
+REND
+PRINTL ！
+
+@INK_NARRATE(ARGS)
+PRINTFORML 墨书：%ARGS%
+;游戏开放的函数，按名字调用；游戏没有它也不出错
+TRYCALL SHOW_GUEST_CARD, "无名过客"
+
+@INK_MOOD(ARG)
+#FUNCTIONS
+RETURNF "心绪如墨，浓" + TOSTR(ARG) + "分"

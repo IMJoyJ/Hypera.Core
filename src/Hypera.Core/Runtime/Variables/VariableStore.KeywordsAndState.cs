@@ -11,8 +11,18 @@ public sealed partial class VariableStore
     // Keyword / ERD / GETNUM / ERDNAME Resolution
     // -------------------------------------------------------------------------
 
+    /// <summary>Set for a game with plugins: whether a name means a variable of the running plugin's own.</summary>
+    internal Func<string, bool>? IsOwnVariableOfCaller { get; set; }
+
     public bool TryResolveKeywordIndex(string variableName, int dimension, string keyword, out long index)
     {
+        // Key names belong to one variable. The game's files say nothing about a plugin's variable of the same name.
+        if (IsOwnVariableOfCaller?.Invoke(variableName) == true)
+        {
+            index = -1;
+            return false;
+        }
+
         index = -1L;
         if (string.IsNullOrEmpty(variableName) || string.IsNullOrEmpty(keyword))
         {
@@ -375,6 +385,20 @@ public sealed partial class VariableStore
 
         _memorySaves[saveSlot] = snapshot;
         return snapshot;
+    }
+
+    internal EngineSaveSlotSnapshot? MemorySaveSlot(int saveSlot) => _memorySaves.GetValueOrDefault(saveSlot);
+
+    internal void SetMemorySaveSlot(int saveSlot, EngineSaveSlotSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            _memorySaves.Remove(saveSlot);
+        }
+        else
+        {
+            _memorySaves[saveSlot] = snapshot;
+        }
     }
 
     public bool TryLoadFromMemorySlot(int saveSlot)

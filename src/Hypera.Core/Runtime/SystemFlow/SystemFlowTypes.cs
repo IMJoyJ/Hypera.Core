@@ -170,10 +170,16 @@ public sealed partial class EventDispatchCursor
             _hasOnly,
             _currentTier,
             _indexInTier,
-            ActiveHandler);
+            ActiveHandler)
+        {
+            FunctionBase = FunctionBase,
+        };
     }
 
     public string EventName { get; }
+
+    /// <summary>For a plugin's event, the number of its first function. A save state counts from it, as for frames.</summary>
+    public int FunctionBase { get; init; }
     public int CallerStackDepth { get; }
     public EventHandlerEntry? ActiveHandler { get; private set; }
 

@@ -51,7 +51,17 @@ public sealed partial class ErbProjectCompiler
             || BuiltinInstructionCatalog.TryGet(varName, _options.IgnoreCase, _options.UseScopedVariableInstruction, out _)
             || BuiltinMethodCatalog.TryGet(varName, _options.IgnoreCase, _options.SkiaRealNumericProfile, out _))
         {
-            diagnostics.ReportError("ERA1521", $"Scoped variable '{varName}' conflicts with a reserved keyword, instruction, or method.", span, fn.FilePath, null, [varName], "diag.ERA1521.conflict");
+            bool macro = symbols.IsMacroDefined(varName);
+            diagnostics.ReportError(
+                "ERA1521",
+                macro
+                    ? $"'{varName}' is already the name of a macro. Give the variable another name."
+                    : $"'{varName}' belongs to the engine. Give the variable another name.",
+                span,
+                fn.FilePath,
+                null,
+                [varName],
+                macro ? "diag.ERA1521.macro" : "diag.ERA1521.conflict");
             return;
         }
 

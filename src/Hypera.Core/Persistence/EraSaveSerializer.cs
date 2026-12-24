@@ -85,7 +85,20 @@ public static partial class EraSaveSerializer
         return EraSaveFormat.Text;
     }
 
+    /// <exception cref="InvalidDataException">The data is not a save file that can be read.</exception>
     public static EraSaveHeader PeekHeader(ReadOnlySpan<byte> data, IEncodingDetector? encodingDetector = null)
+    {
+        try
+        {
+            return ReadAnyHeader(data, encodingDetector);
+        }
+        catch (Exception ex) when (ex is not InvalidDataException)
+        {
+            throw new InvalidDataException(ex.Message, ex);
+        }
+    }
+
+    private static EraSaveHeader ReadAnyHeader(ReadOnlySpan<byte> data, IEncodingDetector? encodingDetector)
     {
         EraSaveFormat format = DetectFormat(data);
         if (format == EraSaveFormat.Text)
@@ -106,17 +119,34 @@ public static partial class EraSaveSerializer
         return PeekBinaryHeader(ms, format == EraSaveFormat.GZipBinary);
     }
 
-    public static EraSaveSnapshot Load(ReadOnlySpan<byte> data, IEncodingDetector? encodingDetector = null)
+    /// <exception cref="InvalidDataException">The data is not a save file that can be read.</exception>
+    public static EraSaveSnapshot Load(ReadOnlySpan<byte> data, IEncodingDetector? encodingDetector = null) =>
+        LoadWithin(data, new SaveArrayLimits(), encodingDetector);
+
+    /// <summary>Loads a save file for a game, whose numbers decide how large its arrays may be.</summary>
+    internal static EraSaveSnapshot LoadWithin(ReadOnlySpan<byte> data, SaveArrayLimits limits, IEncodingDetector? encodingDetector = null)
+    {
+        try
+        {
+            return ReadAny(data, limits, encodingDetector);
+        }
+        catch (Exception ex) when (ex is not InvalidDataException)
+        {
+            throw new InvalidDataException(ex.Message, ex);
+        }
+    }
+
+    private static EraSaveSnapshot ReadAny(ReadOnlySpan<byte> data, SaveArrayLimits limits, IEncodingDetector? encodingDetector)
     {
         EraSaveFormat format = DetectFormat(data);
         if (format == EraSaveFormat.Text)
         {
             string text = (encodingDetector ?? EncodingDetector.Default).Decode(data, out _);
-            return LoadText(text);
+            return LoadText(text, limits);
         }
 
         using var ms = new MemoryStream(data.ToArray(), writable: false);
-        return LoadBinary(ms, compressed: format == EraSaveFormat.GZipBinary);
+        return LoadBinary(ms, compressed: format == EraSaveFormat.GZipBinary, limits);
     }
 
     public static EraSaveSnapshot Load(Stream input, IEncodingDetector? encodingDetector = null)

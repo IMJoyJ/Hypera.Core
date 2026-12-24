@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
@@ -13,7 +14,7 @@ public sealed partial class RuntimeDynamicCompiler
         CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
         if (cached.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", variableExpression));
         }
 
         long raw;
@@ -68,7 +69,7 @@ public sealed partial class RuntimeDynamicCompiler
         CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
         if (cached.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", variableExpression));
         }
 
         VariableStore? fastVars = engine.FastVariables;
@@ -107,12 +108,12 @@ public sealed partial class RuntimeDynamicCompiler
         CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
         if (cached.IsReadOnly)
         {
-            throw new InvalidOperationException($"Variable '{cached.Ast.Variable.Name}' is read-only/constant and cannot be modified.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", cached.Ast.Variable.Name));
         }
 
         if (cached.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", variableExpression));
         }
 
         long stored = cached.ValueKind == VariableValueKind.Real
@@ -127,12 +128,12 @@ public sealed partial class RuntimeDynamicCompiler
         CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
         if (cached.IsReadOnly)
         {
-            throw new InvalidOperationException($"Variable '{cached.Ast.Variable.Name}' is read-only/constant and cannot be modified.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", cached.Ast.Variable.Name));
         }
 
         if (cached.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", variableExpression));
         }
 
         long stored = cached.ValueKind == VariableValueKind.Real
@@ -183,12 +184,12 @@ public sealed partial class RuntimeDynamicCompiler
         CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
         if (cached.IsReadOnly)
         {
-            throw new InvalidOperationException($"Variable '{cached.Ast.Variable.Name}' is read-only/constant and cannot be modified.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", cached.Ast.Variable.Name));
         }
 
         if (cached.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", variableExpression));
         }
 
         string safeValue = value ?? string.Empty;
@@ -634,9 +635,26 @@ public sealed partial class RuntimeDynamicCompiler
                 return IsFunctionIndependentExpr(binary.Left) && IsFunctionIndependentExpr(binary.Right);
 
             case TernaryExpr ternary:
-                return IsFunctionIndependentExpr(ternary.Condition)
-                    && IsFunctionIndependentExpr(ternary.TrueExpr)
-                    && IsFunctionIndependentExpr(ternary.FalseExpr);
+                for (ExprNode rest = ternary; ; )
+                {
+                    if (rest is not TernaryExpr arm)
+                    {
+                        return IsFunctionIndependentExpr(rest);
+                    }
+
+                    if (!IsFunctionIndependentExpr(arm.Condition) || !IsFunctionIndependentExpr(arm.TrueExpr))
+                    {
+                        return false;
+                    }
+
+                    rest = arm.FalseExpr;
+                }
+
+            case ChainExpr chain:
+                return IsFunctionIndependentExpr(chain.First) && chain.Steps.TrueForAll(IsFunctionIndependentExpr);
+
+            case ChainValueExpr:
+                return true;
 
             case KeywordSubscriptExpr kw:
                 return IsFunctionIndependentExpr(kw.KeyStringExpr);
@@ -782,7 +800,14 @@ public sealed partial class RuntimeDynamicCompiler
             diagnostics.ReportError("ERA1903", $"Unexpected token '{tok}' in variable designator '{variableExpression}'.", stream.Current.Span, "<dynamic-var>", null, [tok, variableExpression]);
         }
 
+        if (diagnostics.ToImmutableArray().FirstOrDefault(static d => d.Code == "ERA1426") is { Arguments: [string unknown, ..] })
+        {
+            throw new KeyNotFoundException(EngineText.Of(
+                activeFrame?.Owner is null ? "diag.runtime.no_variable" : "diag.runtime.no_variable.plugin",
+                unknown));
+        }
+
         diagnostics.ThrowIfErrors();
-        return va ?? throw new KeyNotFoundException($"Unknown variable '{variableExpression}'.");
+        return va ?? throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", variableExpression));
     }
 }

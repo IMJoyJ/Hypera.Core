@@ -5,7 +5,7 @@ namespace Hypera.Rendering;
 
 public sealed partial class VirtualConsoleBuffer
 {
-    private void CommitHtmlLine(string html, bool noWrapOverride, bool isTemporary = false, bool applyTextEffects = false)
+    private void CommitHtmlLine(string html, bool noWrapOverride, bool isTemporary = false, bool applyTextEffects = false, IReadOnlyList<HtmlEffectSpan>? effects = null)
     {
         // Match EmueraConsole.addDisplayLine: a preceding REUSELASTLINE temporary line is replaced automatically.
         if (LastLineIsTemporary)
@@ -20,6 +20,7 @@ public sealed partial class VirtualConsoleBuffer
 
         HtmlParseStyle style = BuildCurrentParseStyle(applyTextEffects);
         IReadOnlyList<ConsoleLine> parsed = HtmlPrintEngine.ParseToLines(
+            effects ?? [],
             html,
             logicalId,
             Viewport.LogicalWidth,
@@ -27,7 +28,8 @@ public sealed partial class VirtualConsoleBuffer
             style,
             _measurer,
             _sprites,
-            noWrapOverride);
+            noWrapOverride,
+            structuralDepth: 0);
 
         for (int i = 0; i < parsed.Count; i++)
         {
@@ -299,13 +301,16 @@ public sealed partial class VirtualConsoleBuffer
         }
 
         IReadOnlyList<ConsoleLine> parsedPending = HtmlPrintEngine.ParseToLines(
+            _pendingEffects,
             pendingHtml,
             logicalLineId: _nextLogicalLineId,
             maxWidth: Viewport.LogicalWidth,
             buttonGeneration: _buttonGeneration,
             style,
             _measurer,
-            _sprites);
+            _sprites,
+            noWrapOverride: false,
+            structuralDepth: 0);
 
         _cachedPendingLine = parsedPending.Count > 0 ? parsedPending[^1] : null;
         _cachedPendingVersion = _pendingVersion;
@@ -392,7 +397,8 @@ public sealed partial class VirtualConsoleBuffer
         ColorTransition? Overlay = null,
         uint TextOutlineRgba = 0u,
         int TextOutlineWidth = 0,
-        uint TextBackgroundRgba = 0u);
+        uint TextBackgroundRgba = 0u,
+        HtmlEffectSpan[]? PendingEffects = null);
 
     internal ConsoleBufferUndoSnapshot CaptureUndoSnapshot() =>
         new(
@@ -425,7 +431,8 @@ public sealed partial class VirtualConsoleBuffer
             Overlay: _overlay?.Completed(),
             TextOutlineRgba: TextOutlineRgba,
             TextOutlineWidth: TextOutlineWidth,
-            TextBackgroundRgba: TextBackgroundRgba);
+            TextBackgroundRgba: TextBackgroundRgba,
+            PendingEffects: [.. _pendingEffects]);
 
     internal void RestoreUndoSnapshot(ConsoleBufferUndoSnapshot snapshot)
     {
@@ -438,7 +445,8 @@ public sealed partial class VirtualConsoleBuffer
         _islandLayers.Clear();
         _islandLayers.AddRange(snapshot.IslandLayers);
 
-        _pendingHtmlBuffer.Clear();
+        ClearPendingHtml();
+        _pendingEffects.AddRange(snapshot.PendingEffects ?? []);
         if (snapshot.PendingHtml.Length > 0)
         {
             _pendingHtmlBuffer.Append(snapshot.PendingHtml);

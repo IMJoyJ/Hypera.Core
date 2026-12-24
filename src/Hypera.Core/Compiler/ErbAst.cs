@@ -7,7 +7,41 @@ namespace Hypera.Compiler;
 /// <summary>
 /// Base node for all statically type-checked ERH/ERB expressions.
 /// </summary>
-public abstract record ExprNode(VariableValueKind ValueKind, SourceSpan Span);
+/// <param name="Height">Height of the tree from this node down: how deep a walk over it recurses.</param>
+public abstract record ExprNode(VariableValueKind ValueKind, SourceSpan Span, int Height = 1)
+{
+    private protected static int Above(ExprNode? child) => child is null ? 1 : child.Height + 1;
+
+    private protected static int Above<T>(ImmutableArray<T> children)
+        where T : ExprNode?
+    {
+        int height = 1;
+        foreach (ExprNode? child in children)
+        {
+            height = Math.Max(height, Above(child));
+        }
+
+        return height;
+    }
+
+    private protected static int Above(ImmutableArray<CompiledFormSegment> segments)
+    {
+        int height = 1;
+        foreach (CompiledFormSegment segment in segments)
+        {
+            height = Math.Max(height, segment switch
+            {
+                ValueFormSegment value => Math.Max(Above(value.Value), Above(value.Width)),
+                ConditionalFormSegment conditional => Math.Max(
+                    Above(conditional.Condition),
+                    Math.Max(Above(conditional.TrueBranch), Above(conditional.FalseBranch))),
+                _ => 1,
+            });
+        }
+
+        return height;
+    }
+}
 
 public sealed record IntLiteralExpr(long Value, SourceSpan Span)
     : ExprNode(VariableValueKind.Int, Span)
@@ -32,7 +66,7 @@ public sealed record CastExpr(
     ExprNode Operand,
     VariableValueKind ValueKind,
     SourceSpan Span)
-    : ExprNode(ValueKind, Span);
+    : ExprNode(ValueKind, Span, Above(Operand));
 
 public sealed record StrLiteralExpr(string Value, SourceSpan Span)
     : ExprNode(VariableValueKind.Str, Span)
@@ -46,14 +80,14 @@ public sealed record UnaryExpr(
     ExprNode Operand,
     VariableValueKind ValueKind,
     SourceSpan Span)
-    : ExprNode(ValueKind, Span);
+    : ExprNode(ValueKind, Span, Above(Operand));
 
 public sealed record IncDecExpr(
     OperatorKind Operator,
     VariableAccessExpr Target,
     bool IsPostfix,
     SourceSpan Span)
-    : ExprNode(Target.ValueKind, Span);
+    : ExprNode(Target.ValueKind, Span, Above(Target));
 
 public sealed record BinaryExpr(
     OperatorKind Operator,
@@ -61,7 +95,7 @@ public sealed record BinaryExpr(
     ExprNode Right,
     VariableValueKind ValueKind,
     SourceSpan Span)
-    : ExprNode(ValueKind, Span);
+    : ExprNode(ValueKind, Span, Math.Max(Above(Left), Above(Right)));
 
 public sealed record TernaryExpr(
     ExprNode Condition,
@@ -69,14 +103,14 @@ public sealed record TernaryExpr(
     ExprNode FalseExpr,
     VariableValueKind ValueKind,
     SourceSpan Span)
-    : ExprNode(ValueKind, Span);
+    : ExprNode(ValueKind, Span, Math.Max(Math.Max(Above(Condition), Above(TrueExpr)), FalseExpr is TernaryExpr ? FalseExpr.Height : Above(FalseExpr)));
 
 public sealed record KeywordSubscriptExpr(
     string VariableName,
     int DimensionIndex,
     ExprNode KeyStringExpr,
     SourceSpan Span)
-    : ExprNode(VariableValueKind.Int, Span)
+    : ExprNode(VariableValueKind.Int, Span, Above(KeyStringExpr))
 {
     /// <summary>
     /// <see cref="DimensionIndex"/> is the position of the subscript, resolved as the compiler resolves it for a
@@ -90,7 +124,7 @@ public sealed record VariableAccessExpr(
     ImmutableArray<ExprNode> Subscripts,
     bool IsBareArrayReference,
     SourceSpan Span)
-    : ExprNode(Variable.ValueKind, Span);
+    : ExprNode(Variable.ValueKind, Span, Above(Subscripts));
 
 public abstract record CompiledFormSegment(SourceSpan Span);
 
@@ -114,21 +148,21 @@ public sealed record ConditionalFormSegment(
 public sealed record StrFormExpr(
     ImmutableArray<CompiledFormSegment> Segments,
     SourceSpan Span)
-    : ExprNode(VariableValueKind.Str, Span);
+    : ExprNode(VariableValueKind.Str, Span, Above(Segments));
 
 public sealed record BuiltinMethodCallExpr(
     BuiltinMethodSpec Method,
     ImmutableArray<ExprNode?> Arguments,
     SourceSpan Span,
     VariableValueKind? ReturnKindOverride = null)
-    : ExprNode(ReturnKindOverride ?? Method.ReturnKind, Span);
+    : ExprNode(ReturnKindOverride ?? Method.ReturnKind, Span, Above(Arguments));
 
 /// <summary>A use of a declared <c>#HPR_FUNC</c> or <c>#HPR_FUNCS</c> inside an expression.</summary>
 public sealed record ExtensionCallExpr(
     ExtensionDeclaration Declaration,
     ImmutableArray<ExprNode?> Arguments,
     SourceSpan Span)
-    : ExprNode(Declaration.Signature.ReturnKind == ExtensionValueKind.Str ? VariableValueKind.Str : VariableValueKind.Int, Span);
+    : ExprNode(Declaration.Signature.ReturnKind == ExtensionValueKind.Str ? VariableValueKind.Str : VariableValueKind.Int, Span, Above(Arguments));
 
 public sealed record UserMethodCallExpr(
     string FunctionName,
@@ -136,7 +170,23 @@ public sealed record UserMethodCallExpr(
     VariableValueKind ReturnKind,
     ImmutableArray<ExprNode?> Arguments,
     SourceSpan Span)
-    : ExprNode(ReturnKind, Span);
+    : ExprNode(ReturnKind, Span, Above(Arguments));
+
+/// <summary>
+/// The tail of a long chain of left-associative operators. <see cref="First"/> is evaluated, then every step
+/// takes the value so far, written as <see cref="ChainValueExpr"/>, as its left operand. A long line of script
+/// is then a list and not a tree as deep as the line is long.
+/// </summary>
+public sealed record ChainExpr(
+    ExprNode First,
+    List<BinaryExpr> Steps,
+    int TallestPart,
+    VariableValueKind ValueKind,
+    SourceSpan Span)
+    : ExprNode(ValueKind, Span, TallestPart + 1);
+
+public sealed record ChainValueExpr(VariableValueKind ValueKind, SourceSpan Span)
+    : ExprNode(ValueKind, Span);
 
 public enum CaseMatchKind : byte
 {
@@ -177,6 +227,11 @@ public sealed class ResolvedVariable
     /// that is not known at compile time.
     /// </summary>
     public bool IsSetByGame { get; init; }
+
+    /// <summary>Where a <c>#DIM</c> declares it, for errors about the declaration; unset for built-in variables.</summary>
+    public SourceSpan DeclaredAt { get; init; }
+
+    public string? DeclaredIn { get; init; }
 
     /// <summary>One of the engine's own variables, not one that the game declared.</summary>
     public bool IsEngineBuiltin { get; init; }

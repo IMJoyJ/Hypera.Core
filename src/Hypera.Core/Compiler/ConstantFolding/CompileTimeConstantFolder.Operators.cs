@@ -149,6 +149,11 @@ public sealed partial class CompileTimeConstantFolder
             switch (binary.Operator)
             {
                 case OperatorKind.Plus:
+                    if (!_symbols.MayFold((long)ls.Value.Length + rs.Value.Length))
+                    {
+                        return ConstantFoldResult.Fail(binary.Span, TextTooLong);
+                    }
+
                     return ConstantFoldResult.FromLiteral(new StrLiteralExpr(string.Concat(ls.Value, rs.Value), binary.Span));
                 case OperatorKind.Equal:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(string.Equals(ls.Value, rs.Value, StringComparison.Ordinal) ? 1L : 0L, binary.Span));
@@ -176,8 +181,8 @@ public sealed partial class CompileTimeConstantFolder
                 return ConstantFoldResult.FromLiteral(new StrLiteralExpr(string.Empty, binary.Span));
             }
 
-            if (mulCount.Value > MaxRepeatedStringLength
-                || (long)mulStr.Value.Length * mulCount.Value > MaxRepeatedStringLength)
+            if (mulCount.Value > CompileLimits.MaxFoldedStringLength
+                || !_symbols.MayFold(mulStr.Value.Length * mulCount.Value))
             {
                 return ConstantFoldResult.Fail(binary.Span, "repeated string constant exceeds maximum allowed length");
             }
@@ -236,6 +241,11 @@ public sealed partial class CompileTimeConstantFolder
 
         foreach (CompiledFormSegment seg in strForm.Segments)
         {
+            if (sb.Length > CompileLimits.MaxFoldedStringLength)
+            {
+                return ConstantFoldResult.Fail(strForm.Span, TextTooLong);
+            }
+
             switch (seg)
             {
                 case LiteralFormSegment lit:
@@ -281,6 +291,11 @@ public sealed partial class CompileTimeConstantFolder
                             return RefuseGameValue(valSeg.Width.Span, GameSetting, "FORM width");
                         }
 
+                        if (widthInt.Value > CompileLimits.MaxFoldedStringLength)
+                        {
+                            return ConstantFoldResult.Fail(valSeg.Width.Span, TextTooLong);
+                        }
+
                         AppendFormattedWidth(sb, rawText, widthInt.Value, valSeg.LeftAlign, codePage);
                     }
 
@@ -323,7 +338,9 @@ public sealed partial class CompileTimeConstantFolder
             }
         }
 
-        return ConstantFoldResult.FromLiteral(new StrLiteralExpr(sb.ToString(), strForm.Span));
+        return _symbols.MayFold(sb.Length)
+            ? ConstantFoldResult.FromLiteral(new StrLiteralExpr(sb.ToString(), strForm.Span))
+            : ConstantFoldResult.Fail(strForm.Span, TextTooLong);
     }
 
     private static void AppendFormattedWidth(StringBuilder sb, string rawText, long width, bool leftAlign, int codePage)

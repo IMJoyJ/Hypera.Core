@@ -153,7 +153,11 @@ public sealed record VariableSlotDescriptor(
     bool IsConst = false,
     ImmutableArray<long> DefaultIntValues = default,
     ImmutableArray<string> DefaultStrValues = default,
-    bool IsGameDefined = false);
+    bool IsGameDefined = false)
+{
+    /// <summary>Set by the linker for a plugin's variable; <see langword="null"/> for the game's and the engine's.</summary>
+    internal Plugins.PluginUnit? Owner { get; init; }
+}
 
 /// <summary>
 /// Properties of a compiled function that matter to plugins.
@@ -194,6 +198,9 @@ public sealed record FunctionDescriptor(
     public int ArgsSlotId { get; init; } = -1;
     public int ArgfSlotId { get; init; } = -1;
     public FunctionAttributes Attributes { get; init; }
+
+    /// <summary>Set by the linker for a plugin's function; <see langword="null"/> for the module's own code.</summary>
+    internal Runtime.CodeSegment? Segment { get; init; }
 }
 
 public readonly record struct EventHandlerEntry(
@@ -233,6 +240,26 @@ public sealed class BytecodeModule
     private Dictionary<string, EventFunctionGroup>? _eventGroupMap;
     private Runtime.SharedFunctionBindingPlan?[]? _sharedFunctionPlans;
     private Lazy<string>? _gameFingerprint;
+    private Runtime.CodeSegment? _ownCode;
+
+    /// <summary>Set when the module holds a game together with plugins. Such a module exists only in memory.</summary>
+    internal Plugins.LinkedPlugins? Linked { get; init; }
+
+    /// <summary>The game without plugins: this module itself when nothing is linked.</summary>
+    internal BytecodeModule GameModule => Linked?.Game ?? this;
+
+    /// <summary>The module's own code, which in a linked module is the game's.</summary>
+    internal Runtime.CodeSegment OwnCode => _ownCode ?? LazyInitializer.EnsureInitialized(
+        ref _ownCode,
+        () => new Runtime.CodeSegment(
+            null,
+            Instructions,
+            IntConstants,
+            StringConstants,
+            DenseIntJumpTables,
+            SparseIntJumpTables,
+            StringJumpTables,
+            SourceMap));
 
     public required BytecodeModuleHeader Header { get; init; }
     public BytecodeModuleFlags ModuleFlags { get; init; }
@@ -264,28 +291,35 @@ public sealed class BytecodeModule
     /// from, so that it survives engine updates. A module compiled in memory has no such bytes and is identified
     /// by what this engine would write.
     /// </summary>
-    internal string GameFingerprint => LazyInitializer.EnsureInitialized(
+    internal string GameFingerprint => Linked is { } linked ? linked.Game.GameFingerprint : LazyInitializer.EnsureInitialized(
         ref _gameFingerprint,
         () => new Lazy<string>(() => Persistence.SaveStateGameIdentity.HashSerialized(this))).Value;
 
-    internal void SetGameFingerprint(Lazy<string> fingerprint) => _gameFingerprint = fingerprint;
+    internal void SetGameFingerprint(Lazy<string> fingerprint) => GameModule._gameFingerprint = fingerprint;
 
     public static BytecodeModule Empty { get; } = new()
     {
         Header = BytecodeModuleHeader.Create(0, 0, 0, 0, 0),
     };
 
-    internal int MaxStaticSlotId => GetStaticSlotIndex().MaxSlotId;
+    // A linked module asks the game's indexes first and builds none of its own for the game's part.
 
-    internal bool HasStaticNameIndex => Volatile.Read(ref _staticSlotIndex)?.HasNameToSlot == true;
+    /// <summary>The highest slot number of the game. Plugin slots are numbered apart, see <see cref="Linked"/>.</summary>
+    internal int MaxStaticSlotId => Linked is { } linked ? linked.Game.MaxStaticSlotId : GetStaticSlotIndex().MaxSlotId;
 
-    internal IReadOnlyCollection<string> StaticVariableNames => GetStaticSlotIndex().GetNameToSlot(this).Keys;
+    internal bool HasStaticNameIndex => Volatile.Read(ref GameModule._staticSlotIndex)?.HasNameToSlot == true;
 
-    internal VariableSlotDescriptor? TryGetStaticDescriptor(int slotId) =>
-        GetStaticSlotIndex().TryGetBySlotId(this, slotId);
+    internal IReadOnlyCollection<string> StaticVariableNames => Linked is { } linked
+        ? [.. linked.Game.StaticVariableNames, .. linked.SlotsByName.Keys]
+        : GetStaticSlotIndex().GetNameToSlot(this).Keys;
 
-    internal bool TryResolveStaticSlotId(string name, out int slotId) =>
-        GetStaticSlotIndex().GetNameToSlot(this).TryGetValue(name, out slotId);
+    internal VariableSlotDescriptor? TryGetStaticDescriptor(int slotId) => Linked is { } linked
+        ? slotId >= Plugins.LinkedPlugins.FirstPluginSlot ? linked.TryGetDescriptor(slotId) : linked.Game.TryGetStaticDescriptor(slotId)
+        : GetStaticSlotIndex().TryGetBySlotId(this, slotId);
+
+    internal bool TryResolveStaticSlotId(string name, out int slotId) => Linked is { } linked
+        ? linked.Game.TryResolveStaticSlotId(name, out slotId) || linked.SlotsByName.TryGetValue(name, out slotId)
+        : GetStaticSlotIndex().GetNameToSlot(this).TryGetValue(name, out slotId);
 
     internal bool TryGetFunctionById(int functionId, out FunctionDescriptor? descriptor) =>
         GetFunctionLookupIndex().TryGetById(this, functionId, out descriptor);
@@ -393,6 +427,12 @@ public sealed class BytecodeModule
 
     internal IReadOnlyDictionary<string, int> GetEngineFunctionNameMap()
     {
+        // Only the game's names: a plugin's functions are found through its own map.
+        if (Linked is { } linked)
+        {
+            return linked.Game.GetEngineFunctionNameMap();
+        }
+
         Dictionary<string, int>? map = Volatile.Read(ref _engineFunctionNameMap);
         if (map is not null)
         {
@@ -446,6 +486,11 @@ public sealed class BytecodeModule
 
     internal IReadOnlyDictionary<string, EventFunctionGroup> GetEventGroupMap()
     {
+        if (Linked is { } linked)
+        {
+            return linked.Game.GetEventGroupMap();
+        }
+
         Dictionary<string, EventFunctionGroup>? map = Volatile.Read(ref _eventGroupMap);
         if (map is not null)
         {

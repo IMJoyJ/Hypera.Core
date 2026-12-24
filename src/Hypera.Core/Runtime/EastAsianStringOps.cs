@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -11,6 +12,23 @@ namespace Hypera.Runtime;
 public static class EastAsianStringOps
 {
     private static readonly Encoding Cp932Encoding = InitCodePage(932);
+    // The compatibility forms of half-width U+FF61..U+FF9F and of the kana that take a voiced or semi-voiced
+    // mark, written out because the browser cannot normalize to FormKC.
+    private const string FullWidthKana =
+        "\u3002\u300C\u300D\u3001\u30FB\u30F2\u30A1\u30A3\u30A5\u30A7\u30A9\u30E3\u30E5\u30E7\u30C3\u30FC" +
+        "\u30A2\u30A4\u30A6\u30A8\u30AA\u30AB\u30AD\u30AF\u30B1\u30B3\u30B5\u30B7\u30B9\u30BB\u30BD\u30BF" +
+        "\u30C1\u30C4\u30C6\u30C8\u30CA\u30CB\u30CC\u30CD\u30CE\u30CF\u30D2\u30D5\u30D8\u30DB\u30DE\u30DF" +
+        "\u30E0\u30E1\u30E2\u30E4\u30E6\u30E8\u30E9\u30EA\u30EB\u30EC\u30ED\u30EF\u30F3\u3099\u309A";
+
+    private const string VoicedHalfWidth =
+        "\uFF66\uFF73\uFF76\uFF77\uFF78\uFF79\uFF7A\uFF7B\uFF7C\uFF7D\uFF7E\uFF7F\uFF80\uFF81\uFF82\uFF83\uFF84\uFF8A\uFF8B\uFF8C\uFF8D\uFF8E\uFF9C";
+
+    private const string VoicedFullWidth =
+        "\u30FA\u30F4\u30AC\u30AE\u30B0\u30B2\u30B4\u30B6\u30B8\u30BA\u30BC\u30BE\u30C0\u30C2\u30C5\u30C7\u30C9\u30D0\u30D3\u30D6\u30D9\u30DC\u30F7";
+
+    private const string SemiVoicedHalfWidth = "\uFF8A\uFF8B\uFF8C\uFF8D\uFF8E";
+    private const string SemiVoicedFullWidth = "\u30D1\u30D4\u30D7\u30DA\u30DD";
+
     private static readonly Dictionary<char, string> WideToNarrowKana = BuildWideToNarrowKana();
 
     private static Encoding InitCodePage(int codePage)
@@ -90,9 +108,22 @@ public static class EastAsianStringOps
             }
             else if (c is >= '\uFF61' and <= '\uFF9F')
             {
-                int len = i + 1 < value.Length && value[i + 1] is '\uFF9E' or '\uFF9F' ? 2 : 1;
-                sb.Append(value.AsSpan(i, len).ToString().Normalize(NormalizationForm.FormKC));
-                i += len - 1;
+                char mark = i + 1 < value.Length ? value[i + 1] : '\0';
+                int composed = mark switch
+                {
+                    '\uFF9E' => VoicedHalfWidth.IndexOf(c),
+                    '\uFF9F' => SemiVoicedHalfWidth.IndexOf(c),
+                    _ => -1,
+                };
+                if (composed >= 0)
+                {
+                    sb.Append(mark == '\uFF9E' ? VoicedFullWidth[composed] : SemiVoicedFullWidth[composed]);
+                    i++;
+                }
+                else
+                {
+                    sb.Append(FullWidthKana[c - '\uFF61']);
+                }
             }
             else
             {
@@ -598,7 +629,7 @@ public static class EastAsianStringOps
     {
         if (codePoint <= 0 || codePoint > 0x10FFFF || (codePoint is >= 0xD800 and <= 0xDFFF))
         {
-            throw new ArgumentOutOfRangeException(nameof(codePoint), codePoint, "Invalid Unicode code point.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.invalid_code_point"));
         }
 
         // Control chars barred by Emuera UNICODE except standard whitespace if valid
@@ -626,12 +657,12 @@ public static class EastAsianStringOps
     {
         if (max <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(max), max, "BAR maximum must be positive.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.bar_maximum"));
         }
 
         if (length <= 0 || length >= 100)
         {
-            throw new ArgumentOutOfRangeException(nameof(length), length, "BAR length must be in 1..99.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.bar_length"));
         }
 
         int totalLen = (int)length;
@@ -670,7 +701,7 @@ public static class EastAsianStringOps
     {
         if (radix is not (2 or 8 or 10 or 16))
         {
-            throw new ArgumentOutOfRangeException(nameof(radix), radix, "CONVERT radix must be 2, 8, 10, or 16.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.convert_radix"));
         }
 
         return Convert.ToString(value, (int)radix);
@@ -788,31 +819,19 @@ public static class EastAsianStringOps
     private static Dictionary<char, string> BuildWideToNarrowKana()
     {
         var map = new Dictionary<char, string>(128);
-        for (char hw = '\uFF61'; hw <= '\uFF9F'; hw++)
+        for (int i = 0; i < FullWidthKana.Length; i++)
         {
-            string s = hw.ToString();
-            string norm = s.Normalize(NormalizationForm.FormKC);
-            if (norm.Length == 1)
-            {
-                map[norm[0]] = s;
-            }
+            map[FullWidthKana[i]] = ((char)('\uFF61' + i)).ToString();
         }
 
-        for (char hw = '\uFF66'; hw <= '\uFF9D'; hw++)
+        for (int i = 0; i < VoicedHalfWidth.Length; i++)
         {
-            string dakuten = string.Concat(hw, '\uFF9E');
-            string normD = dakuten.Normalize(NormalizationForm.FormKC);
-            if (normD.Length == 1)
-            {
-                map[normD[0]] = dakuten;
-            }
+            map[VoicedFullWidth[i]] = string.Concat(VoicedHalfWidth[i], '\uFF9E');
+        }
 
-            string handakuten = string.Concat(hw, '\uFF9F');
-            string normH = handakuten.Normalize(NormalizationForm.FormKC);
-            if (normH.Length == 1)
-            {
-                map[normH[0]] = handakuten;
-            }
+        for (int i = 0; i < SemiVoicedHalfWidth.Length; i++)
+        {
+            map[SemiVoicedFullWidth[i]] = string.Concat(SemiVoicedHalfWidth[i], '\uFF9F');
         }
 
         return map;

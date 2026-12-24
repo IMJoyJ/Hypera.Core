@@ -1,5 +1,9 @@
+using Hypera.Persistence;
+using Hypera.Localization;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
+
+using Hypera.Plugins;
 
 namespace Hypera.Runtime;
 
@@ -59,8 +63,17 @@ public sealed partial class VariableStore
         }
 
         ReadOnlySpan<char> prefix = name.AsSpan(0, atIdx);
+        int number = prefix.IndexOf('~');
+        if (number > 0)
+        {
+            prefix = prefix[..number];
+        }
+
         StringComparison prefixCmp = _compilerOptions.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        FunctionStaticDefaultSizes defaults = _module?.DefaultFunctionStaticSizes ?? FunctionStaticDefaultSizes.Default;
+        PluginUnit? owner = _module?.Linked?.OwnerOfFunctionStatic(name);
+        FunctionStaticDefaultSizes defaults = owner?.Package.Module.DefaultFunctionStaticSizes
+            ?? _module?.DefaultFunctionStaticSizes
+            ?? FunctionStaticDefaultSizes.Default;
 
         if (prefix.Equals("LOCAL", prefixCmp))
         {
@@ -102,7 +115,7 @@ public sealed partial class VariableStore
             return false;
         }
 
-        if (_module is not null)
+        if (_module is not null && owner is null)
         {
             string funcName = name[(atIdx + 1)..];
             if (!_module.FunctionExists(funcName))
@@ -220,7 +233,7 @@ public sealed partial class VariableStore
 
     public VariableSlotStorage GetSlotOrThrow(int slotId) =>
         TryGetSlot(slotId)
-        ?? throw new KeyNotFoundException($"Unknown variable slot ID {slotId}.");
+        ?? throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable_slot", slotId));
 
     internal int GetSlotDimension0(int slotId)
     {
@@ -269,8 +282,73 @@ public sealed partial class VariableStore
         }
     }
 
+    /// <summary>The floors with the numbers of this game: what it declares and can therefore save.</summary>
+    internal SaveArrayLimits MeasureArrays(SaveArrayLimits floors)
+    {
+        long largest = 0;
+        long globals = 0;
+        long character = 0;
+        var counted = new HashSet<int>();
+
+        void Global(int slotId, long length)
+        {
+            if (counted.Add(slotId))
+            {
+                largest = Math.Max(largest, length);
+                globals += length;
+            }
+        }
+
+        foreach (VariableSlotStorage slot in EnumerateMaterializedSlots())
+        {
+            if (!slot.IsCharaData)
+            {
+                Global(slot.SlotId, slot.TotalLength);
+            }
+        }
+
+        // A variable that no code has touched has no storage yet.
+        foreach (VariableSlotDescriptor declared in _module?.StaticVariables ?? [])
+        {
+            if (!declared.IsCharaData && declared.Scope != VariableScopeKind.CharacterDim)
+            {
+                long length = 1;
+                foreach (int dimension in declared.Dimensions)
+                {
+                    length *= Math.Max(1, dimension);
+                }
+
+                Global(declared.SlotId, length);
+            }
+        }
+
+        foreach (CharacterSlotSchema schema in Characters.IntSlotSchemas.Concat(Characters.StrSlotSchemas))
+        {
+            largest = Math.Max(largest, schema.TotalLength);
+            character += schema.TotalLength;
+        }
+
+        return floors with { LargestArray = largest, GlobalElements = globals, CharacterElements = character };
+    }
+
+    /// <summary>Whether SAVEGLOBAL writes the variable and LOADGLOBAL sets it.</summary>
+    internal bool IsSavedGlobal(VariableSlotStorage slot) =>
+        slot.IsGlobal && (slot.IsSavedata || slot.SlotId == GlobalSlotId || slot.SlotId == GlobalsSlotId);
+
     internal IEnumerable<VariableSlotStorage> EnumerateSaveableSlots(bool wantGlobal)
     {
+        // A variable that no code has touched has no storage yet and is part of global.sav all the same.
+        if (wantGlobal && _module is { } module)
+        {
+            foreach (VariableSlotDescriptor declared in module.StaticVariables)
+            {
+                if (declared.IsGlobal && declared.IsSavedata)
+                {
+                    TryGetSlot(declared.SlotId);
+                }
+            }
+        }
+
         foreach (VariableSlotStorage slot in EnumerateMaterializedSlots())
         {
             if (slot.IsConst || slot.IsCharaData || slot.CalcKind != BuiltinCalcKind.None)
@@ -278,7 +356,7 @@ public sealed partial class VariableStore
                 continue;
             }
 
-            bool include = wantGlobal ? slot.IsGlobal : (!slot.IsGlobal && slot.IsSavedata);
+            bool include = wantGlobal ? IsSavedGlobal(slot) : (!slot.IsGlobal && slot.IsSavedata);
             if (!include)
             {
                 continue;
@@ -286,7 +364,9 @@ public sealed partial class VariableStore
 
             // Always persist slots that have non-zero data OR non-zero system/initial defaults
             // (e.g. TARGET=1, ASSI=-1, PBAND, EJAC) so explicitly zeroed values survive save/load.
-            if (slot.FindLastNonDefaultIndex() >= 0 ||
+            // LOADGLOBAL changes only what the file holds, so zeros are written to it too.
+            if (wantGlobal ||
+                slot.FindLastNonDefaultIndex() >= 0 ||
                 slot.InitialIntValues is { Length: > 0 } ||
                 slot.InitialStrValues is { Length: > 0 } ||
                 slot.SlotId == TargetSlotId ||
@@ -313,7 +393,7 @@ public sealed partial class VariableStore
 
         if (slot.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{slot.Name}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", slot.Name));
         }
 
         if (slot.CalcKind != BuiltinCalcKind.None)
@@ -342,12 +422,12 @@ public sealed partial class VariableStore
 
         if (slot.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{slot.Name}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", slot.Name));
         }
 
         if (slot.IsConst || slot.IsReadOnly)
         {
-            throw new InvalidOperationException($"Cannot assign to read-only/constant variable '{slot.Name}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", slot.Name));
         }
 
         if (slot.CalcKind != BuiltinCalcKind.None)
@@ -376,7 +456,7 @@ public sealed partial class VariableStore
 
         if (slot.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{slot.Name}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", slot.Name));
         }
 
         if (slot.CalcKind != BuiltinCalcKind.None)
@@ -405,7 +485,7 @@ public sealed partial class VariableStore
 
         if (slot.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{slot.Name}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", slot.Name));
         }
 
         if (slot.CalcKind == BuiltinCalcKind.WindowTitle)
@@ -416,7 +496,7 @@ public sealed partial class VariableStore
 
         if (slot.IsConst || slot.IsReadOnly)
         {
-            throw new InvalidOperationException($"Cannot assign to read-only/constant variable '{slot.Name}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", slot.Name));
         }
 
         if (slot.CalcKind != BuiltinCalcKind.None)
@@ -438,13 +518,13 @@ public sealed partial class VariableStore
     public long GetInt(string name, params ReadOnlySpan<long> indices) =>
         TryResolveSlot(name, out int slotId)
             ? GetInt(slotId, indices)
-            : throw new KeyNotFoundException($"Unknown variable '{name}'.");
+            : throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", name));
 
     public void SetInt(string name, long value, params ReadOnlySpan<long> indices)
     {
         if (!TryResolveSlot(name, out int slotId))
         {
-            throw new KeyNotFoundException($"Unknown variable '{name}'.");
+            throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", name));
         }
 
         SetInt(slotId, value, indices);
@@ -453,13 +533,13 @@ public sealed partial class VariableStore
     public string GetStr(string name, params ReadOnlySpan<long> indices) =>
         TryResolveSlot(name, out int slotId)
             ? GetStr(slotId, indices)
-            : throw new KeyNotFoundException($"Unknown variable '{name}'.");
+            : throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", name));
 
     public void SetStr(string name, string value, params ReadOnlySpan<long> indices)
     {
         if (!TryResolveSlot(name, out int slotId))
         {
-            throw new KeyNotFoundException($"Unknown variable '{name}'.");
+            throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", name));
         }
 
         SetStr(slotId, value, indices);

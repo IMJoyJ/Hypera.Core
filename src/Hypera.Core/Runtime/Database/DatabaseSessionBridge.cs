@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime.Database;
@@ -122,7 +123,7 @@ public sealed class DatabaseSessionBridge : IDisposable
             DefaultConnectionAlias,
             commandText,
             ReadOnlySpan<object?>.Empty)
-            ?? throw new InvalidOperationException("Database backend returned a null reader from ExecuteReader().");
+            ?? throw new InvalidOperationException(EngineText.Of("diag.runtime.database_no_reader"));
 
         _readers[readerId] = new ManagedReader(DefaultConnectionAlias, reader, legacyZeroMeansHasRow: true);
         return 0L;
@@ -139,7 +140,7 @@ public sealed class DatabaseSessionBridge : IDisposable
 
         string alias = dbName ?? DefaultConnectionAlias;
         IDatabaseReader reader = _backend.ExecuteReader(alias, commandText, parameters)
-            ?? throw new InvalidOperationException("Database backend returned a null reader from ExecuteReader().");
+            ?? throw new InvalidOperationException(EngineText.Of("diag.runtime.database_no_reader"));
 
         while (_readers.ContainsKey(_nextReaderId))
         {
@@ -255,7 +256,7 @@ public sealed class DatabaseSessionBridge : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(targetName) || targetName.IndexOf('\0') >= 0)
         {
-            throw new ArgumentException("Database target name cannot be empty or contain null characters.", nameof(targetName));
+            throw new ArgumentException(EngineText.Of("diag.runtime.database_target_name"));
         }
 
         using Stream xmlStream = DatabaseXmlMapHelper.OpenXmlStream(_fileSystem, _writableStorage, xmlPath);

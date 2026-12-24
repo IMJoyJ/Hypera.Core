@@ -722,6 +722,11 @@ public sealed partial class ErbProjectCompiler
 
                 case BuiltinInstructionKind.NOSKIP:
                 {
+                    if (IsBlockTooDeep(_noSkipSavedRegStack.Count, lineSpan))
+                    {
+                        return;
+                    }
+
                     ushort saveReg = _emitter.AllocateIntReg();
                     BuiltinMethodSpec isSkip = BuiltinMethodCatalog.ByKind[BuiltinMethodKind.ISSKIP];
                     _emitter.EmitIntExprInto(new BuiltinMethodCallExpr(isSkip, [], lineSpan), saveReg);

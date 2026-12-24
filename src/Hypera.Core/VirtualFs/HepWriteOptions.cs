@@ -91,7 +91,7 @@ public sealed record HepWriteOptions
     public long? GameCode { get; init; }
 
     /// <summary>
-    /// Optional explicit UTC build timestamp for deterministic archive generation.
+    /// UTC build time to record. Without one the package records none.
     /// </summary>
     public DateTimeOffset? BuiltAtUtc { get; init; }
 

@@ -1,0 +1,3 @@
+# Samples hold packages and save files, which are ignored elsewhere.
+!*
+!*/

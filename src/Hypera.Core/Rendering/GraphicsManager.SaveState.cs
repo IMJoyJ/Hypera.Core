@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Persistence;
 using SkiaSharp;
 
@@ -198,7 +199,7 @@ public sealed partial class GraphicsManager
             IReadOnlyList<DecodedImageFrame> frames = ImageCodecDecoder.DecodeFrames(ms);
             if (frames.Count == 0)
             {
-                throw new InvalidDataException($"Failed to decode PNG payload for graphics surface {entry.Id}.");
+                throw new InvalidDataException(EngineText.Of("diag.runtime.surface_png_damaged", entry.Id));
             }
 
             SKBitmap chosen = frames[0].Bitmap;

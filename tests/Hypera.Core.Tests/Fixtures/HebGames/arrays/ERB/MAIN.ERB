@@ -1,0 +1,63 @@
+﻿@SYSTEM_TITLE
+#DIM I
+#DIM J
+#DIMS DYNAMIC A
+#DIMS DYNAMIC B
+ADDVOIDCHARA
+I = 1
+J = 2
+CUBE:I:J:1 = I + J
+LINE:I = x
+GRID:I:J = y
+BOX:1:0:I = z
+SHEET:0:I:J = 9
+ROW:0:J = 4
+NAMES:0:I = n
+NOTE:0:0 = memo
+PRINTFORML {CUBE:I:J:1} %LINE:I%%GRID:I:J%%BOX:1:0:I% {SHEET:0:I:J} {ROW:0:J} %NAMES:0:I% %NOTE:0:0%
+A = abc
+B = abd
+PRINTFORML {A == B} {A != B} {A < B} {A <= B} {A > B} {A >= B} %A + B%
+PRINTFORML {I == J} {I != J} {I < J} {I <= J} {I > J} {I >= J} {I && J} {!I} {-I} {I - J} {I * J} {J / I} {J >> 1}
+IF I == 1
+    PRINTL one
+ENDIF
+SIF I < 5
+    PRINTL small
+FOR I, 0, 4
+    SELECTCASE LINE:I
+        CASE "x"
+            PRINTL is x
+        CASE "a", "b", "c", "d", "e", "f"
+            PRINTL letter
+        CASEELSE
+            PRINTFORML other {I}
+    ENDSELECT
+NEXT
+CALL FILL(LINE:0)
+PRINTFORML %LINE:0% {TOTAL(CUBE)}
+CALL REFS(LINE)
+I = RAND:1 + 1
+JUMPFORM TAIL_{I}
+
+@FILL(S)
+#DIMS REF S
+S = filled
+
+@REFS(S)
+#DIMS REF S, 0
+S:1 = %S:0%!
+PRINTFORML %S:1%
+
+@TOTAL(C)
+#FUNCTION
+#DIM REF C, 0, 0, 0
+RETURNF C:1:2:1
+
+@TAIL_1
+TRYJUMPFORM TAIL_{2}
+PRINTL after
+
+@TAIL_2
+PRINTL tail
+QUIT

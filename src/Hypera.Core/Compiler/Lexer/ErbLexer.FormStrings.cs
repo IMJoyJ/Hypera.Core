@@ -17,6 +17,44 @@ public sealed partial class ErbLexer
         int baseColumn,
         DiagnosticBag diagnostics)
     {
+        if (!Nesting.IsOutermost)
+        {
+            Nesting.Enter(Nesting.Call);
+            ImmutableArray<RawFormPart> nested = ScanFormParts(text, ref pos, terminator, trimOuterSpaces, fileId, filePath, lineNo, baseColumn, diagnostics);
+            Nesting.Exit(Nesting.Call);
+            return nested;
+        }
+
+        int start = pos;
+        try
+        {
+            BeginLine();
+            Nesting.Enter(Nesting.Operator);
+            return ScanFormParts(text, ref pos, terminator, trimOuterSpaces, fileId, filePath, lineNo, baseColumn, diagnostics);
+        }
+        catch (LineLimitException limit)
+        {
+            ReportLineLimit(limit, MakeSpan(fileId, lineNo, baseColumn, start, 1), filePath, diagnostics);
+            pos = text.Length;
+            return [];
+        }
+        finally
+        {
+            Nesting.Reset();
+        }
+    }
+
+    private ImmutableArray<RawFormPart> ScanFormParts(
+        string text,
+        ref int pos,
+        FormTerminator terminator,
+        bool trimOuterSpaces,
+        int fileId,
+        string? filePath,
+        int lineNo,
+        int baseColumn,
+        DiagnosticBag diagnostics)
+    {
         var parts = new List<RawFormPart>();
         var literal = new StringBuilder();
         int literalStart = pos;

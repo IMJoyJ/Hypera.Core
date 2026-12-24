@@ -45,7 +45,8 @@ internal sealed partial class FunctionBytecodeEmitter
                 when concat.Left.ValueKind == VariableValueKind.Str
                     && concat.Right.ValueKind == VariableValueKind.Str
                     && TryGetStaticStrConst(concat.Left, out string leftText)
-                    && TryGetStaticStrConst(concat.Right, out string rightText):
+                    && TryGetStaticStrConst(concat.Right, out string rightText)
+                    && _module.Symbols.MayFold((long)leftText.Length + rightText.Length):
                 text = string.Concat(leftText, rightText);
                 return true;
 
@@ -394,34 +395,20 @@ internal sealed partial class FunctionBytecodeEmitter
                 return;
 
             case TernaryExpr tern:
+                EmitTernaryInto(tern, dstReg, isStr: false);
+                return;
+
+            case ChainExpr chain:
+                EmitChainInto(chain, dstReg);
+                return;
+
+            case ChainValueExpr:
+                if (dstReg != _chainValueReg)
                 {
-                    if (IsOptimized)
-                    {
-                        var falseJumps = new List<int>(2);
-                        EmitBranchIfFalse(tern.Condition, falseJumps);
-
-                        EmitIntExprInto(tern.TrueExpr, dstReg);
-                        int jmpEndOpt = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
-
-                        PatchJumpList(falseJumps, _module.CurrentPc);
-                        EmitIntExprInto(tern.FalseExpr, dstReg);
-                        _module.PatchImmediate(jmpEndOpt, _module.CurrentPc);
-                        return;
-                    }
-
-                    var mark = MarkTempRegs();
-                    ushort condReg = EmitExprToIntReg(tern.Condition);
-                    int jmpFalse = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
-                    ReleaseTempRegs(mark);
-
-                    EmitIntExprInto(tern.TrueExpr, dstReg);
-                    int jmpEnd = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
-
-                    _module.PatchImmediate(jmpFalse, _module.CurrentPc);
-                    EmitIntExprInto(tern.FalseExpr, dstReg);
-                    _module.PatchImmediate(jmpEnd, _module.CurrentPc);
-                    return;
+                    _module.Emit(Instruction.Reg2(OpCode.MoveInt, dstReg, _chainValueReg));
                 }
+
+                return;
 
             case VariableAccessExpr va:
                 EmitVariableLoadInt(va, dstReg);
@@ -509,7 +496,8 @@ internal sealed partial class FunctionBytecodeEmitter
                     {
                         if (TryGetStaticStrConst(concat.Left, out string leftConst))
                         {
-                            if (TryGetStaticStrConst(concat.Right, out string rightConst))
+                            if (TryGetStaticStrConst(concat.Right, out string rightConst)
+                                && _module.Symbols.MayFold((long)leftConst.Length + rightConst.Length))
                             {
                                 EmitLoadStrLiteral(dstReg, string.Concat(leftConst, rightConst));
                                 return;
@@ -562,34 +550,20 @@ internal sealed partial class FunctionBytecodeEmitter
                 }
 
             case TernaryExpr tern:
+                EmitTernaryInto(tern, dstReg, isStr: true);
+                return;
+
+            case ChainExpr chain:
+                EmitChainInto(chain, dstReg);
+                return;
+
+            case ChainValueExpr:
+                if (dstReg != _chainValueReg)
                 {
-                    if (IsOptimized)
-                    {
-                        var falseJumps = new List<int>(2);
-                        EmitBranchIfFalse(tern.Condition, falseJumps);
-
-                        EmitStrExprInto(tern.TrueExpr, dstReg);
-                        int jmpEndOpt = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
-
-                        PatchJumpList(falseJumps, _module.CurrentPc);
-                        EmitStrExprInto(tern.FalseExpr, dstReg);
-                        _module.PatchImmediate(jmpEndOpt, _module.CurrentPc);
-                        return;
-                    }
-
-                    var mark = MarkTempRegs();
-                    ushort condReg = EmitExprToIntReg(tern.Condition);
-                    int jmpFalse = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
-                    ReleaseTempRegs(mark);
-
-                    EmitStrExprInto(tern.TrueExpr, dstReg);
-                    int jmpEnd = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
-
-                    _module.PatchImmediate(jmpFalse, _module.CurrentPc);
-                    EmitStrExprInto(tern.FalseExpr, dstReg);
-                    _module.PatchImmediate(jmpEnd, _module.CurrentPc);
-                    return;
+                    _module.Emit(Instruction.Reg2(OpCode.MoveStr, dstReg, _chainValueReg));
                 }
+
+                return;
 
             case VariableAccessExpr va:
                 EmitVariableLoadStr(va, dstReg);
@@ -624,6 +598,82 @@ internal sealed partial class FunctionBytecodeEmitter
             default:
                 EmitLoadStrLiteral(dstReg, string.Empty);
                 return;
+        }
+    }
+
+    /// <summary>The register that holds the value so far of the chain being emitted.</summary>
+    private ushort _chainValueReg;
+
+    private void EmitChainInto(ChainExpr chain, ushort dstReg)
+    {
+        var mark = MarkTempRegs();
+        ushort outer = _chainValueReg;
+        bool isStr = chain.First.ValueKind == VariableValueKind.Str;
+        ushort value = isStr ? EmitExprToStrReg(chain.First) : EmitExprToIntReg(chain.First);
+        foreach (BinaryExpr step in chain.Steps)
+        {
+            _chainValueReg = value;
+            bool stepIsStr = step.ValueKind == VariableValueKind.Str;
+            ushort next = stepIsStr == isStr ? value : stepIsStr ? AllocateStrReg() : AllocateIntReg();
+            var stepMark = MarkTempRegs();
+            if (stepIsStr)
+            {
+                EmitStrExprInto(step, next);
+            }
+            else
+            {
+                EmitIntExprInto(step, next);
+            }
+
+            ReleaseTempRegs(stepMark);
+            value = next;
+            isStr = stepIsStr;
+        }
+
+        _chainValueReg = outer;
+        _module.Emit(Instruction.Reg2(isStr ? OpCode.MoveStr : OpCode.MoveInt, dstReg, value));
+        ReleaseTempRegs(mark);
+    }
+
+    /// <summary>A chain of <c>a ? b # c ? d # e</c> is one loop here, however long it is.</summary>
+    private void EmitTernaryInto(TernaryExpr tern, ushort dstReg, bool isStr)
+    {
+        var ends = new List<int>(1);
+        ExprNode rest = tern;
+        while (rest is TernaryExpr arm)
+        {
+            var falseJumps = new List<int>(2);
+            if (IsOptimized)
+            {
+                EmitBranchIfFalse(arm.Condition, falseJumps);
+            }
+            else
+            {
+                var mark = MarkTempRegs();
+                ushort condReg = EmitExprToIntReg(arm.Condition);
+                falseJumps.Add(_module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0)));
+                ReleaseTempRegs(mark);
+            }
+
+            EmitValueInto(arm.TrueExpr, dstReg, isStr);
+            ends.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));
+            PatchJumpList(falseJumps, _module.CurrentPc);
+            rest = arm.FalseExpr;
+        }
+
+        EmitValueInto(rest, dstReg, isStr);
+        PatchJumpList(ends, _module.CurrentPc);
+    }
+
+    private void EmitValueInto(ExprNode expr, ushort dstReg, bool isStr)
+    {
+        if (isStr)
+        {
+            EmitStrExprInto(expr, dstReg);
+        }
+        else
+        {
+            EmitIntExprInto(expr, dstReg);
         }
     }
 
@@ -1102,6 +1152,24 @@ internal sealed partial class FunctionBytecodeEmitter
         out string suffix)
     {
         valueExpr = null;
+        prefix = string.Empty;
+        suffix = string.Empty;
+        long length = 0;
+        foreach (CompiledFormSegment segment in form.Segments)
+        {
+            length += segment switch
+            {
+                LiteralFormSegment literal => literal.Text.Length,
+                ValueFormSegment { Width: null, Value: StrLiteralExpr text } => text.Value.Length,
+                _ => 0,
+            };
+        }
+
+        if (!_module.Symbols.MayFold(length))
+        {
+            return false;
+        }
+
         string? singlePrefix = null;
         StringBuilder? prefixBuilder = null;
         string? singleSuffix = null;

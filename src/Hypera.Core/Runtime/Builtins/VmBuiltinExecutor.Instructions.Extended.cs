@@ -245,7 +245,7 @@ internal static partial class VmBuiltinExecutor
             case BuiltinInstructionKind.REMOVEBGIMAGE:
                 if (w.HasArg(0))
                 {
-                    engine.ConsoleBuffer.RemoveBackgroundImage(w.GetStr(0));
+                    engine.RemoveBackground(w.GetStr(0));
                 }
 
                 return null;

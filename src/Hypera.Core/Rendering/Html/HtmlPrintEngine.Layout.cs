@@ -17,7 +17,24 @@ public static partial class HtmlPrintEngine
         GlyphMeasurer measurer,
         SpriteRegistry? sprites = null,
         bool noWrapOverride = false,
-        int structuralDepth = 0)
+        int structuralDepth = 0) =>
+        ParseToLines([], html, logicalLineId, maxWidth, buttonGeneration, baseStyle, measurer, sprites, noWrapOverride, structuralDepth);
+
+    /// <summary>
+    /// As the public overload, with the text effects that apply to stretches of <paramref name="html"/> where no
+    /// <c>&lt;font&gt;</c> says otherwise. They are kept beside the markup, so no text of a game can look like one.
+    /// </summary>
+    internal static IReadOnlyList<ConsoleLine> ParseToLines(
+        IReadOnlyList<HtmlEffectSpan> effects,
+        string html,
+        long logicalLineId,
+        int maxWidth,
+        long buttonGeneration,
+        HtmlParseStyle baseStyle,
+        GlyphMeasurer measurer,
+        SpriteRegistry? sprites,
+        bool noWrapOverride,
+        int structuralDepth)
     {
         ArgumentNullException.ThrowIfNull(measurer);
         html ??= string.Empty;
@@ -25,8 +42,9 @@ public static partial class HtmlPrintEngine
         var fontStack = new Stack<(string Family, uint Color, uint FocusColor, EffectOverride Effect)>();
         fontStack.Push((baseStyle.FontFamily, baseStyle.ForeColorRgba, baseStyle.FocusColorRgba, default));
 
-        // What the text gets where no <font> says otherwise; effect markers change it.
-        var ambient = new TextEffect(baseStyle.OutlineColorRgba, baseStyle.OutlineWidth, baseStyle.BackgroundRgba);
+        // What the text gets where no <font> says otherwise; the spans change it.
+        var baseEffect = new TextEffect(baseStyle.OutlineColorRgba, baseStyle.OutlineWidth, baseStyle.BackgroundRgba);
+        TextEffect ambient = baseEffect;
 
         (string Family, uint Color, uint FocusColor, TextEffect Effect) ActiveFont()
         {
@@ -79,7 +97,7 @@ public static partial class HtmlPrintEngine
                 IsLogicalLine: firstPhysicalLine,
                 Alignment: alignment,
                 NoWrap: noWrap || lineHadNoWrap,
-                RawHtml: firstPhysicalLine ? StripEffectMarkers(html) : string.Empty,
+                RawHtml: firstPhysicalLine ? html : string.Empty,
                 PlainText: currentPlain.ToString(),
                 ContentWidth: contentW,
                 LineHeight: effectiveLineHeight,
@@ -104,12 +122,25 @@ public static partial class HtmlPrintEngine
         }
 
         string[] tokens = TagSplit(html);
+        if (effects.Count > 0)
+        {
+            tokens = SplitAtSpans(tokens, effects);
+        }
+
+        int offset = 0;
         for (int t = 0; t < tokens.Length; t++)
         {
             string token = tokens[t];
             if (token.Length == 0)
             {
                 continue;
+            }
+
+            if (effects.Count > 0)
+            {
+                // A tag takes what is in force where it is completed, text what is in force where it starts.
+                ambient = EffectAt(effects, IsTag(token) ? offset + token.Length - 1 : offset, baseEffect);
+                offset += token.Length;
             }
 
             if (token[0] == '<' && token[^1] == '>')
@@ -124,10 +155,6 @@ public static partial class HtmlPrintEngine
 
                 switch (lower)
                 {
-                    case "\u0001":
-                        ambient = ReadTextEffect(attrs, default).Over(default);
-                        break;
-
                     case "p":
                         if (!isClosing && attrs.TryGetValue("align", out string? alignVal))
                         {
@@ -301,16 +328,19 @@ public static partial class HtmlPrintEngine
                         if (!isClosing)
                         {
                             string innerHtml = CollectDivInnerHtml(tokens, ref t);
+                            IReadOnlyList<HtmlEffectSpan> innerEffects = effects.Count > 0 ? Shift(effects, offset) : effects;
                             if (structuralDepth < MaxStructuralNestingDepth)
                             {
                                 ConsoleRenderPart divPart = BuildDivPart(
                                     attrs,
                                     innerHtml,
+                                    innerEffects,
                                     cursorX,
                                     logicalLineId,
                                     buttonGeneration,
                                     baseStyle,
-                                    ActiveFont(),
+                                    // Inside the div the spans say what is in force, not the ambient effect out here.
+                                    ActiveFont() with { Effect = fontStack.Peek().Effect.Over(baseEffect) },
                                     measurer,
                                     sprites,
                                     structuralDepth + 1,
@@ -319,15 +349,8 @@ public static partial class HtmlPrintEngine
                                 currentParts.Add(divPart);
                             }
 
-                            // The div's content took its effect markers with it; the text after the div
-                            // still follows the last of them.
-                            int marker = innerHtml.LastIndexOf(EffectMarkerPrefix, StringComparison.Ordinal);
-                            if (marker >= 0)
-                            {
-                                string last = innerHtml[marker..(innerHtml.IndexOf('>', marker) + 1)];
-                                ParseTagHeader(last, out _, out _, out _, out Dictionary<string, string> effects);
-                                ambient = ReadTextEffect(effects, default).Over(default);
-                            }
+                            // Step over the content and the closing tag.
+                            offset += innerHtml.Length + (t < tokens.Length ? tokens[t].Length : 0);
                         }
 
                         break;
@@ -465,6 +488,69 @@ public static partial class HtmlPrintEngine
 
         FlushCurrentLine(forceEmpty: lines.Count == 0);
         return lines;
+    }
+
+    private static bool IsTag(string token) => token.Length > 1 && token[0] == '<' && token[^1] == '>';
+
+    private static TextEffect EffectAt(IReadOnlyList<HtmlEffectSpan> spans, int position, TextEffect elsewhere)
+    {
+        foreach (HtmlEffectSpan span in spans)
+        {
+            if (position >= span.Start && position < span.End)
+            {
+                return new TextEffect(span.OutlineRgba, span.OutlineWidth, span.BackgroundRgba);
+            }
+        }
+
+        return elsewhere;
+    }
+
+    private static HtmlEffectSpan[] Shift(IReadOnlyList<HtmlEffectSpan> spans, int by) =>
+        [.. spans.Where(s => s.End > by).Select(s => s with { Start = s.Start - by, End = s.End - by })];
+
+    // Text is cut where a span starts or ends, so that each token has one effect. An entity and a surrogate
+    // pair stay whole.
+    private static string[] SplitAtSpans(string[] tokens, IReadOnlyList<HtmlEffectSpan> spans)
+    {
+        var result = new List<string>(tokens.Length + (spans.Count * 2));
+        int offset = 0;
+        foreach (string token in tokens)
+        {
+            int start = 0;
+            if (!IsTag(token))
+            {
+                foreach (int edge in spans.SelectMany(s => new[] { s.Start, s.End }))
+                {
+                    int cut = edge - offset;
+                    if (cut <= start || cut >= token.Length)
+                    {
+                        continue;
+                    }
+
+                    int amp = token.LastIndexOf('&', cut - 1);
+                    int semi = amp < 0 ? -1 : token.IndexOf(';', amp + 1);
+                    if (semi >= cut && semi - amp <= 12 && TryDecodeEntity(token.AsSpan(amp + 1, semi - amp - 1), out _))
+                    {
+                        cut = amp;
+                    }
+                    else if (char.IsLowSurrogate(token[cut]))
+                    {
+                        cut--;
+                    }
+
+                    if (cut > start)
+                    {
+                        result.Add(token[start..cut]);
+                        start = cut;
+                    }
+                }
+            }
+
+            result.Add(token[start..]);
+            offset += token.Length;
+        }
+
+        return [.. result];
     }
 
     private readonly record struct TextEffect(uint OutlineRgba, int OutlineWidth, uint BackgroundRgba);

@@ -21,20 +21,22 @@ internal static class PluginValidator
         {
             if (provided.Contains(import.Signature.Name))
             {
-                problems.Add(PluginProblems.Error("HPX1130", location, "The plugin provides '{0}' and also declares it; call the handler function directly.", import.Signature.Name));
+                problems.Add(PluginProblems.Error("HPX1130", location, "The plugin provides '{0}' and also declares it; call the handler function directly. An ERH that declares it for game authors does not belong in ERB/; keep it outside, for example in include/.", import.Signature.Name));
             }
         }
 
-        foreach (PluginInstruction instruction in manifest.Instructions)
+        for (int index = 0; index < manifest.Instructions.Length; index++)
         {
+            PluginInstruction instruction = manifest.Instructions[index];
             string name = instruction.Signature.Name;
             if (BuiltinInstructionCatalog.TryGet(name, ignoreCase: true, allowScopedVarInstructions: true, out _)
                 || BuiltinMethodCatalog.TryGet(name, ignoreCase: true, skiaRealProfile: true, out _))
             {
-                problems.Add(PluginProblems.Warning("HPX1133", location, "'{0}' is built into this engine; only older game packages can still use this plugin for it.", name));
+                problems.Add(PluginProblems.Warning("HPX1133", PluginPackage.ManifestPath(location), "'{0}' is built into this engine; only older game packages can still use this plugin for it.", name)
+                    with { Span = manifest.Positions.Find(Field(index, "name")) });
             }
 
-            CheckHandler(module, instruction, location, problems);
+            CheckHandler(module, instruction, manifest.Positions, index, PluginPackage.ManifestPath(location), problems);
         }
 
         return problems.ToImmutable();
@@ -93,15 +95,18 @@ internal static class PluginValidator
     private static void CheckHandler(
         BytecodeModule module,
         PluginInstruction instruction,
-        string location,
+        ManifestPositions positions,
+        int index,
+        string manifestPath,
         ImmutableArray<Diagnostic>.Builder problems)
     {
         ExtensionSignature signature = instruction.Signature;
         string name = signature.Name;
         string handler = instruction.Handler;
+        SourceSpan handlerAt = positions.Find(Field(index, "handler"));
 
         void Error(string code, string format, params string[] args) =>
-            problems.Add(PluginProblems.Error(code, location, format, args));
+            problems.Add(PluginProblems.Error(code, manifestPath, format, args) with { Span = handlerAt });
 
         if (module.GetEventGroupMap().ContainsKey(handler))
         {
@@ -181,7 +186,8 @@ internal static class PluginValidator
 
         if (signature.IsVariadic)
         {
-            problems.Add(PluginProblems.Warning("HPX1128", location, "'{0}': handler '@{1}' receives at most {2} argument(s); further ones are dropped.", name, handler, Number(formals.Length)));
+            problems.Add(PluginProblems.Warning("HPX1128", manifestPath, "'{0}': handler '@{1}' receives at most {2} argument(s); further ones are dropped.", name, handler, Number(formals.Length))
+                with { Span = handlerAt });
         }
     }
 
@@ -219,4 +225,7 @@ internal static class PluginValidator
     };
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static string Field(int index, string name) =>
+        string.Create(CultureInfo.InvariantCulture, $"instructions[{index}].{name}");
 }

@@ -57,6 +57,11 @@ public sealed partial class ErbProjectCompiler
                 stepExpr = new IntLiteralExpr(1, lineSpan);
             }
 
+            if (IsBlockTooDeep(_loopStack.Count, lineSpan))
+            {
+                return;
+            }
+
             ushort cntReg = _emitter.AllocateIntReg();
             ushort endReg = _emitter.AllocateIntReg();
             ushort stepReg = _emitter.AllocateIntReg();
@@ -112,8 +117,30 @@ public sealed partial class ErbProjectCompiler
             }
         }
 
+        private bool IsBlockTooDeep(int open, SourceSpan lineSpan)
+        {
+            if (open < CompileLimits.MaxBlockNesting)
+            {
+                return false;
+            }
+
+            _diagnostics.ReportError(
+                "ERA1130",
+                $"Loop or NOSKIP blocks are nested more than {CompileLimits.MaxBlockNesting} deep.",
+                lineSpan,
+                _fn.FilePath,
+                null,
+                [CompileLimits.MaxBlockNesting.ToString()]);
+            return true;
+        }
+
         private void CompileRepeatOpen(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
+            if (IsBlockTooDeep(_loopStack.Count, lineSpan))
+            {
+                return;
+            }
+
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
             ExprNode countExpr = ParseSingleIntArg("REPEAT", line, argSpan, argCol, lineSpan);

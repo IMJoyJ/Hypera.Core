@@ -6,6 +6,10 @@ public static partial class SaveStateCodec
 {
     private static ReadOnlySpan<byte> StackTag => "STCK"u8;
 
+    // A frame of a function from a game or plugin file. An engine that pushes frames of its own adds a kind.
+    private const byte ScriptFrameKind = 0;
+    private const int GameOwner = -1;
+
     private static void WriteCallStackSection(
         BinaryWriter w,
         CallFrameSaveState[] callStack,
@@ -32,6 +36,8 @@ public static partial class SaveStateCodec
         for (int f = 0; f < frames.Length; f++)
         {
             CallFrameSaveState fr = frames[f];
+            w.Write(ScriptFrameKind);
+            w.Write(fr.Owner);
             w.Write(fr.FunctionId);
             WriteString(w, fr.FunctionName);
             w.Write(fr.EntryPc);
@@ -48,6 +54,7 @@ public static partial class SaveStateCodec
             w.Write(fr.IsMethodFunction);
             w.Write(fr.DiscardCallerRegisterWrite);
             w.Write(fr.RepeatEnd);
+            w.Write(fr.ArgumentCount);
 
             WriteNullableString(w, fr.ActiveStrForm);
             w.Write(fr.NestedStrForms.Length);
@@ -82,6 +89,12 @@ public static partial class SaveStateCodec
         var frames = new CallFrameSaveState[count];
         for (int f = 0; f < count; f++)
         {
+            if (r.ReadByte() != ScriptFrameKind)
+            {
+                throw NewerVersion();
+            }
+
+            int owner = r.ReadInt32();
             int functionId = r.ReadInt32();
             string functionName = ReadString(r, opts);
             int entryPc = r.ReadInt32();
@@ -93,6 +106,7 @@ public static partial class SaveStateCodec
             bool isMethod = r.ReadBoolean();
             bool discardCallerReg = r.ReadBoolean();
             long repeatEnd = r.ReadInt64();
+            int argumentCount = r.ReadInt32();
 
             string? activeStrForm = ReadNullableString(r, opts);
             int nestedCount = ReadBoundedCount(r, opts.MaxCollectionCount, "nested strForm count");
@@ -139,7 +153,9 @@ public static partial class SaveStateCodec
                 RepeatEnd: repeatEnd,
                 ActiveStrForm: activeStrForm,
                 NestedStrForms: nestedStrForms,
-                LocalSlots: locals);
+                LocalSlots: locals,
+                ArgumentCount: argumentCount,
+                Owner: owner);
         }
 
         return frames;
@@ -269,6 +285,7 @@ public static partial class SaveStateCodec
         for (int i = 0; i < cursors.Length; i++)
         {
             EventDispatchCursorSaveState c = cursors[i];
+            w.Write(GameOwner);
             WriteString(w, c.EventName);
             w.Write(c.CallerStackDepth);
             w.Write(c.HasOnly);
@@ -303,6 +320,12 @@ public static partial class SaveStateCodec
         var cursors = new EventDispatchCursorSaveState[count];
         for (int i = 0; i < count; i++)
         {
+            // Only the game has events.
+            if (r.ReadInt32() != GameOwner)
+            {
+                throw NewerVersion();
+            }
+
             string eventName = ReadString(r, opts);
             int callerDepth = r.ReadInt32();
             bool hasOnly = r.ReadBoolean();

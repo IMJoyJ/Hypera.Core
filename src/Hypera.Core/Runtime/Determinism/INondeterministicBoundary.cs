@@ -31,6 +31,9 @@ public interface INondeterministicBoundary
     /// <summary>Reads local wall-clock time for <c>GETTIME</c>, <c>GETTIMES</c>, and <c>OUTPUTLOG</c>.</summary>
     DateTime ReadLocalNow();
 
+    /// <summary>The local time that the save screen and the automatic save put into <c>SAVEDATA_TEXT</c>.</summary>
+    DateTime ReadSaveTime() => ReadLocalNow();
+
     /// <summary>Reads UTC Unix epoch milliseconds for <c>GETMILLISECOND</c>.</summary>
     long ReadUnixTimeMilliseconds();
 

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
 
@@ -15,6 +16,7 @@ public sealed partial class ErhCompiler
 
     private readonly SymbolTable _symbols;
     private readonly ErbLexer _lexer;
+    private long _macroTextLength;
     private readonly ExpressionParser _expressionParser;
     private readonly CompileTimeConstantFolder _constantFolder;
 
@@ -149,8 +151,12 @@ public sealed partial class ErhCompiler
             return;
         }
 
-        var remaining = new Queue<PendingDimDeclaration>(_pendingGlobalDims);
+        var remaining = new Queue<PendingDimDeclaration>(InResolvableOrder(_pendingGlobalDims));
         _pendingGlobalDims.Clear();
+
+        // What each waiting declaration named that was not declared then. Until one of those appears, trying it
+        // again would read the whole line again only to fail the same way.
+        var waiting = new Dictionary<PendingDimDeclaration, List<string>>(ReferenceEqualityComparer.Instance);
 
         while (remaining.Count > 0)
         {
@@ -160,6 +166,12 @@ public sealed partial class ErhCompiler
             for (int i = 0; i < passCount; i++)
             {
                 PendingDimDeclaration item = remaining.Dequeue();
+                if (waiting.TryGetValue(item, out List<string>? missing) && !missing.Exists(IsDeclared))
+                {
+                    remaining.Enqueue(item);
+                    continue;
+                }
+
                 var probeDiag = new DiagnosticBag();
                 ImmutableArray<ErbToken> expanded = ExpandTokensNow(item.UnexpandedTokens, item.Line, probeDiag);
 
@@ -185,6 +197,10 @@ public sealed partial class ErhCompiler
                 else if (IsUnresolvedIdentifierError(probeDiag))
                 {
                     // Defer for a later pass in case a later #DIM CONST defines the referenced constant!
+                    waiting[item] = [.. expanded
+                        .Where(token => token.Kind == ErbTokenKind.Identifier && token.Text is { } text && !IsDeclared(text))
+                        .Select(static token => token.Text!)
+                        .Distinct()];
                     remaining.Enqueue(item);
                 }
                 else
@@ -218,6 +234,97 @@ public sealed partial class ErhCompiler
             }
         }
     }
+
+    /// <summary>
+    /// The passes below retry every declaration that is still waiting, so a long chain of constants that each
+    /// use a later one would take quadratic time. For such a chain the order in which the passes would succeed is
+    /// computed ahead; anything shorter keeps its order, which decides the variable slots.
+    /// </summary>
+    private IEnumerable<PendingDimDeclaration> InResolvableOrder(List<PendingDimDeclaration> items)
+    {
+        var byName = new Dictionary<string, int>(
+            _symbols.Options.IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var names = new int[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            names[i] = -1;
+            ImmutableArray<ErbToken> tokens = items[i].UnexpandedTokens;
+            for (int t = 0; t < tokens.Length; t++)
+            {
+                if (tokens[t] is { Kind: ErbTokenKind.Identifier, Text: { } text } && !IsDimKeyword(text))
+                {
+                    byName.TryAdd(text, i);
+                    names[i] = t;
+                    break;
+                }
+            }
+        }
+
+        IEnumerable<int> Uses(int item)
+        {
+            ImmutableArray<ErbToken> tokens = items[item].UnexpandedTokens;
+            for (int t = names[item] + 1; t < tokens.Length; t++)
+            {
+                if (tokens[t] is { Kind: ErbTokenKind.Identifier, Text: { } text }
+                    && byName.TryGetValue(text, out int used)
+                    && used != item)
+                {
+                    yield return used;
+                }
+            }
+        }
+
+        // pass[i]: 0 not visited, -1 being visited, otherwise the pass that would declare it.
+        var pass = new int[items.Count];
+        var path = new Stack<(int Item, IEnumerator<int> Uses, int Pass)>();
+        int last = 0;
+        for (int root = 0; root < items.Count; root++)
+        {
+            if (pass[root] != 0)
+            {
+                continue;
+            }
+
+            pass[root] = -1;
+            path.Push((root, Uses(root).GetEnumerator(), 1));
+            while (path.Count > 0)
+            {
+                (int item, IEnumerator<int> uses, int needed) = path.Pop();
+                if (!uses.MoveNext())
+                {
+                    pass[item] = needed;
+                    last = Math.Max(last, needed);
+                    if (path.Count > 0)
+                    {
+                        (int parent, IEnumerator<int> rest, int parentPass) = path.Pop();
+                        path.Push((parent, rest, Math.Max(parentPass, needed + (item < parent ? 0 : 1))));
+                    }
+
+                    continue;
+                }
+
+                int used = uses.Current;
+                if (pass[used] > 0)
+                {
+                    needed = Math.Max(needed, pass[used] + (used < item ? 0 : 1));
+                }
+
+                path.Push((item, uses, needed));
+                if (pass[used] == 0)
+                {
+                    pass[used] = -1;
+                    path.Push((used, Uses(used).GetEnumerator(), 1));
+                }
+            }
+        }
+
+        return last <= 64 ? items : items.Index().OrderBy(p => pass[p.Index]).Select(p => p.Item);
+    }
+
+    private bool IsDeclared(string name) => _symbols.TryResolveVariable(name, null, null, out _);
+
+    private static bool IsDimKeyword(string text) =>
+        text.ToUpperInvariant() is "CONST" or "REF" or "DYNAMIC" or "STATIC" or "GLOBAL" or "SAVEDATA" or "CHARADATA";
 
     public ResolvedVariable? ParsePrivateDimDeclaration(
         PreprocessedLine line,
@@ -262,18 +369,19 @@ public sealed partial class ErhCompiler
             return null;
         }
 
-        if (_symbols.IsReservedKeyword(resolved.Name)
-            || _symbols.IsFunctionLocalBuiltinName(resolved.Name)
-            || ownerFunction.PrivateVariables.ContainsKey(resolved.Name))
+        bool engineName = _symbols.IsReservedKeyword(resolved.Name) || _symbols.IsFunctionLocalBuiltinName(resolved.Name);
+        if (engineName || ownerFunction.PrivateVariables.ContainsKey(resolved.Name))
         {
             diagnostics.ReportError(
                 "ERA1504",
-                $"Private variable '{resolved.Name}' in '@{ownerFunction.Name}' is duplicate or conflicts with a reserved/local name.",
+                engineName
+                    ? $"'{resolved.Name}' belongs to the engine. Give the variable in '@{ownerFunction.Name}' another name."
+                    : $"'@{ownerFunction.Name}' declares the variable '{resolved.Name}' twice.",
                 line.CreateSpan(0, line.Text.Length),
                 line.FilePath,
                 line.RawLineText,
                 [resolved.Name, ownerFunction.Name],
-                "diag.erh.ERA1504");
+                engineName ? "diag.erh.ERA1504.Engine" : "diag.erh.ERA1504");
             return null;
         }
 
@@ -339,6 +447,20 @@ public sealed partial class ErhCompiler
         string body = bodyTokens.IsEmpty
             ? string.Empty
             : line.Text[bodyStart..Math.Min(line.Text.Length, bodyTokens[^1].Span.EndColumn - line.StartColumn + 1)];
+        // A game file keeps this text for the code that is compiled while the game runs, and no reader accepts more.
+        (int one, int all) = (BytecodeReadOptions.Default.MaxMacroBodyLength, BytecodeReadOptions.Default.MaxMacroTextLength);
+        _macroTextLength += body.Length;
+        if (body.Length > one || _macroTextLength > all)
+        {
+            diagnostics.ReportError(
+                "ERA1131",
+                $"The text of the macro '{macroName}' is too long: a published game holds {one} characters for one macro and {all} for all together.",
+                macroSpan,
+                line.FilePath,
+                null,
+                [macroName, one.ToString(CultureInfo.InvariantCulture), all.ToString(CultureInfo.InvariantCulture)]);
+        }
+
         _symbols.TryAddMacro(new DefineMacroSymbol(macroName, bodyTokens, macroSpan, body), line.FilePath, diagnostics);
     }
 
@@ -377,40 +499,53 @@ public sealed partial class ErhCompiler
         PreprocessedLine line,
         DiagnosticBag diagnostics)
     {
-        var list = new List<ErbToken>(unexpanded);
-        int expansions = 0;
-        int i = 0;
-        while (i < list.Count)
+        // Tokens still to read, the next one on top, so that the time stays linear in what the macros produce.
+        var pending = new Stack<ErbToken>(unexpanded.Length);
+        for (int i = unexpanded.Length - 1; i >= 0; i--)
         {
-            ErbToken tok = list[i];
-            if (tok.Kind != ErbTokenKind.Identifier || string.IsNullOrEmpty(tok.Text))
-            {
-                i++;
-                continue;
-            }
-
-            ImmutableArray<ErbToken>? rep = _symbols.TryGetMacroTokens(tok.Text);
-            if (rep is null)
-            {
-                i++;
-                continue;
-            }
-
-            if (++expansions > ErbLexer.MaxMacroExpansions)
-            {
-                diagnostics.ReportError("ERA1118", $"Circular #DEFINE macro '{tok.Text}' exceeded expansion limit.", tok.Span, line.FilePath, line.RawLineText, [ErbLexer.MaxMacroExpansions.ToString(), tok.Text ?? string.Empty]);
-                break;
-            }
-
-            list.RemoveAt(i);
-            ImmutableArray<ErbToken> r = rep.Value;
-            for (int k = 0; k < r.Length; k++)
-            {
-                list.Insert(i + k, r[k] with { Span = tok.Span });
-            }
+            pending.Push(unexpanded[i]);
         }
 
-        return [.. list];
+        var output = new List<ErbToken>(unexpanded.Length);
+        int expansions = 0;
+        _lexer.BeginLine();
+        try
+        {
+            while (pending.TryPop(out ErbToken tok))
+            {
+                if (tok.Kind != ErbTokenKind.Identifier || string.IsNullOrEmpty(tok.Text)
+                    || _symbols.TryGetMacroTokens(tok.Text) is not { } replacement)
+                {
+                    output.Add(tok);
+                    continue;
+                }
+
+                if (++expansions > ErbLexer.MaxMacroExpansions)
+                {
+                    diagnostics.ReportError("ERA1118", $"Circular #DEFINE macro '{tok.Text}' exceeded expansion limit.", tok.Span, line.FilePath, line.RawLineText, [ErbLexer.MaxMacroExpansions.ToString(), tok.Text ?? string.Empty]);
+                    output.Add(tok);
+                    output.AddRange(pending);
+                    break;
+                }
+
+                if (replacement.Length > 1)
+                {
+                    _lexer.CountMacroTokens(replacement.Length - 1);
+                }
+
+                for (int k = replacement.Length - 1; k >= 0; k--)
+                {
+                    pending.Push(replacement[k] with { Span = tok.Span });
+                }
+            }
+        }
+        catch (LineLimitException limit)
+        {
+            ErbLexer.ReportLineLimit(limit, line.CreateSpan(0, line.Text.Length), line.FilePath, diagnostics);
+            return [];
+        }
+
+        return [.. output];
     }
 
     private static bool IsUnresolvedIdentifierError(DiagnosticBag probeDiag) =>

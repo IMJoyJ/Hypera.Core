@@ -68,6 +68,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid FloatArray1D length: {len}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(len);
         double[] arr = new double[len];
         for (int i = 0; i < len; i++)
         {
@@ -101,6 +102,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid FloatArray2D dimensions: {d0}x{d1}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(d0, d1);
         double[,] arr = new double[d0, d1];
         for (int i = 0; i < d0; i++)
         {
@@ -143,6 +145,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid FloatArray3D dimensions: {d0}x{d1}x{d2}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(d0, d1, d2);
         double[,,] arr = new double[d0, d1, d2];
         for (int i = 0; i < d0; i++)
         {
@@ -166,6 +169,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid IntArray1D length: {len}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(len);
         long[] arr = new long[len];
         int idx = 0;
         while (true)
@@ -255,6 +259,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid IntArray2D dimensions: {d0}x{d1}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(d0, d1);
         long[,] arr = new long[d0, d1];
         int i = 0;
         int j = 0;
@@ -382,6 +387,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid IntArray3D dimensions: {d0}x{d1}x{d2}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(d0, d1, d2);
         long[,,] arr = new long[d0, d1, d2];
         int i = 0, j = 0, k = 0;
 

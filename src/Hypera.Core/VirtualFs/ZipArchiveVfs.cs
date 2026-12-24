@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.IO.Compression;
 using System.IO.Enumeration;
 using System.Text;
@@ -76,7 +77,7 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
         string normalized = VfsPathNormalizer.Normalize(virtualPath);
         if (!_fileIndex.TryGetValue(normalized, out ZipArchiveEntry? entry))
         {
-            throw new FileNotFoundException($"Virtual file not found in ZIP archive: '{normalized}'.", normalized);
+            throw new FileNotFoundException(EngineText.Of("diag.runtime.zip_file_missing", normalized), normalized);
         }
 
         lock (_syncLock)
@@ -84,7 +85,15 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
             using Stream entryStream = entry.Open();
             using var ms = new MemoryStream(entry.Length > 0 && entry.Length <= int.MaxValue ? (int)entry.Length : 0);
             entryStream.CopyTo(ms);
-            return ms.ToArray();
+            byte[] data = ms.ToArray();
+
+            // ZipArchive hands out damaged bytes without a word.
+            if (Crc32Helper.Finalize(Crc32Helper.Update(Crc32Helper.Initial, data)) != entry.Crc32)
+            {
+                throw new InvalidDataException(EngineText.Of("diag.runtime.zip_entry_damaged", normalized));
+            }
+
+            return data;
         }
     }
 
@@ -143,7 +152,7 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
 
             bool isDirectoryEntry = entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\');
             string normalized = VfsPathNormalizer.Normalize(entry.FullName);
-            if (normalized.Length == 0)
+            if (normalized.Length == 0 || PhysicalDirectoryVfs.IsHostDataPath(normalized))
             {
                 continue;
             }

@@ -47,6 +47,13 @@ public sealed class CrossPlatformAudioMixer : IAudioBackend, IAudioDeviceSink
         set => _engine.SoundEffectMasterVolume = value;
     }
 
+    /// <inheritdoc cref="MixingAudioEngine.HasOutputDevice"/>
+    public bool HasOutputDevice
+    {
+        get => _engine.HasOutputDevice;
+        set => _engine.HasOutputDevice = value;
+    }
+
     public bool ExistSound(string? virtualPathOrName)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -83,6 +90,12 @@ public sealed class CrossPlatformAudioMixer : IAudioBackend, IAudioDeviceSink
         _engine.SetSoundEffectVolume(channelIndex, volume);
     }
 
+    public void FadeSoundEffectVolume(int channelIndex, int volume, int durationMs)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _engine.FadeSoundEffectVolume(channelIndex, volume, durationMs);
+    }
+
     public AudioChannelSnapshot GetSoundEffectChannel(int channelIndex)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -105,6 +118,12 @@ public sealed class CrossPlatformAudioMixer : IAudioBackend, IAudioDeviceSink
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _engine.SetBgmVolume(volume);
+    }
+
+    public void FadeBgmVolume(int volume, int durationMs)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _engine.FadeBgmVolume(volume, durationMs);
     }
 
     public AudioChannelSnapshot GetBgmChannel()

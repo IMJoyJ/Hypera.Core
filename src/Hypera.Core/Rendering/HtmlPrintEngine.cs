@@ -9,46 +9,6 @@ public static partial class HtmlPrintEngine
 {
     public const int MaxStructuralNestingDepth = 32;
 
-    /// <summary>
-    /// Starts a marker in the pending line buffer that sets the text effects of what follows it, outside the
-    /// font stack. Markers are not part of any HTML a script reads back.
-    /// </summary>
-    internal const string EffectMarkerPrefix = "<\u0001";
-
-    internal static string StripEffectMarkers(string html)
-    {
-        int start = html.IndexOf(EffectMarkerPrefix, StringComparison.Ordinal);
-        if (start < 0)
-        {
-            return html;
-        }
-
-        var sb = new StringBuilder(html.Length);
-        int copied = 0;
-        while (start >= 0)
-        {
-            sb.Append(html, copied, start - copied);
-            copied = html.IndexOf('>', start) + 1;
-            start = html.IndexOf(EffectMarkerPrefix, copied, StringComparison.Ordinal);
-        }
-
-        return sb.Append(html, copied, html.Length - copied).ToString();
-    }
-
-    /// <summary>Where the last tag starts if it is not closed yet, otherwise the length of <paramref name="html"/>.</summary>
-    internal static int IncompleteTagStart(StringBuilder html)
-    {
-        for (int i = html.Length - 1; i >= 0; i--)
-        {
-            if (html[i] == '<')
-            {
-                return FindTagClose(html.ToString(i, html.Length - i), 1) < 0 ? i : html.Length;
-            }
-        }
-
-        return html.Length;
-    }
-
     public static string Escape(string? text)
     {
         if (string.IsNullOrEmpty(text))

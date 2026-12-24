@@ -40,12 +40,12 @@ public sealed partial class SystemFlowController
         }
 
         _engine.PrintButtonLine("[100] Cancel", 100);
-        RequestSystemInput(InputRequestKind.IntValue);
         State = isSave
             ? SystemFlowState.SaveGameWaitInput
             : fromOpening
                 ? SystemFlowState.LoadGameOpeningWaitInput
                 : SystemFlowState.LoadGameWaitInput;
+        RequestSystemInput(InputRequestKind.IntValue);
     }
 
     private void HandleSaveGameInput(long choice)
@@ -78,8 +78,8 @@ public sealed partial class SystemFlowController
             _engine.PrintButtonColumn("[0] Yes", 0, rightAlign: false);
             _engine.PrintButtonColumn("[1] No", 1, rightAlign: false);
             _engine.PrintNewLine();
-            RequestSystemInput(InputRequestKind.IntValue);
             State = SystemFlowState.SaveGameWaitOverwrite;
+            RequestSystemInput(InputRequestKind.IntValue);
             return;
         }
 
@@ -106,7 +106,7 @@ public sealed partial class SystemFlowController
     private void BeginSaveInfoAndCommit()
     {
         VariableStore vars = _engine.RequireVariableStore();
-        vars.SaveDataText = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss ", CultureInfo.InvariantCulture);
+        vars.SaveDataText = _engine.Boundary.ReadSaveTime().ToString("yyyy/MM/dd HH:mm:ss ", CultureInfo.InvariantCulture);
         State = SystemFlowState.SaveGameAfterSaveInfo;
         _engine.TryPushNamedFunction("SAVEINFO");
     }
@@ -175,6 +175,7 @@ public sealed partial class SystemFlowController
         }
     }
 
+    // A recording takes a keyframe as soon as input is requested, so the state has to be set before.
     private void RequestSystemInput(InputRequestKind kind)
     {
         IsAwaitingSystemInput = true;

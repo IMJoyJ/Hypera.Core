@@ -20,7 +20,8 @@ public sealed partial class ErbProjectCompiler
         SymbolTable symbols,
         BytecodeModule targetModule,
         DiagnosticBag diagnostics,
-        bool isDebugMode = true)
+        bool isDebugMode = true,
+        Plugins.PluginUnit? owner = null)
     {
         ArgumentNullException.ThrowIfNull(symbols);
         ArgumentNullException.ThrowIfNull(targetModule);
@@ -205,7 +206,7 @@ public sealed partial class ErbProjectCompiler
 
         // Provision frame-dynamic LOCAL / LOCALS / ARG / ARGS (and LOCALF / ARGF if enabled) so scripts like
         // "FOR LOCAL, 0, CHARANUM ... NEXT" work out-of-the-box without polluting static variable slots.
-        FunctionStaticDefaultSizes defaults = targetModule.DefaultFunctionStaticSizes;
+        FunctionStaticDefaultSizes defaults = (owner?.Package.Module ?? targetModule).DefaultFunctionStaticSizes;
         ProvisionTransientLocalArray(fn, "LOCAL", VariableValueKind.Int, fn.ExplicitLocalSize > 0 ? fn.ExplicitLocalSize : Math.Max(100, Math.Min(1000, defaults.Local)));
         ProvisionTransientLocalArray(fn, "LOCALS", VariableValueKind.Str, fn.ExplicitLocalsSize > 0 ? fn.ExplicitLocalsSize : Math.Max(100, Math.Min(1000, defaults.Locals)));
         ProvisionTransientLocalArray(fn, "ARG", VariableValueKind.Int, Math.Max(16, Math.Min(100, defaults.Arg)));
@@ -239,14 +240,16 @@ public sealed partial class ErbProjectCompiler
         }
 
         return new TransientCodeOverlay(
-            Function: descriptor,
+            descriptor,
+            new CodeSegment(
+            owner,
             Instructions: moduleBuilder.ToInstructionArray(),
             IntConstants: moduleBuilder.ToIntConstantArray(),
             StringConstants: moduleBuilder.ToStringConstantArray(),
             DenseIntJumpTables: moduleBuilder.ToDenseIntJumpTableArray(),
             SparseIntJumpTables: moduleBuilder.ToSparseIntJumpTableArray(),
             StringJumpTables: moduleBuilder.ToStringJumpTableArray(),
-            SourceMap: moduleBuilder.SourceMap.Build());
+            SourceMap: moduleBuilder.SourceMap.Build()));
     }
 
     private static void ProvisionTransientLocalArray(

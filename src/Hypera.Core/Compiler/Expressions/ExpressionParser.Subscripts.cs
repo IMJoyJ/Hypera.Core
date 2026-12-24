@@ -47,13 +47,7 @@ public sealed partial class ExpressionParser
             {
                 if (dim >= 3)
                 {
-                    ctx.Diagnostics.ReportError(
-                        "ERA1427",
-                        $"Too many subscripts on variable '{variable.Name}' (maximum 3).",
-                        ctx.Stream.Current.Span,
-                        ctx.FilePath,
-                        null,
-                        [variable.Name]);
+                    ReportTooManySubscripts(variable, ctx);
                     break;
                 }
 
@@ -71,7 +65,12 @@ public sealed partial class ExpressionParser
             }
         }
 
-        SourceSpan fullSpan = MergeSpan(startSpan, currentEndSpan);
+        return ResolveSubscripts(variable, rawSubs, MergeSpan(startSpan, currentEndSpan), ref ctx);
+    }
+
+    // Apart from the reading above, so that the frames of nested subscripts stay small.
+    private ExprNode ResolveSubscripts(ResolvedVariable variable, List<ExprNode> rawSubs, SourceSpan fullSpan, ref ParseContext ctx)
+    {
         bool hasNoExplicitSubs = rawSubs.Count == 0;
         var finalSubs = new List<ExprNode>(3);
 
@@ -292,6 +291,15 @@ public sealed partial class ExpressionParser
         return new VariableAccessExpr(variable, [.. finalSubs], IsBareArrayReference: hasNoExplicitSubs, fullSpan);
     }
 
+    private static void ReportTooManySubscripts(ResolvedVariable variable, ParseContext ctx) =>
+        ctx.Diagnostics.ReportError(
+            "ERA1427",
+            $"Too many subscripts on variable '{variable.Name}' (maximum 3).",
+            ctx.Stream.Current.Span,
+            ctx.FilePath,
+            null,
+            [variable.Name]);
+
     private ExprNode ConvertSubscriptExpr(ResolvedVariable variable, int dimIndex, ExprNode sub, ref ParseContext ctx)
     {
         EnsureValueExpression(sub, ref ctx);
@@ -332,13 +340,7 @@ public sealed partial class ExpressionParser
 
             if (constKey.IsBareSubscriptIdentifier)
             {
-                ctx.Diagnostics.ReportError(
-                    "ERA1426",
-                    $"Unknown variable or identifier '{constKey.Value}'.",
-                    sub.Span,
-                    ctx.FilePath,
-                    null,
-                    [constKey.Value]);
+                _symbols.ReportUnknownName(constKey.Value, sub.Span, ctx.FilePath, ctx.Diagnostics);
             }
             else
             {

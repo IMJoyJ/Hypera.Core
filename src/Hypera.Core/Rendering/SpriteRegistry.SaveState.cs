@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Persistence;
 using SkiaSharp;
 
@@ -135,7 +136,7 @@ public sealed partial class SpriteRegistry
                         IReadOnlyList<DecodedImageFrame> decoded = ImageCodecDecoder.DecodeFrames(ms);
                         if (decoded.Count == 0)
                         {
-                            throw new InvalidDataException($"Failed to decode PNG frame {f} for dynamic sprite '{entry.Name}'.");
+                            throw new InvalidDataException(EngineText.Of("diag.runtime.sprite_png_damaged", f, entry.Name));
                         }
 
                         staticBitmap = decoded[0].Bitmap;

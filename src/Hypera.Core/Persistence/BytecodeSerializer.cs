@@ -37,6 +37,11 @@ namespace Hypera.Persistence;
 /// Additions need a feature name (<see cref="BytecodeFeatures"/>) or a new section. Reserved values and reserved
 /// bits are refused, so that a later engine can give them a meaning.
 /// </para>
+/// <para>
+/// Free for later: 8 header flags, 1,024 sections, 4,096 features, 16-bit opcodes (the highest is 0x0142), 1 flag of
+/// static variables, 2 flags of parameters and inline locals, 4 event flags, 3 option bits and 1 value kind. Used up:
+/// option flags, scopes, function flags and return kinds; more of these needs a feature and a section.
+/// </para>
 /// </remarks>
 public static partial class BytecodeSerializer
 {
@@ -73,19 +78,20 @@ public static partial class BytecodeSerializer
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(output);
         using var buffer = new MemoryStream();
+        // A file that needs a feature can be written by whoever has it.
+        var options = new BytecodeReadOptions
+        {
+            SupportedFeatures = (module.RequiredFeatures.IsDefault ? [] : module.RequiredFeatures).ToHashSet(StringComparer.Ordinal),
+        };
         try
         {
             SerializeUnchecked(module, buffer);
-            // A file that needs a feature can be written by whoever has it.
-            var options = new BytecodeReadOptions
-            {
-                SupportedFeatures = (module.RequiredFeatures.IsDefault ? [] : module.RequiredFeatures).ToHashSet(StringComparer.Ordinal),
-            };
             Deserialize(new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length), options, verify: true);
         }
         catch (Exception ex) when (ex is InvalidDataException or ResourceLimitExceededException)
         {
-            throw new InvalidDataException(HyperaLocalizer.Default.Format("diag.heb.unwritable", null, null, ex.Message), ex);
+            string reason = RefusalForAuthor(module, options) ?? ex.Message;
+            throw new InvalidDataException(HyperaLocalizer.Default.Format("diag.heb.unwritable", null, null, reason), ex);
         }
 
         output.Write(buffer.GetBuffer(), 0, (int)buffer.Length);
@@ -106,6 +112,10 @@ public static partial class BytecodeSerializer
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(output);
+        if (module.Linked is not null)
+        {
+            throw new InvalidOperationException("A linked module exists only in memory; save the game's own module.");
+        }
 
         ImmutableArray<Instruction> instructions = module.Instructions.IsDefault ? [] : module.Instructions;
         ImmutableArray<DenseIntJumpTable> denseJumpTables = module.DenseIntJumpTables.IsDefault ? [] : module.DenseIntJumpTables;

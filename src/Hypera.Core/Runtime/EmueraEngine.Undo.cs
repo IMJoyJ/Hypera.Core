@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Rendering;
@@ -113,6 +114,7 @@ public sealed partial class EmueraEngine
     /// </summary>
     public bool CaptureUndoCheckpoint()
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_maxUndoSteps <= 0)
         {
@@ -139,6 +141,7 @@ public sealed partial class EmueraEngine
     /// </summary>
     public bool TryUndo()
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_undoHistory.Last is null)
         {

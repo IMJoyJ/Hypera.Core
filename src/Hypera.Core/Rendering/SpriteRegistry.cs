@@ -548,10 +548,13 @@ public sealed partial class SpriteRegistry : IDisposable
         return !string.IsNullOrWhiteSpace(name) && RemoveSpriteInternal(name.Trim());
     }
 
-    public void DisposeAll(bool onlyDynamic = true)
+    public void DisposeAll(bool onlyDynamic = true) => DisposeAll(onlyDynamic, null);
+
+    /// <summary>Disposes the sprites whose key <paramref name="which"/> accepts, or all of them when it is null.</summary>
+    internal void DisposeAll(bool onlyDynamic, Func<string, bool>? which)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!onlyDynamic)
+        if (!onlyDynamic && which is null)
         {
             if (_activeUndoDelta is not null)
             {
@@ -569,7 +572,7 @@ public sealed partial class SpriteRegistry : IDisposable
         List<string> toRemove = [];
         foreach (KeyValuePair<string, SpriteDefinition> kv in _sprites)
         {
-            if (kv.Value.IsDynamic)
+            if ((kv.Value.IsDynamic || !onlyDynamic) && (which is null || which(kv.Key)))
             {
                 toRemove.Add(kv.Key);
             }

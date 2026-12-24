@@ -53,6 +53,16 @@ public static partial class SaveStateCodec
         }
 
         WriteString(w, c.PendingHtml);
+        w.Write(c.PendingEffects?.Length ?? 0);
+        foreach (HtmlEffectSpan span in c.PendingEffects ?? [])
+        {
+            w.Write(span.Start);
+            w.Write(span.End);
+            w.Write(span.OutlineRgba);
+            w.Write(span.OutlineWidth);
+            w.Write(span.BackgroundRgba);
+        }
+
         w.Write(c.PendingStyledRuns.Length);
         for (int i = 0; i < c.PendingStyledRuns.Length; i++)
         {
@@ -116,6 +126,17 @@ public static partial class SaveStateCodec
         w.Write(c.TextBackgroundRgba);
     }
 
+    private static int ReadOutlineWidth(BinaryReader r)
+    {
+        int width = r.ReadInt32();
+        if (width is < 0 or > VirtualConsoleBuffer.MaxTextOutlineWidth)
+        {
+            throw new SaveStateFormatException(SaveStateRestoreFailureReason.CorruptPayload, $"Invalid outline width: {width}.");
+        }
+
+        return width;
+    }
+
     private static VirtualConsoleBuffer.ConsoleBufferUndoSnapshot ReadConsoleSection(BinaryReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, ConsoleTag, "Console");
@@ -163,6 +184,20 @@ public static partial class SaveStateCodec
         }
 
         string pendingHtml = ReadString(r, opts);
+        var pendingEffects = new HtmlEffectSpan[ReadBoundedCount(r, opts.MaxCollectionCount, "PendingEffects count")];
+        for (int i = 0; i < pendingEffects.Length; i++)
+        {
+            var span = new HtmlEffectSpan(r.ReadInt32(), r.ReadInt32(), r.ReadUInt32(), ReadOutlineWidth(r), r.ReadUInt32());
+            if (span.Start < 0 || span.End < span.Start || span.End > pendingHtml.Length)
+            {
+                throw new SaveStateFormatException(
+                    SaveStateRestoreFailureReason.CorruptPayload,
+                    $"Effect span {span.Start}..{span.End} is not inside the pending text of {pendingHtml.Length} characters.");
+            }
+
+            pendingEffects[i] = span;
+        }
+
         int runCount = ReadBoundedCount(r, opts.MaxCollectionCount, "PendingStyledRuns count");
         var runs = new VirtualConsoleBuffer.PendingStyledRun[runCount];
         for (int i = 0; i < runCount; i++)
@@ -174,7 +209,7 @@ public static partial class SaveStateCodec
                 FocusColorRgba: r.ReadUInt32(),
                 FontStyle: (FontStyleFlags)r.ReadByte(),
                 OutlineRgba: r.ReadUInt32(),
-                OutlineWidth: r.ReadInt32(),
+                OutlineWidth: ReadOutlineWidth(r),
                 BackgroundRgba: r.ReadUInt32());
         }
 
@@ -220,7 +255,7 @@ public static partial class SaveStateCodec
         }
 
         uint outlineRgba = r.ReadUInt32();
-        int outlineWidth = r.ReadInt32();
+        int outlineWidth = ReadOutlineWidth(r);
         uint textBackgroundRgba = r.ReadUInt32();
 
         return new VirtualConsoleBuffer.ConsoleBufferUndoSnapshot(
@@ -253,6 +288,7 @@ public static partial class SaveStateCodec
             Overlay: overlayState,
             TextOutlineRgba: outlineRgba,
             TextOutlineWidth: outlineWidth,
+            PendingEffects: pendingEffects,
             TextBackgroundRgba: textBackgroundRgba);
     }
 
@@ -420,7 +456,7 @@ public static partial class SaveStateCodec
         bool flipX = r.ReadBoolean();
         bool flipY = r.ReadBoolean();
         uint partOutlineRgba = r.ReadUInt32();
-        int partOutlineWidth = r.ReadInt32();
+        int partOutlineWidth = ReadOutlineWidth(r);
         uint partBackgroundRgba = r.ReadUInt32();
 
         DivBoxStyle? div = null;

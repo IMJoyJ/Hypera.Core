@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
@@ -151,10 +152,11 @@ public static class EngineVariableInspector
         string? functionName = null,
         bool captureUndoCheckpoint = true)
     {
+        using var language = EngineText.Use(engine?.Language, engine?.Module);
         ArgumentNullException.ThrowIfNull(engine);
         if (string.IsNullOrWhiteSpace(variableName))
         {
-            return new VariableMutationResult(false, "Variable name is empty.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_empty_name"), null, null, false);
         }
 
         string trimmedName = variableName.Trim();
@@ -168,7 +170,7 @@ public static class EngineVariableInspector
                 VariableInspectorScope.FunctionStatic => TrySetGlobalOrStatic(engine, BuildStaticLookupName(trimmedName, functionName), indices, rawValue, captureUndoCheckpoint),
                 VariableInspectorScope.Character => TrySetCharacterValue(engine, trimmedName, characterIndex, indices, rawValue, captureUndoCheckpoint),
                 VariableInspectorScope.FunctionLocal => TrySetFunctionLocalValue(engine, trimmedName, functionName, indices, rawValue, captureUndoCheckpoint),
-                _ => new VariableMutationResult(false, $"Unsupported variable scope '{scope}'.", null, null, false),
+                _ => new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_scope", scope), null, null, false),
             };
         }
         catch (Exception ex)
@@ -318,7 +320,7 @@ public static class EngineVariableInspector
                 return true;
             }
 
-            error = "Scalar variable does not accept non-zero subscripts.";
+            error = EngineText.Of("diag.runtime.inspector_scalar");
             return false;
         }
 
@@ -331,7 +333,7 @@ public static class EngineVariableInspector
 
         if (indices.Length != rank)
         {
-            error = $"Expected {rank} subscript(s), got {indices.Length}.";
+            error = EngineText.Of("diag.runtime.inspector_subscript_count", rank, indices.Length);
             return false;
         }
 
@@ -339,7 +341,7 @@ public static class EngineVariableInspector
         {
             if ((uint)indices[0] >= (uint)dim0)
             {
-                error = $"Index {indices[0]} is out of range [0..{dim0 - 1}].";
+                error = EngineText.Of("diag.runtime.inspector_range1", indices[0], dim0 - 1);
                 return false;
             }
 
@@ -351,7 +353,7 @@ public static class EngineVariableInspector
         {
             if ((uint)indices[0] >= (uint)dim0 || (uint)indices[1] >= (uint)dim1)
             {
-                error = $"Index ({indices[0]}, {indices[1]}) is out of range [{dim0}x{dim1}].";
+                error = EngineText.Of("diag.runtime.inspector_range2", indices[0], indices[1], dim0, dim1);
                 return false;
             }
 
@@ -361,7 +363,7 @@ public static class EngineVariableInspector
 
         if ((uint)indices[0] >= (uint)dim0 || (uint)indices[1] >= (uint)dim1 || (uint)indices[2] >= (uint)dim2)
         {
-            error = $"Index ({indices[0]}, {indices[1]}, {indices[2]}) is out of range [{dim0}x{dim1}x{dim2}].";
+            error = EngineText.Of("diag.runtime.inspector_range3", indices[0], indices[1], indices[2], dim0, dim1, dim2);
             return false;
         }
 
@@ -1090,23 +1092,23 @@ public static class EngineVariableInspector
         VariableStore? vars = engine.FastVariables;
         if (vars is null)
         {
-            return new VariableMutationResult(false, "Engine has no concrete VariableStore.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_no_store"), null, null, false);
         }
 
         if (!vars.TryResolveExistingSlot(lookupName, out int slotId))
         {
-            return new VariableMutationResult(false, $"Variable '{lookupName}' was not found.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_not_found", lookupName), null, null, false);
         }
 
         VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
         if (slot.IsCharaData)
         {
-            return new VariableMutationResult(false, $"'{slot.Name}' is a character variable; specify Character scope and character index.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_character_scope", slot.Name), null, null, false);
         }
 
         if (slot.IsConst || slot.IsReadOnly || slot.CalcKind != BuiltinCalcKind.None)
         {
-            return new VariableMutationResult(false, $"Variable '{slot.Name}' is read-only or computed and cannot be modified.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_read_only", slot.Name), null, null, false);
         }
 
         if (!TryFlattenIndices(indices, slot.Rank, slot.Dim0, slot.Dim1, slot.Dim2, out int flat, out string? indexErr))
@@ -1133,7 +1135,7 @@ public static class EngineVariableInspector
         {
             if (!TryParseRealValue(rawValue, out double parsedReal))
             {
-                return new VariableMutationResult(false, $"Invalid floating-point number '{rawValue}'.", null, null, false);
+                return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_bad_real", rawValue), null, null, false);
             }
 
             prev = FormatNumericValue(VariableValueKind.Real, slot.ReadIntFlat(flat));
@@ -1149,7 +1151,7 @@ public static class EngineVariableInspector
         {
             if (!TryParseIntValue(rawValue, out long parsedInt))
             {
-                return new VariableMutationResult(false, $"Invalid 64-bit integer '{rawValue}'.", null, null, false);
+                return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_bad_integer", rawValue), null, null, false);
             }
 
             prev = slot.ReadIntFlat(flat).ToString(CultureInfo.InvariantCulture);
@@ -1178,20 +1180,20 @@ public static class EngineVariableInspector
         VariableStore? vars = engine.FastVariables;
         if (vars is null)
         {
-            return new VariableMutationResult(false, "Engine has no concrete VariableStore.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_no_store"), null, null, false);
         }
 
         CharacterStore chars = vars.Characters;
         int resolvedChara = ResolveCharacterIndex(vars, characterIndex);
         if (resolvedChara < 0 || resolvedChara >= chars.Count)
         {
-            return new VariableMutationResult(false, $"Character index {characterIndex?.ToString(CultureInfo.InvariantCulture) ?? "<none>"} is out of range (CHARANUM={chars.Count}).", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_character_index", characterIndex?.ToString(CultureInfo.InvariantCulture) ?? "<none>", chars.Count), null, null, false);
         }
 
         CharacterSlotSchema? schema = FindCharacterSchema(chars, variableName);
         if (schema is null)
         {
-            return new VariableMutationResult(false, $"Character variable '{variableName}' was not found.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_no_character_variable", variableName), null, null, false);
         }
 
         if (!TryFlattenIndices(indices, schema.SubRank, schema.Dim0, schema.Dim1, schema.Dim2, out int flat, out string? indexErr))
@@ -1218,7 +1220,7 @@ public static class EngineVariableInspector
         {
             if (!TryParseRealValue(rawValue, out double parsedReal))
             {
-                return new VariableMutationResult(false, $"Invalid floating-point number '{rawValue}'.", null, null, false);
+                return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_bad_real", rawValue), null, null, false);
             }
 
             prev = FormatNumericValue(VariableValueKind.Real, chars.ReadFlatIntNoAlloc(resolvedChara, schema, flat));
@@ -1234,7 +1236,7 @@ public static class EngineVariableInspector
         {
             if (!TryParseIntValue(rawValue, out long parsedInt))
             {
-                return new VariableMutationResult(false, $"Invalid 64-bit integer '{rawValue}'.", null, null, false);
+                return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_bad_integer", rawValue), null, null, false);
             }
 
             prev = chars.ReadFlatIntNoAlloc(resolvedChara, schema, flat).ToString(CultureInfo.InvariantCulture);
@@ -1263,7 +1265,7 @@ public static class EngineVariableInspector
         if (!TryResolveFrameLocal(engine, variableName, functionName, out CallFrame? frame, out FrameLocalStorage? loc) ||
             frame is null || loc is null)
         {
-            return new VariableMutationResult(false, $"Active local variable '{variableName}' was not found.", null, null, false);
+            return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_no_local", variableName), null, null, false);
         }
 
         if (!TryFlattenIndices(indices, loc.Rank, loc.Dim0, loc.Dim1, loc.Dim2, out int flat, out string? indexErr))
@@ -1290,7 +1292,7 @@ public static class EngineVariableInspector
         {
             if (!TryParseRealValue(rawValue, out double parsedReal))
             {
-                return new VariableMutationResult(false, $"Invalid floating-point number '{rawValue}'.", null, null, false);
+                return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_bad_real", rawValue), null, null, false);
             }
 
             prev = FormatNumericValue(VariableValueKind.Real, ReadFrameLocalInt(loc, flat));
@@ -1306,7 +1308,7 @@ public static class EngineVariableInspector
         {
             if (!TryParseIntValue(rawValue, out long parsedInt))
             {
-                return new VariableMutationResult(false, $"Invalid 64-bit integer '{rawValue}'.", null, null, false);
+                return new VariableMutationResult(false, EngineText.Of("diag.runtime.inspector_bad_integer", rawValue), null, null, false);
             }
 
             prev = ReadFrameLocalInt(loc, flat).ToString(CultureInfo.InvariantCulture);
@@ -1609,7 +1611,7 @@ public static class EngineVariableInspector
         int idx = loc.Offset + flat;
         if (loc.IntArray is null || (uint)idx >= (uint)loc.IntArray.Length)
         {
-            throw new InvalidOperationException($"Local variable '{loc.Name}' has no writable backing array at index {flat}.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.no_local_backing", loc.Name, flat));
         }
 
         loc.IntArray[idx] = value;
@@ -1620,7 +1622,7 @@ public static class EngineVariableInspector
         int idx = loc.Offset + flat;
         if (loc.StrArray is null || (uint)idx >= (uint)loc.StrArray.Length)
         {
-            throw new InvalidOperationException($"Local string variable '{loc.Name}' has no writable backing array at index {flat}.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.no_local_backing", loc.Name, flat));
         }
 
         loc.StrArray[idx] = value ?? string.Empty;

@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -28,6 +29,7 @@ public sealed partial class VariableStore
         {
             int totalStatic = module.StaticVariables.Length;
             _maxSlotId = Math.Max(_maxSlotId, module.MaxStaticSlotId);
+            _maxPluginSlotId = Plugins.LinkedPlugins.FirstPluginSlot + (module.Linked?.Variables.Length ?? 0) - 1;
             int reportStep = Math.Max(1, totalStatic / 16);
             for (int i = 0; i < totalStatic; i++)
             {
@@ -124,6 +126,17 @@ public sealed partial class VariableStore
 
     // Not a character that an identifier can contain.
     internal const char ShadowedBuiltinPrefix = '~';
+
+    /// <summary>The number this store gave a built-in, also when a game variable has taken its name.</summary>
+    /// <summary>The stored name of a variable that a script of <paramref name="asker"/> names.</summary>
+    internal string ScopedName(Plugins.PluginUnit? asker, string name) =>
+        _module?.Linked?.ScopeVariableName(asker, name) ?? name;
+
+    internal int? BuiltinSlot(string name) =>
+        _localNameToSlot.TryGetValue(ShadowedBuiltinPrefix + name, out int slotId) || _localNameToSlot.TryGetValue(name, out slotId)
+            || (_module?.TryResolveStaticSlotId(name, out slotId) ?? false)
+            ? slotId
+            : null;
 
     private bool IsBuiltinName(string name) =>
         BuiltinVariableCatalog.TryGet(name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out _);
@@ -241,7 +254,8 @@ public sealed partial class VariableStore
 
     private int RegisterDynamicFunctionStaticSlot(string scopedName, VariableValueKind kind, int length)
     {
-        int slotId = _maxSlotId + 1;
+        // Plugin slots are counted apart, so that the game's numbers are the same with and without plugins.
+        int slotId = _module?.Linked?.OwnerOfFunctionStatic(scopedName) is null ? _maxSlotId + 1 : _maxPluginSlotId + 1;
         var storage = new VariableSlotStorage
         {
             SlotId = slotId,
@@ -275,7 +289,11 @@ public sealed partial class VariableStore
             _coldSlots[slotId] = storage;
         }
 
-        if (slotId > _maxSlotId)
+        if (slotId >= Plugins.LinkedPlugins.FirstPluginSlot)
+        {
+            _maxPluginSlotId = Math.Max(_maxPluginSlotId, slotId);
+        }
+        else if (slotId > _maxSlotId)
         {
             _maxSlotId = slotId;
         }
@@ -335,7 +353,7 @@ public sealed partial class VariableStore
     {
         if (_compilerOptions.SystemNoTarget)
         {
-            throw new InvalidOperationException("Implicit TARGET character variable indexing is disabled by SystemNoTarget.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.no_implicit_target"));
         }
 
         return checked((int)Target);
@@ -358,10 +376,13 @@ public sealed partial class VariableStore
         subIndices = indices;
     }
 
+    /// <summary>Set for a game with plugins: the <c>CompatiRAND</c> option of the code that is running.</summary>
+    internal Func<bool>? CompatiRandOfCaller { get; set; }
+
     private long EvaluateCalcInt(BuiltinCalcKind kind, ReadOnlySpan<long> indices) =>
         kind switch
         {
-            BuiltinCalcKind.Rand => _compilerOptions.CompatiRAND
+            BuiltinCalcKind.Rand => (CompatiRandOfCaller?.Invoke() ?? _compilerOptions.CompatiRAND)
                 ? Random.NextCompatiRand(indices.IsEmpty ? 0L : indices[0])
                 : Random.NextInt64(indices.IsEmpty ? 0L : indices[0]),
             BuiltinCalcKind.CharaNum => _characters.Count,
@@ -526,5 +547,5 @@ public sealed partial class VariableStore
     }
 
     private static void ThrowReadOnly(string name) =>
-        throw new InvalidOperationException($"Cannot modify constant/read-only variable '{name}'.");
+        throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", name));
 }

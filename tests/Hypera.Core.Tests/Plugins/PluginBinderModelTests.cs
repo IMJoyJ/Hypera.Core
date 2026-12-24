@@ -198,12 +198,38 @@ public sealed class PluginBinderModelTests
                         Same(x.Signature.Name, member.Signature.Name) && !x.Signature.CanBeServedBy(member.Signature)),
                 "HPX2006" => owner.Plugin == Index(1) && !binding.Import.Signature.CanBeServedBy(owner.Instruction.Signature),
                 "HPX2007" => owner.Plugin == Index(2) && Index(1) < owner.Plugin
-                    && binding.Import.Signature.CanBeServedBy(Offered(Index(1)).Signature),
+                    && binding.Import.Signature.CanBeServedBy(Offered(Index(1)).Signature)
+                    && AdviceHolds(note, game, plugins, name, Index(1), Index(2)),
                 "HPX2008" => plugins[Index(1)].Obstacle is not null,
                 "HPX2009" => unit == Index(1) && (!owned || owner.Plugin == unit),
                 _ => false,
             };
             Assert.True(truth, $"{at}: {note.Message}");
+        }
+    }
+
+    /// <summary>Does what an HPX2007 says, binds again and looks who has the instruction.</summary>
+    private static bool AdviceHolds(
+        Diagnostic note, ImmutableArray<ExtensionImport> game, BindingCandidate[] plugins, string name, int wanted, int owner)
+    {
+        bool Gets(IEnumerable<BindingCandidate> set) => PluginBinder.Bind(game, [.. set]).Plugins
+            .Single(p => p.Id == plugins[wanted].Id).Serves.Any(n => Same(n, name));
+        IEnumerable<BindingCandidate> Without(params string[] ids) => plugins.Where(p => !ids.Contains(p.Id));
+
+        switch (note.MessageKey)
+        {
+            case null:
+                return Gets(Without(plugins[owner].Id));
+            case "diag.HPX2007.Next":
+                string[] off = note.Arguments[4].Replace("'", "", StringComparison.Ordinal).Split(", ");
+                // With the owner alone switched off, the second one named gets it, and not the wanted one.
+                return off[0] == plugins[owner].Id && off[1] == note.Arguments[3] && !Gets(Without(off[0]))
+                    && PluginBinder.Bind(game, [.. Without(off[0])]).Plugins.Single(p => p.Id == off[1]).Serves.Any(n => Same(n, name))
+                    && Gets(Without(off));
+            default:
+                var moved = plugins.Where((_, i) => i != wanted).ToList();
+                moved.Insert(moved.IndexOf(plugins[owner]), plugins[wanted]);
+                return !Gets(Without(plugins[owner].Id)) && Gets(moved) == (note.MessageKey == "diag.HPX2007.Move");
         }
     }
 
@@ -284,23 +310,46 @@ public sealed class PluginBinderModelTests
     [Fact]
     public void FiveThousandImportsAgainstTwoHundredPluginsBindQuickly()
     {
-        var random = new Random(1);
-        ImmutableArray<ExtensionImport> game = [.. Enumerable.Range(0, 5000).Select(i => new ExtensionImport(Signature("N" + i), i % 2 == 0))];
-        BindingCandidate[] plugins = [.. Enumerable.Range(0, 200).Select(p => new BindingCandidate(
-            "p" + p,
-            [.. Enumerable.Range(0, 5000).OrderBy(_ => random.Next()).Take(75).Select((n, i) => Offers("N" + n, group: i < 15 ? "g" + (i / 3) : null))],
-            [.. Enumerable.Range(0, 20).Select(_ => random.Next(5000)).Distinct().Select(n => Used("N" + n))]))];
+        // A limit in milliseconds says more about the machine than about the binder, so it is compared with a
+        // problem an eighth of the size, bound eight times. Work that grows in proportion takes both about as long;
+        // work that grew with the square would take the large one eight times as long.
+        Func<BindingReport> eighth = Problem(625);
+        Func<BindingReport> whole = Problem(5000);
+        Assert.True(eighth().Instructions.Length > 625);
+        Assert.True(whole().Instructions.Length > 5000);
 
-        TimeSpan best = TimeSpan.MaxValue;
-        for (int run = 0; run < 4; run++)
+        TimeSpan bestEighths = TimeSpan.MaxValue;
+        TimeSpan bestWhole = TimeSpan.MaxValue;
+        for (int run = 0; run < 5; run++)
         {
-            var watch = Stopwatch.StartNew();
-            BindingReport report = PluginBinder.Bind(game, plugins);
-            watch.Stop();
-            Assert.True(report.Instructions.Length > 5000);
-            best = watch.Elapsed < best ? watch.Elapsed : best;
+            bestEighths = Faster(bestEighths, eighth, 8);
+            bestWhole = Faster(bestWhole, whole, 1);
         }
 
-        Assert.True(best < TimeSpan.FromSeconds(1), $"{best.TotalMilliseconds} ms");
+        Assert.True(bestWhole < bestEighths * 4, $"{bestEighths.TotalMilliseconds} ms for 8 x 625, {bestWhole.TotalMilliseconds} ms for 5000");
+
+        static TimeSpan Faster(TimeSpan best, Func<BindingReport> bind, int times)
+        {
+            var watch = Stopwatch.StartNew();
+            for (int i = 0; i < times; i++)
+            {
+                bind();
+            }
+
+            watch.Stop();
+            return watch.Elapsed < best ? watch.Elapsed : best;
+        }
+    }
+
+    /// <summary>A game with <paramref name="size"/> imports and 200 plugins, everything growing with the size.</summary>
+    private static Func<BindingReport> Problem(int size)
+    {
+        var random = new Random(1);
+        ImmutableArray<ExtensionImport> game = [.. Enumerable.Range(0, size).Select(i => new ExtensionImport(Signature("N" + i), i % 2 == 0))];
+        BindingCandidate[] plugins = [.. Enumerable.Range(0, 200).Select(p => new BindingCandidate(
+            "p" + p,
+            [.. Enumerable.Range(0, size).OrderBy(_ => random.Next()).Take(size * 75 / 5000).Select((n, i) => Offers("N" + n, group: i < size * 15 / 5000 ? "g" + (i / 3) : null))],
+            [.. Enumerable.Range(0, size * 20 / 5000).Select(_ => random.Next(size)).Distinct().Select(n => Used("N" + n))]))];
+        return () => PluginBinder.Bind(game, plugins);
     }
 }

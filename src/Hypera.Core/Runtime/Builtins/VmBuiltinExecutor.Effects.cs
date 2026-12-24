@@ -79,17 +79,8 @@ internal static partial class VmBuiltinExecutor
             return value;
         }
 
-        static string Text(long number) => number.ToString(CultureInfo.InvariantCulture);
         throw new ArgumentOutOfRangeException(
             paramName: null,
-            HyperaLocalizer.Default.Format(
-                "diag.runtime_argument_out_of_range",
-                cultureCode: null,
-                "{0}: argument {1} must be between {2} and {3}, but was {4}.",
-                name,
-                Text(index + 1),
-                Text(min),
-                Text(max),
-                Text(value)));
+            EngineText.Of("diag.runtime_argument_out_of_range", name, index + 1, min, max, value));
     }
 }

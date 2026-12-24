@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -283,7 +284,7 @@ internal static partial class VmDispatcher
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool ThrowInvalidCmpPredicate(CmpPredicate predicate) =>
-        throw new InvalidOperationException($"Invalid comparison predicate '{(ushort)predicate}'.");
+        throw new InvalidOperationException(EngineText.Of("diag.runtime.invalid_predicate", (ushort)predicate));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ResolveCharaIndex(
@@ -322,7 +323,7 @@ internal static partial class VmDispatcher
             ImplicitCharaKind.Master => "MASTER",
             ImplicitCharaKind.Player => "PLAYER",
             ImplicitCharaKind.Assi => "ASSI",
-            _ => throw new InvalidOperationException($"Invalid implicit character kind '{(ushort)kind}'."),
+            _ => throw new InvalidOperationException(EngineText.Of("diag.runtime.invalid_character_kind", (ushort)kind)),
         };
         IVariableStore vars = engine.RequireVariablesInterface();
         return vars.TryResolveSlot(varName, out int slotId)
@@ -333,7 +334,7 @@ internal static partial class VmDispatcher
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int ThrowInvalidImplicitChara(ImplicitCharaKind kind) =>
-        throw new InvalidOperationException($"Invalid implicit character kind '{(ushort)kind}'.");
+        throw new InvalidOperationException(EngineText.Of("diag.runtime.invalid_character_kind", (ushort)kind));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static long LoadCharaInt1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
@@ -544,7 +545,7 @@ internal static partial class VmDispatcher
             FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
             if (local.ValueKind != VariableValueKind.Int)
             {
-                throw new InvalidOperationException($"Variable '{local.Name}' is not an integer variable.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", local.Name));
             }
 
             int flat = local.ComputeFlatIndex1D(idx0);
@@ -561,14 +562,14 @@ internal static partial class VmDispatcher
 
         if (origin != VariableSlotOrigin.ModuleStatic)
         {
-            throw new InvalidOperationException($"Unsupported slot origin '{origin}' for AddStoreStaticInt1DImm.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.unsupported_slot_origin", origin));
         }
 
         if (fastVars is not null
             && fastVars.TryGetSlotValueKind(insn.Immediate, out VariableValueKind valueKind)
             && valueKind != VariableValueKind.Int)
         {
-            throw new InvalidOperationException($"Variable slot {insn.Immediate} is not an integer variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.slot_not_integer", insn.Immediate));
         }
 
         long oldVal = fastVars is not null
@@ -632,9 +633,7 @@ internal static partial class VmDispatcher
         int prefixLen = insn.C;
         if ((uint)prefixLen > (uint)combined.Length)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(insn),
-                $"FormatStr1 prefix length {prefixLen} exceeds literal length {combined.Length}.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.print_prefix_length", prefixLen, combined.Length));
         }
 
         ReadOnlySpan<char> prefix = combined.AsSpan(0, prefixLen);
@@ -683,7 +682,7 @@ internal static partial class VmDispatcher
             }
 
             default:
-                throw new InvalidOperationException($"Invalid FormatStr1 value kind '{(ushort)valKind}'.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.invalid_value_kind", (ushort)valKind));
         }
 
         if (!directPrint)
@@ -714,7 +713,7 @@ internal static partial class VmDispatcher
             string resolved = DefaultRuntimeDynamicEvaluator.ResolveLookupVariableName(store, frame, targetName, null);
             if (!store.TryResolveSlot(resolved, out int resolvedSlotId))
             {
-                throw new KeyNotFoundException($"REFBYNAME target variable '{targetName}' was not found.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.refbyname_missing", targetName));
             }
 
             BindRefToGlobalOrCharaSlot(engine, refSlot, resolvedSlotId, hasCharaIdx ? checked((int)intRegs[insn.C]) : -1);
@@ -743,13 +742,12 @@ internal static partial class VmDispatcher
         VariableSlotStorage slot = store.GetSlotOrThrow(targetSlotId);
         if (slot.IsConst || slot.CalcKind != BuiltinCalcKind.None)
         {
-            throw new InvalidOperationException($"Cannot bind #DIM REF '{refSlot.Name}' to constant/calculated variable '{slot.Name}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_to_constant", refSlot.Name, slot.Name));
         }
 
         if (slot.ValueKind != refSlot.ValueKind)
         {
-            throw new InvalidOperationException(
-                $"Cannot bind reference '{refSlot.Name}' ({refSlot.ValueKind}) to variable '{slot.Name}' ({slot.ValueKind}).");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_value_kind", refSlot.Name, refSlot.ValueKind, slot.Name, slot.ValueKind));
         }
 
         if (slot.IsCharaData)
@@ -758,13 +756,12 @@ internal static partial class VmDispatcher
             CharacterStore chars = store.Characters;
             if (!chars.TryGetSchema(targetSlotId, out CharacterSlotSchema? schema) || schema is null)
             {
-                throw new KeyNotFoundException($"Character schema missing for slot {targetSlotId}.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.no_character_schema", targetSlotId));
             }
 
             if (expectedRank > 0 && schema.SubRank != expectedRank)
             {
-                throw new InvalidOperationException(
-                    $"By-reference dimension mismatch: cannot bind '{refSlot.Name}' ({refSlot.ValueKind} {expectedRank}D) to '{slot.Name}' ({slot.ValueKind} {schema.SubRank}D).");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_dimension", refSlot.Name, refSlot.ValueKind, expectedRank, slot.Name, slot.ValueKind, schema.SubRank));
             }
 
             if (slot.ValueKind != VariableValueKind.Str)
@@ -781,8 +778,7 @@ internal static partial class VmDispatcher
 
         if (expectedRank > 0 && slot.Rank != expectedRank)
         {
-            throw new InvalidOperationException(
-                $"By-reference dimension mismatch: cannot bind '{refSlot.Name}' ({refSlot.ValueKind} {expectedRank}D) to '{slot.Name}' ({slot.ValueKind} {slot.Rank}D).");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_dimension", refSlot.Name, refSlot.ValueKind, expectedRank, slot.Name, slot.ValueKind, slot.Rank));
         }
 
         if (slot.ValueKind != VariableValueKind.Str)

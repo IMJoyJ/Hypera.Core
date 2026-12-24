@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
 
@@ -478,7 +479,7 @@ public sealed partial class VariableSlotStorage
             1 => ComputeFlatIndex1D(indices[0]),
             2 => ComputeFlatIndex2D(indices[0], indices[1]),
             3 => ComputeFlatIndex3D(indices[0], indices[1], indices[2]),
-            _ => throw new ArgumentOutOfRangeException(nameof(indices), $"Too many indices for variable '{Name}'."),
+            _ => throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.too_many_indices", Name)),
         };
     }
 
@@ -535,11 +536,11 @@ public sealed partial class VariableSlotStorage
         };
 
     private void ThrowIndexOutOfRange(long idx) =>
-        throw new IndexOutOfRangeException($"Index {idx} is out of bounds [0..{Dim0}) for variable '{Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index_out_of_range", idx, Dim0, Name));
 
     private void ThrowIndexOutOfRange2D(long idx0, long idx1) =>
-        throw new IndexOutOfRangeException($"Index ({idx0}, {idx1}) is out of bounds ({Dim0}, {Dim1}) for variable '{Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index2_out_of_range", idx0, idx1, Dim0, Dim1, Name));
 
     private void ThrowIndexOutOfRange3D(long idx0, long idx1, long idx2) =>
-        throw new IndexOutOfRangeException($"Index ({idx0}, {idx1}, {idx2}) is out of bounds ({Dim0}, {Dim1}, {Dim2}) for variable '{Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index3_out_of_range", idx0, idx1, idx2, Dim0, Dim1, Dim2, Name));
 }

@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
@@ -19,6 +20,7 @@ public sealed partial class RuntimeDynamicCompiler
         int maxInstructions = 200_000,
         bool captureUndoCheckpoint = true)
     {
+        using var language = EngineText.Use(engine?.Language, engine?.Module);
         ArgumentNullException.ThrowIfNull(engine);
         if (string.IsNullOrWhiteSpace(code))
         {
@@ -58,6 +60,21 @@ public sealed partial class RuntimeDynamicCompiler
                     ErrorMessage: null,
                     Diagnostics: []);
             }
+            catch (Exception refused) when (EvaluationRefusedException.Is(refused))
+            {
+                // Not to be run again as a statement, where it would be done.
+                engine.RecordDiagnostic("EVAL", $"{trimmed} => {refused.Message}", includeCallerLocation: false);
+                return new SideConsoleExecutionResult(
+                    Success: false,
+                    ExecutedAsBlock: false,
+                    OutputText: string.Empty,
+                    ResultInt: null,
+                    ResultStr: null,
+                    UndoCheckpointCaptured: false,
+                    InterruptedByInteractiveOrFlow: true,
+                    ErrorMessage: refused.Message,
+                    Diagnostics: []);
+            }
             catch
             {
                 // Fall through to full transient ERB block compiler so arbitrary single-line instructions
@@ -72,21 +89,22 @@ public sealed partial class RuntimeDynamicCompiler
             _symbols,
             _module,
             diagnostics,
-            isDebugMode: true);
+            isDebugMode: true,
+            owner: _owner);
 
         ImmutableArray<Diagnostic> diagItems = diagnostics.ToImmutableArray();
         var formattedDiags = new List<string>(diagItems.Length);
         foreach (Diagnostic d in diagItems)
         {
-            formattedDiags.Add($"[{d.Severity}] {d.Code} (L{d.Span.StartLine}): {d.Message}");
+            formattedDiags.Add($"[{d.Severity}] {d.Code} (L{d.Span.StartLine}): {d.FormatMessage(HyperaLocalizer.Default, EngineText.Language)}");
         }
 
         if (overlay is null || diagnostics.HasErrors)
         {
             string firstError = formattedDiags.Count > 0
                 ? string.Join(Environment.NewLine, formattedDiags)
-                : "Failed to compile Side Console code block.";
-            engine.RecordDiagnostic("EVAL", $"Side console compile error: {firstError}", includeCallerLocation: false);
+                : EngineText.Of("diag.runtime.side_console_compile_failed");
+            engine.RecordDiagnostic("EVAL", EngineText.Of("diag.runtime.side_console_compile_error", firstError), includeCallerLocation: false);
             return new SideConsoleExecutionResult(
                 Success: false,
                 ExecutedAsBlock: true,

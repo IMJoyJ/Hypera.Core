@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Collections.Immutable;
 using System.Globalization;
 using Hypera.Bytecode;
@@ -90,6 +91,8 @@ public sealed partial class RuntimeDynamicCompiler
             strRegisterCount: strCount)
         {
             LocalSlots = activeFrame?.LocalSlots ?? [],
+            Owner = activeFrame?.Owner,
+            ArgumentCount = activeFrame?.ArgumentCount ?? 0,
         };
 
         MethodOverloadSpec? matchedOv = null;
@@ -152,24 +155,33 @@ public sealed partial class RuntimeDynamicCompiler
     {
         if (um.TargetFunctionId < 0)
         {
-            throw new KeyNotFoundException($"Target function '@{um.FunctionName}' was not found.");
+            throw new KeyNotFoundException(EngineText.Of("diag.runtime.function_not_found", um.FunctionName));
         }
 
-        CallFrame caller = CreateUserCallHostFrame(um.TargetFunctionId, um.Arguments, expectsStr: false, engine, activeFrame, out Instruction callInsn);
-        engine.RunSynchronousCall(caller, callInsn);
-        return caller.IntRegisters[0];
+        return CallUserMethod(um.TargetFunctionId, um.Arguments, expectsStr: false, engine, activeFrame).IntRegisters[0];
     }
 
     private string EvalUserMethodStr(UserMethodCallExpr um, EmueraEngine engine, CallFrame? activeFrame)
     {
         if (um.TargetFunctionId < 0)
         {
-            throw new KeyNotFoundException($"Target function '@{um.FunctionName}' was not found.");
+            throw new KeyNotFoundException(EngineText.Of("diag.runtime.function_not_found", um.FunctionName));
         }
 
-        CallFrame caller = CreateUserCallHostFrame(um.TargetFunctionId, um.Arguments, expectsStr: true, engine, activeFrame, out Instruction callInsn);
+        return CallUserMethod(um.TargetFunctionId, um.Arguments, expectsStr: true, engine, activeFrame).StrRegisters[0] ?? string.Empty;
+    }
+
+    /// <summary>Runs a function to its end; the returned host frame holds the result in register 0.</summary>
+    private CallFrame CallUserMethod(
+        int functionId,
+        ImmutableArray<ExprNode?> arguments,
+        bool expectsStr,
+        EmueraEngine engine,
+        CallFrame? activeFrame)
+    {
+        CallFrame caller = CreateUserCallHostFrame(functionId, arguments, expectsStr, engine, activeFrame, out Instruction callInsn);
         engine.RunSynchronousCall(caller, callInsn);
-        return caller.StrRegisters[0];
+        return caller;
     }
 
     private CallFrame CreateUserCallHostFrame(
@@ -193,6 +205,8 @@ public sealed partial class RuntimeDynamicCompiler
             strRegisterCount: strCount)
         {
             LocalSlots = activeFrame?.LocalSlots ?? [],
+            Owner = activeFrame?.Owner,
+            ArgumentCount = activeFrame?.ArgumentCount ?? 0,
         };
 
         FunctionDescriptor targetDesc = _module.Functions[targetFnId];
@@ -274,12 +288,12 @@ public sealed partial class RuntimeDynamicCompiler
                     : engine.RequireVariablesInterface().TryResolveSlot(qualifiedName, out targetSlotId);
                 if (!resolved)
                 {
-                    throw new KeyNotFoundException($"Unknown variable '{qualifiedName}'.");
+                    throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", qualifiedName));
                 }
             }
             else
             {
-                throw new KeyNotFoundException($"Unknown variable '{va.Variable.Name}'.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", va.Variable.Name));
             }
         }
 

@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
 
@@ -84,7 +85,7 @@ public sealed class FrameLocalStorage
     {
         if (ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Cannot bind numeric array to string reference '{Name}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.numeric_to_string_ref", Name));
         }
 
         IntArray = backing;
@@ -102,7 +103,7 @@ public sealed class FrameLocalStorage
     {
         if (ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Cannot bind string array to integer reference '{Name}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.string_to_numeric_ref", Name));
         }
 
         StrArray = backing;
@@ -145,12 +146,12 @@ public sealed class FrameLocalStorage
     {
         if (other.ValueKind != ValueKind)
         {
-            throw new InvalidOperationException($"Type mismatch binding reference '{Name}' from '{other.Name}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_type_mismatch", Name, other.Name));
         }
 
         if (Scope == VariableScopeKind.Reference && !other.IsBoundRef && other.Scope == VariableScopeKind.Reference)
         {
-            throw new InvalidOperationException($"Reference variable '{other.Name}' is unbound.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_unbound", other.Name));
         }
 
         IntArray = other.IntArray;
@@ -211,7 +212,7 @@ public sealed class FrameLocalStorage
             1 => ComputeFlatIndex1D(indices[0]),
             2 => ComputeFlatIndex2D(indices[0], indices[1]),
             3 => ComputeFlatIndex3D(indices[0], indices[1], indices[2]),
-            _ => throw new ArgumentOutOfRangeException(nameof(indices), "Variables support at most 3 dimensions."),
+            _ => throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.three_dimensions")),
         };
     }
 
@@ -258,14 +259,14 @@ public sealed class FrameLocalStorage
     }
 
     private void ThrowUnbound() =>
-        throw new InvalidOperationException($"Reference variable '{Name}' has not been bound to an array.");
+        throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_not_bound_to_array", Name));
 
     private void ThrowOutOfRange(long idx, int len) =>
-        throw new IndexOutOfRangeException($"Index {idx} is out of bounds [0..{len}) for local/ref variable '{Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index_out_of_range", idx, len, Name));
 
     private void ThrowOutOfRange2D(long idx0, long idx1) =>
-        throw new IndexOutOfRangeException($"Index ({idx0}, {idx1}) is out of bounds ({Dim0}, {Dim1}) for local/ref variable '{Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index2_out_of_range", idx0, idx1, Dim0, Dim1, Name));
 
     private void ThrowOutOfRange3D(long idx0, long idx1, long idx2) =>
-        throw new IndexOutOfRangeException($"Index ({idx0}, {idx1}, {idx2}) is out of bounds ({Dim0}, {Dim1}, {Dim2}) for local/ref variable '{Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index3_out_of_range", idx0, idx1, idx2, Dim0, Dim1, Dim2, Name));
 }

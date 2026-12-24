@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -109,7 +110,12 @@ public sealed partial class EmueraEngine : IDisposable
             concreteVars.EnvironmentProvider = () => HostEnvironment;
             concreteVars.CurrentFileProvider = ResolveCurrentSourceFile;
             concreteVars.CurrentLineProvider = ResolveCurrentSourceLine;
-            concreteVars.CurrentFunctionProvider = () => _callStack.Count > 0 ? _callStack[^1].FunctionName : string.Empty;
+            if (module.Linked is not null)
+            {
+                concreteVars.IsOwnVariableOfCaller = IsVariableOfRunningPlugin;
+                concreteVars.CompatiRandOfCaller = () => (RunningPlugin?.Options ?? Module.CompilerOptions).CompatiRAND;
+            }
+            concreteVars.CurrentFunctionProvider = () => _callStack.Count > 0 ? _callStack[^1].ScriptFunctionName : string.Empty;
         }
 
         Audio = audio ?? new NullAudioBackend();
@@ -235,9 +241,7 @@ public sealed partial class EmueraEngine : IDisposable
         IDatabaseBackendFactory? factory = _databaseBackendFactory;
         if (factory is null)
         {
-            throw new InvalidOperationException(
-                "Script invoked a SQL_* database builtin, but no IDatabaseBackendFactory was registered on this host. " +
-                "Configure HyperaGameLoadOptions.DatabaseBackendFactory or EmueraEngine.DatabaseBackendFactory.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.no_database"));
         }
 
         var context = new DatabaseBackendContext(
@@ -325,6 +329,12 @@ public sealed partial class EmueraEngine : IDisposable
 
     internal void EmitYieldFrame(long awaitMilliseconds, bool notifyRedrawFlush, DisplayFrameReason reason)
     {
+        // An evaluation has no time to give away: the wait that the game is in goes on.
+        if (_evaluations > 0)
+        {
+            return;
+        }
+
         LastAwaitMilliseconds = awaitMilliseconds;
         Status = EngineStepStatus.Yielded;
         if (notifyRedrawFlush)
@@ -362,9 +372,42 @@ public sealed partial class EmueraEngine : IDisposable
     public string LastOutputLog { get; private set; } = string.Empty;
     public IReadOnlyDictionary<ConfigCode, object>? ConfigRawValues { get; private set; }
 
+    /// <summary>The one answer to which instructions, constants, jump tables and source files belong to a frame.</summary>
+    internal CodeSegment CodeOf(CallFrame frame) => frame.Code ?? Module.OwnCode;
+
     internal List<CallFrame> InternalCallStack => _callStack;
     internal bool HasActiveFrames => _callStack.Count > 0;
-    internal IDynamicEvaluator ActiveDynamicEvaluator => DynamicEvaluator ?? DefaultRuntimeDynamicEvaluator.Instance;
+    internal IDynamicEvaluator ActiveDynamicEvaluator =>
+        DynamicEvaluator is Compiler.RuntimeDynamicCompiler compiler && RunningPlugin is { } plugin
+            ? compiler.For(plugin)
+            : DynamicEvaluator ?? DefaultRuntimeDynamicEvaluator.Instance;
+
+    /// <summary>The plugin whose function is on top of the call stack, or <see langword="null"/>.</summary>
+    internal Plugins.PluginUnit? RunningPlugin => _callStack.Count > 0 ? _callStack[^1].Owner : null;
+
+    private bool IsVariableOfRunningPlugin(string name)
+    {
+        if (RunningPlugin is not { } plugin)
+        {
+            return false;
+        }
+
+        CallFrame frame = _callStack[^1];
+        if (frame.TryGetLocal(name, plugin.Options.IgnoreCase, out _) || plugin.Variables.ContainsKey(name))
+        {
+            return true;
+        }
+
+        // A static variable of the running function is stored as name@function.
+        return (uint)frame.FunctionId < (uint)Module.Functions.Length
+            && Module.Functions[frame.FunctionId] is { Segment: not null } function
+            && function.Segment.Owner == plugin
+            && plugin.Variables.ContainsKey($"{name}@{plugin.ShortName(function.Name)}");
+    }
+
+    /// <summary>The stored name of a variable that the running script names.</summary>
+    internal string ScopedVariableName(string name) =>
+        Module.Linked?.ScopeVariableName(RunningPlugin, name) ?? name;
 
     public void ConfigureSaveDirectory(WritableSaveDirectory saveDirectory) =>
         ConfigureWritableStorage(saveDirectory);
@@ -387,6 +430,7 @@ public sealed partial class EmueraEngine : IDisposable
     /// </summary>
     public void StartSystemFlow(SystemPhaseKind initialPhase = SystemPhaseKind.Title)
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         SystemFlow.BeginPhase(initialPhase, isForceBegin: true);
         Status = EngineStepStatus.Running;
@@ -395,6 +439,7 @@ public sealed partial class EmueraEngine : IDisposable
     public void PushEntryFrame(FunctionDescriptor entryFunction)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        using var language = EngineText.Use(Language, Module);
         ArgumentNullException.ThrowIfNull(entryFunction);
 
         FunctionRuntimePlan plan = GetOrCreateFunctionPlan(entryFunction);
@@ -405,6 +450,7 @@ public sealed partial class EmueraEngine : IDisposable
     public EngineStepStatus Step(int maxInstructions = 0)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        using var language = EngineText.Use(Language, Module);
         if (Status is EngineStepStatus.WaitingInput or EngineStepStatus.Completed or EngineStepStatus.Faulted)
         {
             return Status;
@@ -431,22 +477,45 @@ public sealed partial class EmueraEngine : IDisposable
 
                 return Status;
             }
+            catch (FlowChangedException) when (Status != EngineStepStatus.Completed)
+            {
+                // The next round runs what the change of flow left to do.
+            }
+            catch (FlowChangedException)
+            {
+                FlushPendingLine();
+                NotifyRedrawFlush();
+                EmitSnapshotInternal(DisplayFrameReason.Completed);
+                return Status;
+            }
             catch (Exception ex) when (passiveDebugRecoveries < 64 && TryRecoverFromPassiveDebugPrintFault(ex))
             {
                 passiveDebugRecoveries++;
             }
             catch (Exception ex)
             {
-                FaultException = ex;
+                Exception fault = AttributeToPlugin(ex);
+                FaultException = fault;
                 Status = EngineStepStatus.Faulted;
                 FlushPendingLine();
-                RecordDiagnostic("FAULT", $"{ex.GetType().Name}: {ex.Message}", includeCallerLocation: true);
+                RecordDiagnostic("FAULT", $"{ex.GetType().Name}: {fault.Message}", includeCallerLocation: true);
                 NotifyRedrawFlush();
                 EmitSnapshotInternal(DisplayFrameReason.Faulted);
                 return Status;
             }
         }
     }
+
+    /// <summary>A fault that happens in the code of a plugin says so; one of the game stays as it is.</summary>
+    private Exception AttributeToPlugin(Exception fault) =>
+        fault is not PluginFaultException && _callStack.Count > 0 && _callStack[^1].Owner is { } plugin
+            ? new PluginFaultException(
+                fault,
+                plugin.Id,
+                plugin.Package.Version.ToString(),
+                ResolveCurrentSourceFile(),
+                ResolveCurrentSourceLine())
+            : fault;
 
     private bool TryRecoverFromPassiveDebugPrintFault(Exception ex)
     {
@@ -471,7 +540,7 @@ public sealed partial class EmueraEngine : IDisposable
                 guarded.ProgramCounter = skipToPc;
                 RecordDiagnostic(
                     "DEBUGPRINT",
-                    $"Skipped faulty DEBUGPRINT* expression in non-debug mode: {ex.GetType().Name}: {ex.Message}",
+                    EngineText.Of("diag.runtime.debugprint_skipped", $"{ex.GetType().Name}: {ex.Message}"),
                     dedupeKey: null,
                     includeCallerLocation: true);
                 return true;
@@ -484,6 +553,7 @@ public sealed partial class EmueraEngine : IDisposable
     public void SubmitInput(InputResponse response)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        using var language = EngineText.Use(Language, Module);
         ArgumentNullException.ThrowIfNull(response);
 
         if (Status != EngineStepStatus.WaitingInput || PendingInputRequest is null)
@@ -600,6 +670,39 @@ public sealed partial class EmueraEngine : IDisposable
             [.. _displayOperations],
             PendingInputRequest);
 
+    /// <summary>
+    /// Where <paramref name="frame"/> is in the script, in the game or in the plugin that the frame belongs to.
+    /// </summary>
+    public bool TryGetSourceLocation(CallFrame frame, out SourceLocation location)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        return CodeOf(frame).SourceMap.TryLookup(Math.Max(0, frame.ProgramCounter - 1), out location);
+    }
+
+    /// <summary>
+    /// The fault that stopped the engine as a user reads it, with its place in the script, in the game or in a
+    /// plugin; null while the engine has not faulted.
+    /// </summary>
+    public string? DescribeFault()
+    {
+        if (FaultException is not { } fault)
+        {
+            return null;
+        }
+
+        // A fault in a plugin names the plugin and the place itself.
+        if (fault is PluginFaultException)
+        {
+            return fault.Message;
+        }
+
+        using var language = EngineText.Use(Language, Module);
+        IReadOnlyList<SourceLocation> trace = GetSourceStackTrace();
+        return trace.Count > 0
+            ? EngineText.Of("diag.runtime.fault_at", fault.Message, trace[0].DisplayName, trace[0].LineNo)
+            : fault.Message;
+    }
+
     public IReadOnlyList<SourceLocation> GetSourceStackTrace()
     {
         var locations = new List<SourceLocation>(_callStack.Count);
@@ -607,7 +710,7 @@ public sealed partial class EmueraEngine : IDisposable
         {
             CallFrame frame = _callStack[i];
             int pc = Math.Max(0, frame.ProgramCounter - 1);
-            SourceMap sourceMap = frame.CodeOverlay?.SourceMap ?? Module.SourceMap;
+            SourceMap sourceMap = CodeOf(frame).SourceMap;
             if (sourceMap.TryLookup(pc, out SourceLocation loc))
             {
                 locations.Add(loc);
@@ -626,7 +729,7 @@ public sealed partial class EmueraEngine : IDisposable
         if (_callStack.Count == 0) return string.Empty;
         CallFrame frame = _callStack[^1];
         int pc = Math.Max(0, frame.ProgramCounter - 1);
-        SourceMap sourceMap = frame.CodeOverlay?.SourceMap ?? Module.SourceMap;
+        SourceMap sourceMap = CodeOf(frame).SourceMap;
         if (sourceMap.TryLookup(pc, out SourceLocation loc))
         {
             return loc.DisplayName;
@@ -642,7 +745,7 @@ public sealed partial class EmueraEngine : IDisposable
         if (_callStack.Count == 0) return 0L;
         CallFrame frame = _callStack[^1];
         int pc = Math.Max(0, frame.ProgramCounter - 1);
-        SourceMap sourceMap = frame.CodeOverlay?.SourceMap ?? Module.SourceMap;
+        SourceMap sourceMap = CodeOf(frame).SourceMap;
         if (sourceMap.TryLookup(pc, out SourceLocation loc))
         {
             return loc.LineNo;
@@ -659,7 +762,7 @@ public sealed partial class EmueraEngine : IDisposable
             && fd is not null
             && (fd.HeaderFileId >= 0 || fd.HeaderLineNo > 0))
         {
-            if (fd.HeaderFileId >= 0 && Module.SourceMap.TryGetFile(fd.HeaderFileId, out SourceFileEntry file))
+            if (fd.HeaderFileId >= 0 && CodeOf(frame).SourceMap.TryGetFile(fd.HeaderFileId, out SourceFileEntry file))
             {
                 location = new SourceLocation(file.FileId, file.VirtualPath, file.DisplayName, fd.HeaderLineNo);
                 return true;
@@ -720,13 +823,21 @@ public sealed partial class EmueraEngine : IDisposable
         ClearUndoHistory();
         _databaseSession?.Dispose();
         _databaseSession = null;
-        Graphics.Dispose();
-        Sprites.Dispose();
-        Fonts.Dispose();
+        ReleaseDrawingResources();
         Audio.Dispose();
         if (OwnsFileSystem)
         {
             FileSystem.Dispose();
         }
+    }
+
+    /// <summary>Gives back the fonts, canvases and pictures, which is most of what an engine holds natively.</summary>
+    internal void ReleaseDrawingResources()
+    {
+        // First: it waits for a host that is drawing a frame from the surfaces and sprites below.
+        Glyphs.Dispose();
+        Graphics.Dispose();
+        Sprites.Dispose();
+        Fonts.Dispose();
     }
 }

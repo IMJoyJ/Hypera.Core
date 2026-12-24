@@ -58,6 +58,9 @@ public sealed record ReplayPlaybackOptions
     /// <summary>When <see langword="false"/> (default), rejects tapes whose module SHA-256 fingerprint differs.</summary>
     public bool AllowFingerprintMismatch { get; init; }
 
+    /// <summary>Plays a replay although other plugins are linked than while it was recorded.</summary>
+    public bool AllowPluginMismatch { get; init; }
+
     /// <summary>When <see langword="true"/> (default), verifies recorded <c>StateCheckpointDigest</c> events at each input stop.</summary>
     public bool VerifyStateDigests { get; init; } = true;
 
@@ -89,6 +92,7 @@ public enum ReplayDivergenceKind : byte
     EngineFaulted = 7,
     SnapshotRestoreFailed = 8,
     ExecutionBudgetExceeded = 9,
+    PluginMismatch = 10,
 }
 
 public sealed record ReplayDivergence(

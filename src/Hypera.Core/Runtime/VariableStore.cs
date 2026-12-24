@@ -19,6 +19,7 @@ public sealed partial class VariableStore : IVariableStore
     private readonly VariableSlotStorage?[] _hotSlots = new VariableSlotStorage?[HotSlotCapacity];
     private readonly Dictionary<int, VariableSlotStorage> _coldSlots = [];
     private int _maxSlotId = -1;
+    private int _maxPluginSlotId = Plugins.LinkedPlugins.FirstPluginSlot - 1;
     private long _dynamicSlotVersion;
 
     internal long DynamicSlotVersion => _dynamicSlotVersion;

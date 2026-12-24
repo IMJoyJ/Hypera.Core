@@ -22,6 +22,7 @@ public sealed class ReplayRecorder : IDisposable
     private readonly DateTimeOffset _startedAtUtc;
     private readonly bool _captureNewRandomDraws;
 
+    private readonly HyperaEnvironment _environment;
     private int _inputCount;
     private int _lastKeyframeInputIndex = -1;
     private bool _stopped;
@@ -37,6 +38,8 @@ public sealed class ReplayRecorder : IDisposable
 
         bool useNewRandom = engine.Module.CompilerOptions.UseNewRandom;
         _captureNewRandomDraws = _options.CaptureNewRandomDraws ?? useNewRandom;
+
+        _environment = engine.HostEnvironment;
 
         bool mustStartFromSnapshot = _options.CaptureFromCurrentState || !engine.IsAtCleanInitialState;
         _initialSnapshotBytes = mustStartFromSnapshot
@@ -105,6 +108,8 @@ public sealed class ReplayRecorder : IDisposable
             GameCode = _engine.FastVariables?.GameBase.Code ?? 0L,
             ModuleFingerprint = _engine.ComputeModuleFingerprint(),
             PackageFingerprint = _options.PackageFingerprint,
+            Plugins = PluginStamp.Of(_engine.Module),
+            Environment = _environment,
             InitialRandomSeed = _engine.InitialRandomSeed,
             UseNewRandom = _engine.Module.CompilerOptions.UseNewRandom,
             StartsFromSnapshot = StartsFromSnapshot,

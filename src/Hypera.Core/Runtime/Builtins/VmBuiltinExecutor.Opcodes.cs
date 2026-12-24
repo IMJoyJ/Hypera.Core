@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -25,7 +26,7 @@ internal static partial class VmBuiltinExecutor
 
         if (allowConstString && (flags & PrintModifierFlags.ConstString) != 0)
         {
-            var strConsts = frame.CodeOverlay is { } overlay ? overlay.StringConstants : engine.Module.StringConstants;
+            var strConsts = engine.CodeOf(frame).StringConstants;
             return strConsts[insn.Immediate];
         }
 
@@ -186,7 +187,7 @@ internal static partial class VmBuiltinExecutor
 
             case OpCode.PrintImg:
             {
-                string resName = strRegs[insn.A] ?? string.Empty;
+                string resName = engine.ShownSprite(strRegs[insn.A] ?? string.Empty);
                 int w = insn.B < intRegs.Length ? (int)intRegs[insn.B] : engine.Options.FontSize;
                 int h = insn.C < intRegs.Length ? (int)intRegs[insn.C] : engine.Options.FontSize;
                 int y = insn.D < intRegs.Length ? (int)intRegs[insn.D] : 0;
@@ -248,7 +249,7 @@ internal static partial class VmBuiltinExecutor
                 {
                     engine.RecordDiagnostic(
                         "FONT",
-                        $"SETFONT requested unregistered font '{fontName}' (custom aliases: {string.Join(", ", engine.Fonts.CustomFamilyNames)})",
+                        EngineText.Of("diag.runtime.setfont_unregistered", fontName, string.Join(", ", engine.Fonts.CustomFamilyNames)),
                         dedupeKey: $"SETFONT:{fontName.Trim()}");
                 }
 
@@ -342,7 +343,7 @@ internal static partial class VmBuiltinExecutor
             }
 
             default:
-                throw new InvalidOperationException($"Invalid FormatStr1 print kind '{(ushort)printKind}'.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.invalid_print_kind", (ushort)printKind));
         }
     }
 
@@ -358,33 +359,33 @@ internal static partial class VmBuiltinExecutor
         switch (insn.Op)
         {
             case OpCode.GraphicsCreate:
-                ir[insn.A] = engine.Graphics.Create((int)ir[insn.B], (int)ir[insn.C], (int)ir[insn.D]) ? 1L : 0L;
+                ir[insn.A] = engine.Graphics.Create(engine.CreateCanvasId(ir[insn.B]), (int)ir[insn.C], (int)ir[insn.D]) ? 1L : 0L;
                 break;
 
             case OpCode.GraphicsDispose:
-                ir[insn.A] = engine.Graphics.DisposeSurface((int)ir[insn.B]) ? 1L : 0L;
+                ir[insn.A] = engine.Graphics.DisposeSurface(engine.OwnCanvasId(ir[insn.B])) ? 1L : 0L;
                 break;
 
             case OpCode.GraphicsClear:
-                ir[insn.A] = engine.Graphics.Clear((int)ir[insn.B], (uint)ir[insn.C]) ? 1L : 0L;
+                ir[insn.A] = engine.Graphics.Clear(engine.CanvasId(ir[insn.B]), (uint)ir[insn.C]) ? 1L : 0L;
                 break;
 
             case OpCode.SpriteDispose:
-                ir[insn.A] = engine.Sprites.DisposeSprite(sr[insn.B] ?? string.Empty) ? 1L : 0L;
+                ir[insn.A] = engine.Sprites.DisposeSprite(engine.OwnSprite(sr[insn.B] ?? string.Empty)) ? 1L : 0L;
                 break;
 
             case OpCode.CbgSetGraphics:
-                engine.ConsoleBuffer.CbgSetGraphics((int)ir[insn.B], (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
+                engine.ConsoleBuffer.CbgSetGraphics(engine.ShownCanvasId(ir[insn.B]), (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
                 if (insn.A < ir.Length) ir[insn.A] = 1L;
                 break;
 
             case OpCode.CbgSetButtonMap:
-                engine.ConsoleBuffer.CbgSetButtonMap((int)ir[insn.B]);
+                engine.ConsoleBuffer.CbgSetButtonMap(engine.ShownCanvasId(ir[insn.B]));
                 if (insn.A < ir.Length) ir[insn.A] = 1L;
                 break;
 
             case OpCode.CbgSetSprite:
-                engine.ConsoleBuffer.CbgSetSprite(sr[insn.B] ?? string.Empty, (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
+                engine.ConsoleBuffer.CbgSetSprite(engine.ShownSprite(sr[insn.B] ?? string.Empty), (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
                 if (insn.A < ir.Length) ir[insn.A] = 1L;
                 break;
 

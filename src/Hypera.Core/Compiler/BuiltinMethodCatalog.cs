@@ -53,7 +53,7 @@ public sealed record BuiltinMethodSpec(
 public static class BuiltinMethodBaseline
 {
     /// <summary>Whether the method was added after HEB v5 was finalised, so that no older game can have meant it.</summary>
-    public static bool IsNewer(BuiltinMethodKind kind) => (int)kind is > 309 and < 1000 or > 1002;
+    public static bool IsNewer(BuiltinMethodKind kind) => (int)kind is > 310 and < 1000 or > 1002;
 }
 
 /// <summary>
@@ -496,6 +496,7 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.SQL_READER_CLOSE, VariableValueKind.Int, Ov([I])),
             M(BuiltinMethodKind.SQL_IMPORT_MAP_XML, VariableValueKind.Int, Ov([S, S, S])),
             M(BuiltinMethodKind.HPR_HASINSTR, VariableValueKind.Int, Ov([S])),
+            M(BuiltinMethodKind.HPR_ARGCOUNT, VariableValueKind.Int, Ov([])),
         ];
     }
 

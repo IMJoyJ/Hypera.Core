@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.IO.Enumeration;
 using System.Text;
 
@@ -27,7 +28,7 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
         _rootFullPath = Path.GetFullPath(rootDirectory);
         if (!Directory.Exists(_rootFullPath))
         {
-            throw new DirectoryNotFoundException($"Virtual root directory does not exist: '{_rootFullPath}'.");
+            throw new DirectoryNotFoundException(EngineText.Of("diag.runtime.virtual_root_missing", _rootFullPath));
         }
 
         _encodingDetector = encodingDetector ?? EncodingDetector.Default;
@@ -35,6 +36,29 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
         _fileIndex = new Dictionary<string, string>(VfsPathNormalizer.Comparer);
         _directoryIndex = new HashSet<string>(VfsPathNormalizer.Comparer) { string.Empty };
         RebuildIndex();
+    }
+
+    /// <summary>
+    /// The folder in which a host keeps its own files beside a game's saves, such as the plugins a player added.
+    /// It is never part of the game: it is not listed, loaded or packed, also with dot directories included.
+    /// </summary>
+    public const string HostDataDirectory = ".hypera";
+
+    internal static bool IsHostData(ReadOnlySpan<char> name) =>
+        name.Equals(HostDataDirectory, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether a normalized virtual path lies in a <see cref="HostDataDirectory"/>.</summary>
+    internal static bool IsHostDataPath(string path)
+    {
+        foreach (Range part in path.AsSpan().Split('/'))
+        {
+            if (IsHostData(path.AsSpan(part)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public string RootDescription => _rootFullPath;
@@ -153,7 +177,7 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
             return physicalPath;
         }
 
-        throw new FileNotFoundException($"Virtual file not found: '{normalized}'.", normalized);
+        throw new FileNotFoundException(EngineText.Of("diag.runtime.virtual_file_missing", normalized), normalized);
     }
 
     private void RebuildIndex()
@@ -177,9 +201,11 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
             })
         {
             ShouldIncludePredicate = (ref FileSystemEntry entry) =>
-                includeDotDirs || !entry.IsDirectory || entry.FileName.Length == 0 || entry.FileName[0] != '.',
+                !entry.IsDirectory || entry.FileName.Length == 0 || entry.FileName[0] != '.'
+                || (includeDotDirs && !IsHostData(entry.FileName)),
             ShouldRecursePredicate = (ref FileSystemEntry entry) =>
-                includeDotDirs || entry.FileName.Length == 0 || entry.FileName[0] != '.',
+                entry.FileName.Length == 0 || entry.FileName[0] != '.'
+                || (includeDotDirs && !IsHostData(entry.FileName)),
         };
 
         foreach ((string fullPath, bool isDirectory) in entries)

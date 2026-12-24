@@ -33,7 +33,10 @@ public static partial class SaveStateCodec
         return ms.ToArray();
     }
 
-    public static void Serialize(EngineSaveState state, Stream output, int compressionLevel = 3)
+    public static void Serialize(EngineSaveState state, Stream output, int compressionLevel = 3) =>
+        Serialize(state, output, compressionLevel, SaveStateReadOptions.Default.MaxUncompressedPayloadBytes);
+
+    internal static void Serialize(EngineSaveState state, Stream output, int compressionLevel, long maxPayloadBytes)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(output);
@@ -54,7 +57,14 @@ public static partial class SaveStateCodec
                 WriteGraphicsSection(writer, payload.Graphics);
                 WriteSpritesSection(writer, payload.Sprites);
                 WriteEngineRuntimeSection(writer, payload.Engine);
+                WriteObjectOwners(writer, payload.ObjectOwners);
                 writer.Flush();
+            }
+
+            // Nothing is written that could not be read back.
+            if (payloadMs.Length > maxPayloadBytes)
+            {
+                throw new InvalidOperationException(EngineText.Of("diag.savestate.too_large", payloadMs.Length >> 20, maxPayloadBytes >> 20));
             }
 
             rawPayload = payloadMs.ToArray();
@@ -140,7 +150,7 @@ public static partial class SaveStateCodec
             errorMessage = ex.Message;
             return false;
         }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or JsonException)
+        catch (Exception ex)
         {
             metadata = null;
             failureReason = SaveStateRestoreFailureReason.InvalidFormat;
@@ -182,8 +192,8 @@ public static partial class SaveStateCodec
                 $"Declared compressed .hss payload size ({compressedLen}) is out of valid bounds.");
         }
 
-        byte[] storedBytes = new byte[(int)compressedLen];
-        ReadExactlyOrThrow(input, storedBytes, SaveStateRestoreFailureReason.CorruptPayload, "Truncated .hss compressed payload.");
+        byte[] storedBytes = StreamReads.Bytes(input, (int)compressedLen)
+            ?? throw new SaveStateFormatException(SaveStateRestoreFailureReason.CorruptPayload, "Truncated .hss compressed payload.");
 
         bool isZstd = (flags & FlagZstdCompressed) != 0;
         byte[] rawPayload = isZstd
@@ -217,6 +227,21 @@ public static partial class SaveStateCodec
         GraphicsSaveStateSnapshot graphics = ReadGraphicsSection(reader, opts);
         SpriteSaveStateSnapshot sprites = ReadSpritesSection(reader, opts);
         EngineRuntimeSaveStateSnapshot engineRuntime = ReadEngineRuntimeSection(reader, opts);
+        ObjectOwnerSaveState[] objectOwners = [];
+        string? unknown = SectionArea.Skip(reader, (tag, version, length) =>
+        {
+            if (tag != ObjectOwnersTag || version != 1)
+            {
+                return false;
+            }
+
+            objectOwners = ReadObjectOwners(reader, opts);
+            return true;
+        });
+        if (unknown is not null)
+        {
+            throw NewerVersion();
+        }
 
         var payload = new EngineSaveStatePayload
         {
@@ -228,6 +253,7 @@ public static partial class SaveStateCodec
             Console = console,
             Graphics = graphics,
             Sprites = sprites,
+            ObjectOwners = objectOwners,
             Engine = engineRuntime,
         };
 
@@ -256,11 +282,11 @@ public static partial class SaveStateCodec
                 version < CurrentFormatVersion
                     ? HyperaLocalizer.Default.Format(
                         "diag.savestate_older_version",
-                        cultureCode: null,
+                        cultureCode: EngineText.Language,
                         "This save state (.hss format {0}) was made by an older Hypera and cannot be loaded (this version reads format {1}).",
                         version.ToString(CultureInfo.InvariantCulture),
                         CurrentFormatVersion.ToString(CultureInfo.InvariantCulture))
-                    : $"Unsupported .hss format version {version} (expected {CurrentFormatVersion}).");
+                    : NewerVersion().Message);
         }
 
         ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(prefix[6..8]);
@@ -289,6 +315,13 @@ public static partial class SaveStateCodec
         }
     }
 
+    private static SaveStateFormatException NewerVersion() => new(
+        SaveStateRestoreFailureReason.UnsupportedFormatVersion,
+        HyperaLocalizer.Default.Format(
+            "diag.savestate_newer_version",
+            cultureCode: EngineText.Language,
+            "This save state was made by a newer Hypera and cannot be loaded."));
+
     private static byte[] SerializeMetadataJson(SaveStateMetadata meta)
     {
         using var ms = new MemoryStream(512);
@@ -306,6 +339,17 @@ public static partial class SaveStateCodec
             w.WriteNumber("lineNumber", meta.LineNumber);
             w.WriteNumber("dayValue", meta.DayValue);
             w.WriteNumber("uncompressedPayloadBytes", meta.UncompressedPayloadBytes);
+            w.WriteStartArray("plugins");
+            foreach (PluginStamp plugin in meta.Plugins)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", plugin.Id);
+                w.WriteString("version", plugin.Version);
+                w.WriteString("fingerprint", plugin.Fingerprint);
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
             w.WriteEndObject();
         }
 
@@ -338,6 +382,11 @@ public static partial class SaveStateCodec
         int lineNumber = (int)ReadJsonInt64(root, "lineNumber");
         long dayValue = ReadJsonInt64(root, "dayValue");
         long uncompressedBytes = ReadJsonInt64(root, "uncompressedPayloadBytes");
+        PluginStamp[] plugins = root.TryGetProperty("plugins", out JsonElement list) && list.ValueKind == JsonValueKind.Array
+            ? [.. list.EnumerateArray().Select(static p => p.ValueKind == JsonValueKind.Object
+                ? new PluginStamp(ReadJsonString(p, "id"), ReadJsonString(p, "version"), ReadJsonString(p, "fingerprint"))
+                : new PluginStamp(string.Empty, string.Empty, string.Empty))]
+            : [];
 
         return new SaveStateMetadata
         {
@@ -352,6 +401,7 @@ public static partial class SaveStateCodec
             LineNumber = lineNumber,
             DayValue = dayValue,
             UncompressedPayloadBytes = uncompressedBytes,
+            Plugins = plugins,
         };
     }
 
@@ -383,30 +433,16 @@ public static partial class SaveStateCodec
 
     private static byte[] DecompressZstdBounded(byte[] compressed, int expectedUncompressedLen)
     {
-        const int ChunkSize = 64 * 1024;
-        byte[] result = new byte[expectedUncompressedLen];
-        byte[] probe = new byte[1];
         try
         {
             using var ms = new MemoryStream(compressed, writable: false);
             using var zstd = new DecompressionStream(ms, bufferSize: 0, checkEndOfStream: true, leaveOpen: true);
-
-            int offset = 0;
-            while (offset < expectedUncompressedLen)
-            {
-                int toRead = Math.Min(ChunkSize, expectedUncompressedLen - offset);
-                int read = zstd.Read(result, offset, toRead);
-                if (read == 0)
-                {
-                    throw new SaveStateFormatException(
-                        SaveStateRestoreFailureReason.CorruptPayload,
-                        $"Unexpected end of Zstd stream in .hss payload ({offset}/{expectedUncompressedLen} bytes).");
-                }
-
-                offset += read;
-            }
-
-            if (zstd.Read(probe, 0, 1) != 0)
+            byte[] result = StreamReads.Bytes(zstd, expectedUncompressedLen)
+                ?? throw new SaveStateFormatException(
+                    SaveStateRestoreFailureReason.CorruptPayload,
+                    $"Unexpected end of Zstd stream in .hss payload (declared {expectedUncompressedLen} bytes).");
+            Span<byte> probe = stackalloc byte[1];
+            if (zstd.Read(probe) != 0)
             {
                 throw new SaveStateFormatException(
                     SaveStateRestoreFailureReason.CorruptPayload,
@@ -525,7 +561,21 @@ public static partial class SaveStateCodec
         return bytes;
     }
 
+    /// <summary>A count of things that the payload still has to hold, each in at least one byte.</summary>
     private static int ReadBoundedCount(BinaryReader r, int maxAllowed, string fieldName)
+    {
+        int count = ReadBoundedSize(r, maxAllowed, fieldName);
+        if (count > r.BaseStream.Length - r.BaseStream.Position)
+        {
+            throw new SaveStateFormatException(
+                SaveStateRestoreFailureReason.CorruptPayload,
+                $"Count {count} for '{fieldName}' exceeds what is left of the payload.");
+        }
+
+        return count;
+    }
+
+    private static int ReadBoundedSize(BinaryReader r, int maxAllowed, string fieldName)
     {
         int count = r.ReadInt32();
         if (count < 0 || count > maxAllowed)

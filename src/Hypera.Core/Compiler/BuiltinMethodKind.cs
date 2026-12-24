@@ -347,6 +347,7 @@ public enum BuiltinMethodKind : ushort
     // Plugin platform: numbers reserved, not implemented yet.
     HPR_HASINSTR = 308,
     HPR_AUDIO_STATE = 309,
+    HPR_ARGCOUNT = 310,
 
     // Internal compiler helpers (1000+)
     ResolveKeywordIndex = 1000,

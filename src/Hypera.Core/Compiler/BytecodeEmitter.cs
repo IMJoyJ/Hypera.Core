@@ -53,7 +53,8 @@ internal sealed partial class FunctionBytecodeEmitter
 
     public ushort AllocateIntReg()
     {
-        ushort reg = _nextIntReg++;
+        ushort reg = _nextIntReg;
+        _nextIntReg = Registers(reg + 1);
         if (_nextIntReg > _maxIntReg)
         {
             _maxIntReg = _nextIntReg;
@@ -65,7 +66,7 @@ internal sealed partial class FunctionBytecodeEmitter
     public ushort AllocateContiguousIntRegs(int count)
     {
         ushort baseReg = _nextIntReg;
-        _nextIntReg = checked((ushort)(_nextIntReg + count));
+        _nextIntReg = Registers(_nextIntReg + count);
         if (_nextIntReg > _maxIntReg)
         {
             _maxIntReg = _nextIntReg;
@@ -76,7 +77,8 @@ internal sealed partial class FunctionBytecodeEmitter
 
     public ushort AllocateStrReg()
     {
-        ushort reg = _nextStrReg++;
+        ushort reg = _nextStrReg;
+        _nextStrReg = Registers(reg + 1);
         if (_nextStrReg > _maxStrReg)
         {
             _maxStrReg = _nextStrReg;
@@ -85,10 +87,14 @@ internal sealed partial class FunctionBytecodeEmitter
         return reg;
     }
 
+    // An instruction names a register with 16 bits.
+    private static ushort Registers(int next) =>
+        next <= ushort.MaxValue ? (ushort)next : throw new TooManyRegistersException();
+
     public ushort AllocateContiguousStrRegs(int count)
     {
         ushort baseReg = _nextStrReg;
-        _nextStrReg = checked((ushort)(_nextStrReg + count));
+        _nextStrReg = Registers(_nextStrReg + count);
         if (_nextStrReg > _maxStrReg)
         {
             _maxStrReg = _nextStrReg;

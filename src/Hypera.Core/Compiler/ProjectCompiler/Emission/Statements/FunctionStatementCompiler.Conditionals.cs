@@ -290,6 +290,19 @@ public sealed partial class ErbProjectCompiler
                 return;
             }
 
+            // Every open block holds its value in a register; compiling thousands of them takes quadratic time.
+            if (_selectStack.Count >= CompileLimits.MaxBlockNesting)
+            {
+                _diagnostics.ReportError(
+                    "ERA1129",
+                    $"'SELECTCASE' blocks are nested more than {CompileLimits.MaxBlockNesting} deep.",
+                    lineSpan,
+                    _fn.FilePath,
+                    null,
+                    [CompileLimits.MaxBlockNesting.ToString()]);
+                return;
+            }
+
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);

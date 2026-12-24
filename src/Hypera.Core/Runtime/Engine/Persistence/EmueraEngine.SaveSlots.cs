@@ -10,6 +10,7 @@ public sealed partial class EmueraEngine
     internal void SaveToSlot(int slotNo, string? description = null)
     {
         VariableStore vars = RequireVariableStore();
+        KeepMemorySlot(vars, slotNo);
         EngineSaveSlotSnapshot memSnap = vars.SaveToMemorySlot(slotNo, description);
 
         if (_writableStorage is not null)
@@ -19,6 +20,7 @@ public sealed partial class EmueraEngine
                 : Options.SystemSaveInBinary ? EraSaveFormat.Binary : EraSaveFormat.Text;
             var eraSnap = BuildEraSaveSnapshot(vars, memSnap.SaveText, EraSaveFileType.Normal, fmt);
             string relPath = _writableStorage.GetSaveSlotVirtualPath(slotNo, Options.UseSaveFolder);
+            KeepSaveFile(relPath);
             _writableStorage.WriteAllBytes(relPath, EraSaveSerializer.Save(eraSnap, fmt));
             RecordDiagnostic("IO", $"SAVEDATA slot {slotNo} -> '{relPath}'");
         }
@@ -34,7 +36,11 @@ public sealed partial class EmueraEngine
             string relPath = _writableStorage.GetSaveSlotVirtualPath(slotNo, Options.UseSaveFolder);
             if (_writableStorage.FileExists(relPath))
             {
-                EraSaveSnapshot loaded = EraSaveSerializer.Load(_writableStorage.ReadAllBytes(relPath));
+                if (!TryLoadSaveData(_writableStorage.ReadAllBytes(relPath), relPath, out EraSaveSnapshot? loaded))
+                {
+                    return false;
+                }
+
                 ApplyEraSaveSnapshot(vars, loaded, slotNo);
                 ClearUndoHistory();
                 return true;
@@ -86,12 +92,18 @@ public sealed partial class EmueraEngine
 
     internal void DeleteSaveSlot(int slotNo)
     {
-        FastVariables?.DeleteMemorySaveSlot(slotNo);
+        if (FastVariables is { } memory)
+        {
+            KeepMemorySlot(memory, slotNo);
+            memory.DeleteMemorySaveSlot(slotNo);
+        }
+
         if (_writableStorage is not null)
         {
             string relPath = _writableStorage.GetSaveSlotVirtualPath(slotNo, Options.UseSaveFolder);
             if (_writableStorage.FileExists(relPath))
             {
+                KeepSaveFile(relPath);
                 _writableStorage.DeleteFile(relPath);
                 RecordDiagnostic("IO", $"DELDATA slot {slotNo} -> '{relPath}'");
             }
@@ -106,11 +118,13 @@ public sealed partial class EmueraEngine
         EraSaveFormat fmt = Options.ZipSaveData
             ? EraSaveFormat.GZipBinary
             : Options.SystemSaveInBinary ? EraSaveFormat.Binary : EraSaveFormat.Text;
+        KeepMemoryGlobal();
         _memoryGlobalSnapshot = BuildEraSaveSnapshot(vars, string.Empty, EraSaveFileType.Global, fmt);
 
         if (_writableStorage is not null)
         {
             string rel = _writableStorage.GetGlobalSaveVirtualPath(Options.UseSaveFolder);
+            KeepSaveFile(rel);
             _writableStorage.WriteAllBytes(rel, EraSaveSerializer.Save(_memoryGlobalSnapshot, fmt));
             RecordDiagnostic("IO", $"SAVEGLOBAL -> '{rel}'");
         }
@@ -124,7 +138,11 @@ public sealed partial class EmueraEngine
             string rel = _writableStorage.GetGlobalSaveVirtualPath(Options.UseSaveFolder);
             if (_writableStorage.FileExists(rel))
             {
-                EraSaveSnapshot loaded = EraSaveSerializer.Load(_writableStorage.ReadAllBytes(rel));
+                if (!TryLoadSaveData(_writableStorage.ReadAllBytes(rel), rel, out EraSaveSnapshot? loaded))
+                {
+                    return false;
+                }
+
                 ApplyGlobalSnapshot(vars, loaded);
                 return true;
             }
@@ -224,7 +242,7 @@ public sealed partial class EmueraEngine
         {
             if (!vars.TryResolveSlot(name, out int slotId)) continue;
             VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
-            if (slot.IsGlobal || slot.IsConst || slot.IsCharaData) continue;
+            if (slot.IsGlobal || slot.IsConst || slot.IsCharaData || !FitsSlot(slot, val)) continue;
             UnpackSaveValueIntoSlot(slot, val);
         }
 
@@ -236,13 +254,29 @@ public sealed partial class EmueraEngine
         vars.LastLoadText = snap.Header.SaveDataText;
     }
 
+    // An update can change a variable. A value of another kind or rank leaves it as the declaration has it.
+    private static bool FitsSlot(VariableSlotStorage slot, EraSaveValue val)
+    {
+        VariableValueKind kind = val.DataType >= EraSaveDataType.Str ? VariableValueKind.Str
+            : val.DataType >= EraSaveDataType.Float ? VariableValueKind.Real
+            : VariableValueKind.Int;
+        bool sameKind = kind == slot.ValueKind || (kind == VariableValueKind.Int && slot.ValueKind == VariableValueKind.Real);
+        return sameKind && Math.Max(1, (int)val.DataType & 3) == Math.Max(1, slot.Rank);
+    }
+
     private static void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap)
     {
         foreach ((string name, EraSaveValue val) in snap.Variables)
         {
             if (!vars.TryResolveSlot(name, out int slotId)) continue;
             VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
-            if (!slot.IsGlobal) continue;
+            if (!vars.IsSavedGlobal(slot)) continue;
+            if (!FitsSlot(slot, val))
+            {
+                slot.ResetToInitialValues();
+                continue;
+            }
+
             UnpackSaveValueIntoSlot(slot, val);
         }
 

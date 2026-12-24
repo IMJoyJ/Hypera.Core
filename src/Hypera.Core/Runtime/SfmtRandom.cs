@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Runtime.Determinism;
 
 namespace Hypera.Runtime;
@@ -89,7 +90,7 @@ public sealed class SfmtRandom
     {
         if (max <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(max), max, "RAND maximum must be positive.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.rand_maximum"));
         }
 
         return (long)(NextUInt64() % (ulong)max);
@@ -100,7 +101,7 @@ public sealed class SfmtRandom
     {
         if (max <= min)
         {
-            throw new ArgumentOutOfRangeException(nameof(max), max, "RAND maximum must be strictly greater than minimum.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.rand_bounds"));
         }
 
         ulong span = unchecked((ulong)(max - min));
@@ -112,7 +113,7 @@ public sealed class SfmtRandom
     {
         if (max <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(max), max, "RAND maximum must be positive.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.rand_maximum"));
         }
 
         INondeterministicBoundary? boundary = Boundary;
@@ -136,7 +137,7 @@ public sealed class SfmtRandom
     {
         if (max <= min)
         {
-            throw new ArgumentOutOfRangeException(nameof(max), max, "RAND maximum must be strictly greater than minimum.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.rand_bounds"));
         }
 
         INondeterministicBoundary? boundary = Boundary;

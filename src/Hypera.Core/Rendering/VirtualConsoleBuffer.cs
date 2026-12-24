@@ -14,6 +14,7 @@ public sealed partial class VirtualConsoleBuffer
     private readonly List<CbgLayer> _cbgLayers = [];
     private readonly List<HtmlIslandLayer> _islandLayers = [];
     private readonly StringBuilder _pendingHtmlBuffer = new();
+    private readonly List<HtmlEffectSpan> _pendingEffects = [];
     private readonly List<PendingStyledRun> _pendingStyledRuns = [];
     private readonly GlyphMeasurer _measurer;
     private readonly SpriteRegistry? _sprites;

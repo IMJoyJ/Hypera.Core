@@ -1,11 +1,19 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json;
 using Hypera.Diagnostics;
 
 namespace Hypera.Plugins;
 
 /// <summary>One plugin's place in the order, and whether it is switched on.</summary>
-public sealed record PluginSettingsEntry(string Id, bool Enabled);
+public sealed record PluginSettingsEntry(string Id, bool Enabled)
+{
+    /// <summary>
+    /// What a newer version wrote into the entry, as a JSON object, or <see langword="null"/>. It is written back
+    /// unchanged, so change an entry with <c>with</c>.
+    /// </summary>
+    public string? UnknownFields { get; init; }
+}
 
 /// <summary>
 /// The user's plugin order. Stored as <c>{"plugins":[{"id":"a.b","enabled":true}]}</c>. Entries for plugins that
@@ -16,6 +24,9 @@ public sealed record PluginSettings(ImmutableArray<PluginSettingsEntry> Entries)
     private const int MaxBytes = 1024 * 1024;
 
     public static PluginSettings Empty { get; } = new([]);
+
+    /// <summary>As <see cref="PluginSettingsEntry.UnknownFields"/>, for the fields beside <c>plugins</c>.</summary>
+    public string? UnknownFields { get; init; }
 
     public byte[] ToUtf8Json()
     {
@@ -29,10 +40,12 @@ public sealed record PluginSettings(ImmutableArray<PluginSettingsEntry> Entries)
                 writer.WriteStartObject();
                 writer.WriteString("id", entry.Id);
                 writer.WriteBoolean("enabled", entry.Enabled);
+                WriteUnknown(writer, entry.UnknownFields);
                 writer.WriteEndObject();
             }
 
             writer.WriteEndArray();
+            WriteUnknown(writer, UnknownFields);
             writer.WriteEndObject();
         }
 
@@ -64,7 +77,7 @@ public sealed record PluginSettings(ImmutableArray<PluginSettingsEntry> Entries)
                     && array.ValueKind == JsonValueKind.Array
                     && TryReadEntries(array, out ImmutableArray<PluginSettingsEntry> entries))
                 {
-                    settings = new(entries);
+                    settings = new(entries) { UnknownFields = ReadUnknown(document.RootElement, "plugins") };
                     return true;
                 }
             }
@@ -101,7 +114,7 @@ public sealed record PluginSettings(ImmutableArray<PluginSettingsEntry> Entries)
 
             if (seen.Add(id.GetString()!))
             {
-                result.Add(new(id.GetString()!, enabled.GetBoolean()));
+                result.Add(new(id.GetString()!, enabled.GetBoolean()) { UnknownFields = ReadUnknown(item, "id", "enabled") });
             }
         }
 
@@ -109,7 +122,44 @@ public sealed record PluginSettings(ImmutableArray<PluginSettingsEntry> Entries)
         return true;
     }
 
-    public bool Equals(PluginSettings? other) => other is not null && Entries.SequenceEqual(other.Entries);
+    private static string? ReadUnknown(JsonElement source, params ReadOnlySpan<string> known)
+    {
+        using var output = new MemoryStream();
+        bool any = false;
+        using (var writer = new Utf8JsonWriter(output))
+        {
+            writer.WriteStartObject();
+            foreach (JsonProperty property in source.EnumerateObject())
+            {
+                if (!known.Contains(property.Name))
+                {
+                    property.WriteTo(writer);
+                    any = true;
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return any ? Encoding.UTF8.GetString(output.ToArray()) : null;
+    }
+
+    private static void WriteUnknown(Utf8JsonWriter writer, string? fields)
+    {
+        if (fields is null)
+        {
+            return;
+        }
+
+        using var document = JsonDocument.Parse(fields);
+        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        {
+            property.WriteTo(writer);
+        }
+    }
+
+    public bool Equals(PluginSettings? other) =>
+        other is not null && UnknownFields == other.UnknownFields && Entries.SequenceEqual(other.Entries);
 
     public override int GetHashCode() => Entries.Length;
 }

@@ -839,7 +839,7 @@ internal static class BytecodePostLinkOptimizer
             && lit.Value < pv.Dimensions[0];
     }
 
-    private static Instruction WithStaticSlot(in Instruction insn, int slotId)
+    internal static Instruction WithStaticSlot(in Instruction insn, int slotId)
     {
         if (insn.Op != OpCode.LoadByRefTarget)
         {
@@ -850,7 +850,7 @@ internal static class BytecodePostLinkOptimizer
         return Instruction.FromWideImmediate(insn.Op, insn.A, BytecodeAbi.PackByRefTarget(slotId, origin, fixedIdx0), insn.Aux);
     }
 
-    private static bool TryGetDirectStaticSlot(in Instruction insn, out int slotId)
+    internal static bool TryGetDirectStaticSlot(in Instruction insn, out int slotId)
     {
         switch (insn.Op)
         {

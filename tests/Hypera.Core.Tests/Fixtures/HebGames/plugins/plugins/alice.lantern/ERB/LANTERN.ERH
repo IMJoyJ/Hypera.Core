@@ -1,0 +1,2 @@
+﻿; 插件自己的变量，和游戏的变量互不干扰
+#DIM SAVEDATA LANTERN_EFFECTS

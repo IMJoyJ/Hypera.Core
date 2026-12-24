@@ -1,6 +1,9 @@
+using Hypera.Localization;
 using Hypera.Audio;
 using Hypera.Bytecode;
+using Hypera.Localization;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.Rendering;
 
 namespace Hypera.Runtime;
@@ -34,6 +37,7 @@ public sealed partial class EmueraEngine
     /// </summary>
     public EngineSaveState CaptureSaveState(SaveStateCaptureOptions? options = null)
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         SaveStateCaptureOptions opts = options ?? SaveStateCaptureOptions.Default;
 
@@ -79,6 +83,7 @@ public sealed partial class EmueraEngine
             LineNumber = lineNumber,
             DayValue = dayValue,
             UncompressedPayloadBytes = 0L,
+            Plugins = PluginStamp.Of(Module),
         };
 
         var payload = new EngineSaveStatePayload
@@ -92,6 +97,7 @@ public sealed partial class EmueraEngine
             Graphics = graphicsSnap,
             Sprites = spriteSnap,
             Engine = engineSnap,
+            ObjectOwners = CaptureObjectOwners(varSnap, spriteSnap),
         };
 
         return new EngineSaveState(metadata, payload);
@@ -105,6 +111,7 @@ public sealed partial class EmueraEngine
     /// </summary>
     public SaveStateRestoreResult RestoreSaveState(EngineSaveState state, SaveStateRestoreOptions? options = null)
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(state);
         SaveStateRestoreOptions opts = options ?? SaveStateRestoreOptions.Default;
@@ -133,56 +140,67 @@ public sealed partial class EmueraEngine
                 actualFingerprint: actualFp);
         }
 
-        EngineSaveStatePayload payload = state.RequirePayload();
-
-        if (!ValidateCallFramesAgainstModule(payload.CallStack, out string? validationError) ||
-            !ValidateEventCursorsAgainstModule(payload.EventStack, out validationError) ||
-            !SaveStateCallStackMapper.ValidateBoundRefTargets(payload.CallStack, FastVariables, payload.Variables, payload.Characters, out validationError))
-        {
-            return SaveStateRestoreResult.Failure(
-                SaveStateRestoreFailureReason.InvalidState,
-                validationError ?? "Save state stack contains invalid bytecode or reference targets.",
-                state.Metadata);
-        }
-
-        if (payload.SystemFlow.SuspendedModalState is { } modal &&
-            (!ValidateCallFramesAgainstModule(modal.SavedCallStack, out validationError) ||
-             !ValidateEventCursorsAgainstModule(modal.SavedEventStack, out validationError) ||
-             !SaveStateCallStackMapper.ValidateBoundRefTargets(modal.SavedCallStack, FastVariables, payload.Variables, payload.Characters, out validationError)))
-        {
-            return SaveStateRestoreResult.Failure(
-                SaveStateRestoreFailureReason.InvalidState,
-                validationError ?? "Save state suspended modal stack contains invalid bytecode or reference targets.",
-                state.Metadata);
-        }
-
-        if (FastVariables is not null && !FastVariables.ValidateContainersForRestore(payload.Variables, out string? containerErr))
-        {
-            return SaveStateRestoreResult.Failure(
-                SaveStateRestoreFailureReason.CorruptPayload,
-                containerErr ?? "Save state contains corrupt DataTable or XML container data.",
-                state.Metadata);
-        }
-
         GraphicsManager.PreparedGraphicsRestore? preparedGraphics = null;
         SpriteRegistry.PreparedSpritesRestore? preparedSprites = null;
+        var failure = SaveStateRestoreFailureReason.CorruptPayload;
         try
         {
+            VariableStore.PreparedRestore? variables;
+            CharacterStore.PreparedRestore? characters;
+            EngineSaveStatePayload payload;
+            List<CallFrame> frames;
+            List<EventDispatchCursor> events;
+            SuspendedSystemSnapshot? modalState = null;
             try
             {
+                payload = ResolveObjectOwners(state.RequirePayload(), state.Metadata.Plugins);
+                SuspendedModalSaveState? modal = payload.SystemFlow.SuspendedModalState;
+
+                CallFrameSaveState[] modalFrames = modal?.SavedCallStack ?? [];
+                if ((payload.CallStack.Any(static f => f.Owner >= 0) || modalFrames.Any(static f => f.Owner >= 0))
+                    && PluginStamp.DescribeDifference(state.Metadata.Plugins, PluginStamp.Of(Module)) is { } difference)
+                {
+                    return SaveStateRestoreResult.Failure(
+                        SaveStateRestoreFailureReason.PluginMismatch,
+                        EngineText.Of("diag.savestate_plugin_mismatch", difference),
+                        state.Metadata);
+                }
+
+                failure = SaveStateRestoreFailureReason.InvalidState;
+                if (!ValidateCallFramesAgainstModule(payload.CallStack, out string? validationError) ||
+                    !ValidateEventCursorsAgainstModule(payload.EventStack, out validationError) ||
+                    !ValidateCallFramesAgainstModule(modalFrames, out validationError) ||
+                    !ValidateEventCursorsAgainstModule(modal?.SavedEventStack ?? [], out validationError))
+                {
+                    return SaveStateRestoreResult.Failure(failure, validationError!, state.Metadata);
+                }
+
+                failure = SaveStateRestoreFailureReason.CorruptPayload;
+                variables = FastVariables?.PrepareSaveStateRestore(payload.Variables);
+                characters = FastCharacters?.PrepareSaveStateRestore(payload.Characters);
                 preparedGraphics = Graphics.PrepareSaveStateRestore(payload.Graphics);
                 preparedSprites = Sprites.PrepareSaveStateRestore(payload.Sprites);
+
+                failure = SaveStateRestoreFailureReason.InvalidState;
+                var targets = new SaveStateRefTargets(variables, characters);
+                frames = SaveStateCallStackMapper.RestoreCallFrames(payload.CallStack, targets, Module);
+                events = SaveStateCallStackMapper.RestoreEventCursors(payload.EventStack, Module);
+                if (modal is not null)
+                {
+                    modalState = new SuspendedSystemSnapshot(
+                        modal.FlowState,
+                        modal.CurrentPhase,
+                        SaveStateCallStackMapper.RestoreCallFrames(modal.SavedCallStack, targets, Module),
+                        SaveStateCallStackMapper.RestoreEventCursors(modal.SavedEventStack, Module));
+                }
             }
-            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+            catch (Exception ex)
             {
-                return SaveStateRestoreResult.Failure(
-                    SaveStateRestoreFailureReason.CorruptPayload,
-                    ex.Message,
-                    state.Metadata);
+                return SaveStateRestoreResult.Failure(failure, ex.Message, state.Metadata);
             }
 
             // -----------------------------------------------------------------
-            // Phase 2: Atomic commit (all inputs validated & PNGs pre-decoded)
+            // Phase 2: everything is built, only exchange it. Nothing here may fail.
             // -----------------------------------------------------------------
 
             if (opts.PushUndoCheckpoint)
@@ -190,18 +208,16 @@ public sealed partial class EmueraEngine
                 CaptureUndoCheckpointForExternalStateTransition();
             }
 
-            FastVariables?.RestoreSaveStateSnapshot(payload.Variables);
-            FastCharacters?.RestoreSaveStateSnapshot(payload.Characters);
+            variables?.Commit();
+            characters?.Commit();
             Graphics.CommitPreparedRestore(preparedGraphics);
             Sprites.CommitPreparedRestore(preparedSprites);
 
-            List<CallFrame> restoredFrames = SaveStateCallStackMapper.RestoreCallFrames(payload.CallStack, FastVariables);
-            List<EventDispatchCursor> restoredEvents = SaveStateCallStackMapper.RestoreEventCursors(payload.EventStack);
             _callStack.Clear();
-            _callStack.AddRange(restoredFrames);
+            _callStack.AddRange(frames);
             _eventStack.Clear();
-            _eventStack.AddRange(restoredEvents);
-            SystemFlow.RestoreSaveStateSnapshot(payload.SystemFlow, FastVariables);
+            _eventStack.AddRange(events);
+            SystemFlow.RestoreSaveStateSnapshot(payload.SystemFlow, modalState);
 
             ConsoleBuffer.RestoreSaveStateSnapshot(payload.Console);
             ApplyEngineRuntimeSaveState(payload.Engine, opts.RestoreAudio);
@@ -222,6 +238,7 @@ public sealed partial class EmueraEngine
     /// </summary>
     public byte[] ExportSaveState(SaveStateCaptureOptions? options = null)
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         SaveStateCaptureOptions opts = options ?? SaveStateCaptureOptions.Default;
         using EngineSaveState state = CaptureSaveState(opts);
@@ -244,6 +261,7 @@ public sealed partial class EmueraEngine
     /// </summary>
     public SaveStateRestoreResult ImportSaveState(Stream hssStream, SaveStateRestoreOptions? options = null)
     {
+        using var language = EngineText.Use(Language, Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(hssStream);
 
@@ -273,18 +291,27 @@ public sealed partial class EmueraEngine
             hssStream.Position = startPos;
         }
 
+        EngineSaveState deserialized;
         try
         {
-            using EngineSaveState deserialized = SaveStateCodec.Deserialize(hssStream);
-            return RestoreSaveState(deserialized, options);
+            // An array of this game is read back however large it is.
+            int largest = (int)Math.Min(int.MaxValue, SaveArrayLimits().LargestArray);
+            SaveStateReadOptions defaults = SaveStateReadOptions.Default;
+            deserialized = SaveStateCodec.Deserialize(
+                hssStream, defaults with { MaxCollectionCount = Math.Max(defaults.MaxCollectionCount, largest) });
         }
         catch (SaveStateFormatException ex)
         {
             return SaveStateRestoreResult.Failure(ex.FailureReason, ex.Message);
         }
-        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+        catch (Exception ex)
         {
             return SaveStateRestoreResult.Failure(SaveStateRestoreFailureReason.CorruptPayload, ex.Message);
+        }
+
+        using (deserialized)
+        {
+            return RestoreSaveState(deserialized, options);
         }
     }
 
@@ -372,20 +399,30 @@ public sealed partial class EmueraEngine
 
     private bool ValidateCallFramesAgainstModule(CallFrameSaveState[] frames, out string? error)
     {
-        int fnCount = Module.Functions.Length;
-        int insnCount = Module.Instructions.Length;
         for (int i = 0; i < frames.Length; i++)
         {
             CallFrameSaveState fr = frames[i];
-            if ((uint)fr.FunctionId >= (uint)fnCount)
+
+            // A frame's number is the one its function has in its owner's own file.
+            PluginUnit? owner = fr.Owner >= 0 && fr.Owner < Module.Linked?.Units.Length ? Module.Linked.Units[fr.Owner] : null;
+            int count = owner?.Package.Module.Functions.Length ?? Module.GameModule.Functions.Length;
+            if (fr.Owner >= 0 != owner is not null || (uint)fr.FunctionId >= (uint)count)
             {
-                error = $"Call frame {i} references out-of-range function ID {fr.FunctionId} (module has {fnCount} functions).";
+                error = $"Call frame {i} references out-of-range function ID {fr.FunctionId} (its file has {count} functions).";
                 return false;
             }
 
+            FunctionDescriptor function = Module.Functions[fr.FunctionId + (owner?.FunctionBase ?? 0)];
+            if (owner is not null && !string.Equals(owner.ShortName(function.Name), fr.FunctionName, StringComparison.Ordinal))
+            {
+                error = $"Call frame {i} was running '{EngineText.Shown(fr.FunctionName)}', which plugin '{owner.Id}' does not have at number {fr.FunctionId}.";
+                return false;
+            }
+
+            int insnCount = (function.Segment?.Instructions ?? Module.Instructions).Length;
             if (fr.ProgramCounter < 0 || fr.ProgramCounter > insnCount)
             {
-                error = $"Call frame {i} ('{fr.FunctionName}') has out-of-range PC {fr.ProgramCounter} (module has {insnCount} instructions).";
+                error = $"Call frame {i} ('{EngineText.Shown(fr.FunctionName)}') has out-of-range PC {fr.ProgramCounter} (module has {insnCount} instructions).";
                 return false;
             }
         }
@@ -396,10 +433,14 @@ public sealed partial class EmueraEngine
 
     private bool ValidateEventCursorsAgainstModule(EventDispatchCursorSaveState[] cursors, out string? error)
     {
-        int fnCount = Module.Functions.Length;
         for (int i = 0; i < cursors.Length; i++)
         {
             EventDispatchCursorSaveState cursor = cursors[i];
+
+            // The game's events keep their numbers, a plugin's are counted from its own first function.
+            int fnCount = Module.Linked?.OwnerOfEvent(cursor.EventName) is { } owner
+                ? owner.Package.Module.Functions.Length
+                : Module.GameModule.Functions.Length;
             if (cursor.CallerStackDepth < 0)
             {
                 error = $"Event cursor {i} ('{cursor.EventName}') has negative CallerStackDepth {cursor.CallerStackDepth}.";

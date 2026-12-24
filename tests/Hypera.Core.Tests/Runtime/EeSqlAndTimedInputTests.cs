@@ -412,7 +412,7 @@ public sealed class EeSqlAndTimedInputTests
         IVirtualFileSystem vfs,
         IDatabaseBackendFactory? factory = null)
     {
-        var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default, databaseBackendFactory: factory);
+        var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default, databaseBackendFactory: factory) { Language = "en" };
         var vars = (VariableStore)engine.Variables!;
         res.ApplyStaticInitializers(vars);
         new RuntimeDynamicCompiler(res.Module, res.Symbols).AttachTo(engine);

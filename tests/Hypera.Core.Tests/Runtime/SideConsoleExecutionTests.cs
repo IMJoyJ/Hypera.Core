@@ -119,7 +119,7 @@ public sealed class SideConsoleExecutionTests
     public void FaultsInfiniteLoopsAndInteractiveWaits_AreSafelyContainedWithoutBreakingMainGame()
     {
         using HyperaGameHost host = CreateSuspendedHost();
-        EmueraEngine engine = host.Engine;
+        EmueraEngine engine = host.Engine; engine.Language = "en";
         long pendingGenBefore = engine.PendingInputRequest!.GenerationId;
 
         // 1. Infinite loop aborted cleanly by instruction budget

@@ -203,13 +203,6 @@ public sealed partial class ErbProjectCompiler
                         [spec.Name, rawName]);
 
                     ImmutableArray<ExprNode?> lateArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
-                    if (isTryC)
-                    {
-                        int catchGroup = _nextCatchGroupId++;
-                        int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
-                        _catchStack.Push(new CatchFrame(spec.Name, lineSpan, catchGroup, ce));
-                    }
-
                     _emitter.EmitDynamicUserCall(
                         new StrLiteralExpr(rawName, lineSpan),
                         lateArgs,
@@ -217,7 +210,8 @@ public sealed partial class ErbProjectCompiler
                         expectsStr: false,
                         isMethodCall: false,
                         isTry: isTry,
-                        isJump: isJump);
+                        isJump: isJump,
+                        beforeCall: CatchBeforeCall(isTryC, spec.Name, lineSpan));
                     return;
                 }
 
@@ -250,13 +244,6 @@ public sealed partial class ErbProjectCompiler
 
             ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn, lineSpan);
 
-            if (isTryC)
-            {
-                int catchGroup = _nextCatchGroupId++;
-                int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
-                _catchStack.Push(new CatchFrame(spec.Name, lineSpan, catchGroup, ce));
-            }
-
             _emitter.EmitUserCall(
                 targetFn.FunctionId,
                 callArgs,
@@ -264,8 +251,20 @@ public sealed partial class ErbProjectCompiler
                 expectsStr: false,
                 isMethodCall: false,
                 isTry: isTry,
-                isJump: isJump);
+                isJump: isJump,
+                beforeCall: CatchBeforeCall(isTryC, spec.Name, lineSpan));
         }
+
+        /// <summary>
+        /// Starts a CATCH block right before the call itself: a function that the target name or an argument
+        /// calls would end it again.
+        /// </summary>
+        private Action? CatchBeforeCall(bool isTryC, string keyword, SourceSpan span) => !isTryC ? null : () =>
+        {
+            int catchGroup = _nextCatchGroupId++;
+            int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
+            _catchStack.Push(new CatchFrame(keyword, span, catchGroup, ce));
+        };
 
         private void EmitMissingStaticTryCall(bool isTryC, string kwName, SourceSpan span)
         {
@@ -317,13 +316,6 @@ public sealed partial class ErbProjectCompiler
                     out UserFunctionSymbol? staticTarget,
                     out ImmutableArray<ExprNode?> staticArgs))
             {
-                if (isTryC)
-                {
-                    int catchGroup = _nextCatchGroupId++;
-                    int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
-                    _catchStack.Push(new CatchFrame(spec.Name, lineSpan, catchGroup, ce));
-                }
-
                 _emitter.EmitUserCall(
                     staticTarget!.FunctionId,
                     staticArgs,
@@ -331,19 +323,13 @@ public sealed partial class ErbProjectCompiler
                     expectsStr: false,
                     isMethodCall: false,
                     isTry: isTry,
-                    isJump: isJump);
+                    isJump: isJump,
+                    beforeCall: CatchBeforeCall(isTryC, spec.Name, lineSpan));
                 return;
             }
 
             ReportConstantGameTarget(nameForm, lineSpan);
             ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
-
-            if (isTryC)
-            {
-                int catchGroup = _nextCatchGroupId++;
-                int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
-                _catchStack.Push(new CatchFrame(spec.Name, lineSpan, catchGroup, ce));
-            }
 
             _emitter.EmitDynamicUserCall(
                 nameForm,
@@ -352,7 +338,8 @@ public sealed partial class ErbProjectCompiler
                 expectsStr: false,
                 isMethodCall: false,
                 isTry: isTry,
-                isJump: isJump);
+                isJump: isJump,
+                beforeCall: CatchBeforeCall(isTryC, spec.Name, lineSpan));
         }
 
         private bool TryStaticizeConstantCallForm(
@@ -705,7 +692,7 @@ public sealed partial class ErbProjectCompiler
             for (int i = 0; i < items.Count; i++)
             {
                 var (nameExpr, args, _) = items[i];
-                int ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0));
+                int ce = -1;
                 _emitter.EmitDynamicUserCall(
                     nameExpr,
                     args,
@@ -713,7 +700,8 @@ public sealed partial class ErbProjectCompiler
                     expectsStr: false,
                     isMethodCall: false,
                     isTry: true,
-                    isJump: isJump);
+                    isJump: isJump,
+                    beforeCall: () => ce = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0)));
 
                 _module.Emit(Instruction.Simple(OpCode.CatchLeave));
                 doneJumps.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));

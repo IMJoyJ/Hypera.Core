@@ -240,6 +240,24 @@ public sealed class HebV5FormatTests : IDisposable
             .Count());
     }
 
+    [Theory]
+    [InlineData((ushort)4)]
+    [InlineData((ushort)6)]
+    public void HostsGetOneMessage_HoweverDeepTheRefusalIsWrapped(ushort version)
+    {
+        byte[] heb = WithVersion(BytecodeSerializer.Serialize(Compile()), version);
+        var thrown = Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(heb.AsSpan()));
+        var wrapped = new AggregateException(new IOException("other"), new InvalidOperationException("load failed", thrown));
+
+        Assert.True(BytecodeCompatibilityException.TryDescribe(wrapped, HyperaLocalizer.Default, "en", out string message));
+        Assert.Contains($"version {version}", message, StringComparison.Ordinal);
+        Assert.Equal(
+            BytecodeCompatibilityException.Find(thrown)!.FormatMessage(HyperaLocalizer.Default, "en"),
+            message);
+        Assert.False(BytecodeCompatibilityException.TryDescribe(
+            new InvalidDataException("broken", new IOException()), HyperaLocalizer.Default, "en", out _));
+    }
+
     private string WriteGame(string name, byte[]? heb, bool withSource)
     {
         string dir = Path.Combine(_work, name);

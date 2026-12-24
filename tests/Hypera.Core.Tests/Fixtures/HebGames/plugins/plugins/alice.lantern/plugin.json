@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "alice.lantern",
+  "version": "1.0.0",
+  "name": "灯笼演出",
+  "author": "Alice",
+  "engine": "6.0",
+  "priority": 10,
+  "instructions": [
+    { "name": "SCREEN_FLASH", "params": ["INT color", "INT ms?"], "handler": "LANTERN_FLASH", "group": "screen" },
+    { "name": "NARRATE", "params": ["FORM text"], "handler": "LANTERN_NARRATE" },
+    { "name": "MOOD_NAME", "params": ["INT level"], "returns": "STR", "handler": "LANTERN_MOOD" }
+  ]
+}

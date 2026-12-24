@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using Hypera.Localization;
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
@@ -34,27 +36,50 @@ public sealed partial class EmueraEngine
                 continue;
             }
 
-            if (!vars.TryResolveExistingSlot(rawName.Trim(), out int slotId))
+            if (!vars.TryResolveExistingSlot(ScopedVariableName(rawName.Trim()), out int slotId))
             {
-                throw new KeyNotFoundException($"SAVEVAR: unknown variable '{rawName}'.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.savevar_unknown", rawName));
             }
 
             VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
             if (slot.IsCharaData || slot.IsConst || slot.CalcKind != BuiltinCalcKind.None)
             {
-                throw new InvalidOperationException($"SAVEVAR: variable '{slot.Name}' cannot be saved with SAVEVAR.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.savevar_not_saveable", slot.Name));
             }
 
             snap.Variables[slot.Name] = PackSlotToSaveValue(slot);
         }
 
         byte[] payload = EraSaveSerializer.Save(snap, fmt);
+        KeepMemoryFile(_memoryVarDataFiles, name.Trim());
         _memoryVarDataFiles[name.Trim()] = payload;
         if (_writableStorage is not null)
         {
             string rel = _writableStorage.GetDatVirtualPath(name, isCharaVar: false);
+            KeepSaveFile(rel);
             _writableStorage.WriteAllBytes(rel, payload);
             RecordDiagnostic("IO", $"SAVEVAR '{name}' -> '{rel}'");
+        }
+    }
+
+    /// <summary>The floors of what a save file may hold, which tests lower.</summary>
+    internal SaveArrayLimits SaveArrayFloors { get; set; } = new();
+
+    private SaveArrayLimits SaveArrayLimits() => RequireVariableStore().MeasureArrays(SaveArrayFloors);
+
+    /// <summary>Reads a whole save file before anything of it is applied, so a damaged one changes nothing.</summary>
+    private bool TryLoadSaveData(byte[] bytes, string name, [NotNullWhen(true)] out EraSaveSnapshot? snapshot)
+    {
+        try
+        {
+            snapshot = EraSaveSerializer.LoadWithin(bytes, SaveArrayLimits());
+            return true;
+        }
+        catch (InvalidDataException ex)
+        {
+            RecordDiagnostic("IO", $"Cannot read '{name}': {ex.Message}");
+            snapshot = null;
+            return false;
         }
     }
 
@@ -66,15 +91,15 @@ public sealed partial class EmueraEngine
             return false;
         }
 
-        EraSaveSnapshot snap = EraSaveSerializer.Load(bytes);
-        if (snap.Header.FileType != EraSaveFileType.Var)
+        if (!TryLoadSaveData(bytes, name, out EraSaveSnapshot? snap) || snap.Header.FileType != EraSaveFileType.Var)
         {
             return false;
         }
 
         foreach ((string varName, EraSaveValue val) in snap.Variables)
         {
-            if (!vars.TryResolveExistingSlot(varName, out int slotId))
+            // A file may come from code that could name more, or other, variables than the code that loads it.
+            if (Module.Linked?.CanName(RunningPlugin, varName) == false || !vars.TryResolveExistingSlot(varName, out int slotId))
             {
                 continue;
             }
@@ -82,6 +107,12 @@ public sealed partial class EmueraEngine
             VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
             if (slot.IsConst || slot.IsCharaData)
             {
+                continue;
+            }
+
+            if (!FitsSlot(slot, val))
+            {
+                slot.ResetToInitialValues();
                 continue;
             }
 
@@ -107,22 +138,24 @@ public sealed partial class EmueraEngine
         {
             if ((uint)idx >= (uint)chars.Count)
             {
-                throw new ArgumentOutOfRangeException(nameof(charaIndices), $"SAVECHARA: character index {idx} is out of range [0..{chars.Count}).");
+                throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.savechara_index", idx, chars.Count));
             }
 
             if (!seen.Add(idx))
             {
-                throw new InvalidOperationException($"SAVECHARA: duplicate character index {idx}.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.savechara_duplicate", idx));
             }
 
             snap.Characters.Add(BuildCharacterSaveData(chars, idx));
         }
 
         byte[] payload = EraSaveSerializer.Save(snap, fmt);
+        KeepMemoryFile(_memoryCharaDataFiles, name.Trim());
         _memoryCharaDataFiles[name.Trim()] = payload;
         if (_writableStorage is not null)
         {
             string rel = _writableStorage.GetDatVirtualPath(name, isCharaVar: true);
+            KeepSaveFile(rel);
             _writableStorage.WriteAllBytes(rel, payload);
             RecordDiagnostic("IO", $"SAVECHARA '{name}' -> '{rel}'");
         }
@@ -136,8 +169,7 @@ public sealed partial class EmueraEngine
             return false;
         }
 
-        EraSaveSnapshot snap = EraSaveSerializer.Load(bytes);
-        if (snap.Header.FileType != EraSaveFileType.CharVar)
+        if (!TryLoadSaveData(bytes, name, out EraSaveSnapshot? snap) || snap.Header.FileType != EraSaveFileType.CharVar)
         {
             return false;
         }
@@ -233,6 +265,13 @@ public sealed partial class EmueraEngine
     // SAVETEXT / LOADTEXT / OUTPUTLOG
     // -------------------------------------------------------------------------
 
+    // A plugin's numbered files have its id in front, so that they are not the game's.
+    private string NumberedTextFile(long fileNo, bool forceSavDir)
+    {
+        string fileName = RunningPlugin is { } plugin ? $"{plugin.Id}-txt{fileNo:00}.txt" : $"txt{fileNo:00}.txt";
+        return (forceSavDir || Options.UseSaveFolder) ? $"sav/{fileName}" : fileName;
+    }
+
     internal bool SaveTextFile(string content, bool isIntNo, long fileNo, string pathArg, bool forceSavDir, bool forceUtf8)
     {
         try
@@ -245,8 +284,7 @@ public sealed partial class EmueraEngine
                     return false;
                 }
 
-                string fileName = $"txt{fileNo:00}.txt";
-                relPath = (forceSavDir || Options.UseSaveFolder) ? $"sav/{fileName}" : fileName;
+                relPath = NumberedTextFile(fileNo, forceSavDir);
             }
             else
             {
@@ -271,10 +309,12 @@ public sealed partial class EmueraEngine
                 }
             }
 
+            KeepMemoryFile(_memoryTextFiles, relPath);
             _memoryTextFiles[relPath] = content ?? string.Empty;
             if (_writableStorage is not null)
             {
                 Encoding enc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+                KeepSaveFile(relPath);
                 _writableStorage.SaveText(relPath, content ?? string.Empty, enc);
                 RecordDiagnostic("IO", $"SAVETEXT -> '{relPath}' ({(content ?? string.Empty).Length:N0} chars)");
             }
@@ -283,7 +323,7 @@ public sealed partial class EmueraEngine
         }
         catch (Exception ex)
         {
-            RecordDiagnostic("IO", $"SAVETEXT failed: {ex.Message}");
+            RecordDiagnostic("IO", EngineText.Of("diag.runtime.savetext_failed", ex.Message));
             return false;
         }
     }
@@ -300,8 +340,7 @@ public sealed partial class EmueraEngine
                     return string.Empty;
                 }
 
-                string fileName = $"txt{fileNo:00}.txt";
-                relPath = (forceSavDir || Options.UseSaveFolder) ? $"sav/{fileName}" : fileName;
+                relPath = NumberedTextFile(fileNo, forceSavDir);
             }
             else
             {
@@ -378,11 +417,13 @@ public sealed partial class EmueraEngine
                 rel = "emuera.log";
             }
 
+            KeepMemoryFile(_memoryTextFiles, rel);
             _memoryTextFiles[rel] = content;
             if (_writableStorage is not null)
             {
                 var utf8Bom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
                 byte[] bytes = [.. utf8Bom.GetPreamble(), .. utf8Bom.GetBytes(content)];
+                KeepSaveFile(rel);
                 _writableStorage.WriteAllBytes(rel, bytes);
                 RecordDiagnostic("IO", $"OUTPUTLOG -> '{rel}'");
             }
@@ -391,7 +432,7 @@ public sealed partial class EmueraEngine
         }
         catch (Exception ex)
         {
-            RecordDiagnostic("IO", $"OUTPUTLOG failed: {ex.Message}");
+            RecordDiagnostic("IO", EngineText.Of("diag.runtime.outputlog_failed", ex.Message));
             return false;
         }
     }
@@ -432,6 +473,8 @@ public sealed partial class EmueraEngine
 
     private static long ValidateSaveHeaderBytes(byte[] bytes, GameBaseData gameBase, EraSaveFileType expectedType, out string message)
     {
+        // The text reaches the script, which must not see the language of the user.
+        using var language = EngineText.Use("en");
         try
         {
             EraSaveHeader header = EraSaveSerializer.PeekHeader(bytes);

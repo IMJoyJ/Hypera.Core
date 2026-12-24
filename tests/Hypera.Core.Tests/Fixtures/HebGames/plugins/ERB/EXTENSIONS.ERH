@@ -1,0 +1,7 @@
+﻿; 游戏用到、引擎没有的指令。由玩家启用的插件承接。
+#HPR_INSTR  SCREEN_FLASH(INT color, INT ms?)
+#HPR_INSTR  SCREEN_SHAKE(INT strength)
+#HPR_INSTR  NARRATE(FORM text)
+#HPR_FUNCS  MOOD_NAME(INT level)
+
+#DIM SAVEDATA GUEST_MOOD

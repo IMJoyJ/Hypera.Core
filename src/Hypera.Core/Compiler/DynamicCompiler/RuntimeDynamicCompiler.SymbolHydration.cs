@@ -32,6 +32,8 @@ public sealed partial class RuntimeDynamicCompiler
 
     private static SymbolTable RebuildSymbolTableFromModule(BytecodeModule module, CompilerExternalContext? externalContext = null)
     {
+        // The game's names only; a plugin's own are looked up in a table of its own on top of this one.
+        module = module.GameModule;
         CompilerExternalContext external = externalContext is not null
             ? externalContext with { ReplaceConfig = module.ReplaceConfig }
             : new CompilerExternalContext { ReplaceConfig = module.ReplaceConfig };
@@ -84,17 +86,7 @@ public sealed partial class RuntimeDynamicCompiler
             }
         }
 
-        var macroLexer = new ErbLexer(module.CompilerOptions, isDebugMode: true);
-        for (int i = 0; i < module.DefinedMacros.Length && i < module.DefinedMacroBodies.Length; i++)
-        {
-            string body = module.DefinedMacroBodies[i];
-            st.RestoreMacro(new DefineMacroSymbol(
-                module.DefinedMacros[i],
-                macroLexer.Tokenize(body, 0, "<macro>", 1, 1, dummyDiag, LexModeFlags.AllowAssignment | LexModeFlags.DisableMacroExpansion),
-                default,
-                body));
-        }
-
+        RestoreMacros(st, module);
         st.LazyFunctionHydrator = name =>
         {
             if (module.TryGetFunctionByName(name, out FunctionDescriptor? fd) && fd is not null)
@@ -106,6 +98,100 @@ public sealed partial class RuntimeDynamicCompiler
         };
 
         return st;
+    }
+
+    private static void RestoreMacros(SymbolTable table, BytecodeModule module)
+    {
+        var lexer = new ErbLexer(module.CompilerOptions, isDebugMode: true);
+        var ignored = new DiagnosticBag();
+        for (int i = 0; i < module.DefinedMacros.Length && i < module.DefinedMacroBodies.Length; i++)
+        {
+            string body = module.DefinedMacroBodies[i];
+            table.RestoreMacro(new DefineMacroSymbol(
+                module.DefinedMacros[i],
+                lexer.Tokenize(body, 0, "<macro>", 1, 1, ignored, LexModeFlags.AllowAssignment | LexModeFlags.DisableMacroExpansion),
+                default,
+                body));
+        }
+    }
+
+    /// <summary>The compiler that sees the names of one plugin and, behind them, the game's.</summary>
+    internal RuntimeDynamicCompiler For(Plugins.PluginUnit owner)
+    {
+        if (_owner is not null)
+        {
+            return _root!.For(owner);
+        }
+
+        if (!_owners.TryGetValue(owner, out RuntimeDynamicCompiler? compiler))
+        {
+            compiler = new RuntimeDynamicCompiler(this, owner, CreatePluginSymbolTable(owner));
+            _owners.Add(owner, compiler);
+        }
+
+        return compiler;
+    }
+
+    private SymbolTable CreatePluginSymbolTable(Plugins.PluginUnit owner)
+    {
+        BytecodeModule module = _module;
+        // Key names belong to one variable: the game's say nothing about a variable of the plugin with that name.
+        KeywordIndexResolver? gameKeys = _symbols.External.KeywordResolver;
+        KeywordIndexResolver? keys = gameKeys is null ? null : (string name, int dimension, string keyword, out long index) =>
+        {
+            index = 0;
+            return !owner.Variables.ContainsKey(name) && gameKeys(name, dimension, keyword, out index);
+        };
+        var table = new SymbolTable(owner.Options, _symbols.External with { ReplaceConfig = owner.Package.Module.ReplaceConfig, KeywordResolver = keys });
+        table.LayerOver(_symbols);
+        table.ImportExtensions(owner.Package.Module.ExtensionImports);
+
+        var diagnostics = new DiagnosticBag();
+        foreach ((string name, string stored) in owner.Variables)
+        {
+            if (module.TryResolveStaticSlotId(stored, out int slotId) && module.TryGetStaticDescriptor(slotId) is { } g)
+            {
+                var variable = new ResolvedVariable
+                {
+                    SlotId = slotId,
+                    Name = name,
+                    ValueKind = g.ValueKind,
+                    Scope = g.Scope,
+                    ArrayRank = g.Dimensions.Length,
+                    Dimensions = g.Dimensions,
+                    IsCharaData = g.IsCharaData,
+                    IsSavedata = g.IsSavedata,
+                    IsGlobal = g.IsGlobal,
+                    IsConst = g.IsConst,
+                    DefaultIntValues = g.DefaultIntValues.IsDefault ? [] : g.DefaultIntValues,
+                    DefaultStrValues = g.DefaultStrValues.IsDefault ? [] : g.DefaultStrValues,
+                };
+                table.TryAddGlobalUserVariable(variable, default, null, diagnostics);
+                if (g.IsGameDefined)
+                {
+                    table.RestoreGameVariable(variable);
+                }
+
+                variable.SlotId = slotId;
+            }
+        }
+
+        // The plugin's own macros only. A macro of the game would change what the plugin's text means.
+        RestoreMacros(table, owner.Package.Module);
+        table.LazyFunctionHydrator = name =>
+        {
+            if (!owner.TryGetNamedFunction(name, out int functionId))
+            {
+                return null;
+            }
+
+            FunctionDescriptor function = module.Functions[functionId];
+            UserFunctionSymbol symbol = HydrateFunctionDescriptorLocked(module, table, function);
+            table.AliasFunction(name, function.Name);
+            return symbol;
+        };
+
+        return table;
     }
 
     private static UserFunctionSymbol EnsureFunctionHydrated(
@@ -154,13 +240,16 @@ public sealed partial class RuntimeDynamicCompiler
         fn.InstructionCount = fd.InstructionCount;
         fn.IntRegisterCount = fd.IntRegisterCount;
         fn.StrRegisterCount = fd.StrRegisterCount;
+        fn.CountsArguments = true;
         fn.IsMethod = fd.IsMethodFunction;
         fn.MethodReturnKind = fd.MethodReturnKind;
         fn.EventFlags = fd.EventFlags;
 
         foreach (VariableSlotDescriptor lv in fd.LocalVariables)
         {
-            string shortName = lv.Name.Contains('@', StringComparison.Ordinal) ? lv.Name[..lv.Name.IndexOf('@')] : lv.Name;
+            // A linked name may carry a '~' and a number that tell it apart from another one.
+            int nameEnd = lv.Name.AsSpan().IndexOfAny('@', '~');
+            string shortName = nameEnd > 0 ? lv.Name[..nameEnd] : lv.Name;
             fn.PrivateVariables[shortName] = new ResolvedVariable
             {
                 SlotId = lv.SlotId,
@@ -236,7 +325,15 @@ public sealed partial class RuntimeDynamicCompiler
         string baseName,
         VariableValueKind valKind)
     {
-        if (module.TryResolveStaticSlotId($"{baseName}@{fnName}", out int slotId) &&
+        // A plugin's function has its statics under the plugin's rules and in the plugin's sizes.
+        Plugins.PluginUnit? owner = null;
+        string staticName = $"{baseName}@{fnName}";
+        if (module.Linked is { } linked && linked.FunctionOwners.TryGetValue(fnName, out owner))
+        {
+            staticName = linked.ScopeVariableName(owner, $"{baseName}@{owner.ShortName(fnName)}");
+        }
+
+        if (module.TryResolveStaticSlotId(staticName, out int slotId) &&
             module.TryGetStaticDescriptor(slotId) is { } desc)
         {
             return new ResolvedVariable
@@ -251,16 +348,18 @@ public sealed partial class RuntimeDynamicCompiler
             };
         }
 
-        int defaultSize = GetDefaultFunctionStaticSize(module, baseName);
+        int defaultSize = GetDefaultFunctionStaticSize(owner?.Package.Module ?? module, baseName);
         if (defaultSize <= 0)
         {
             return null;
         }
 
+        // The stored name may carry a '~' and a number, and the slot is made under it.
+        int ownerAt = staticName.IndexOf('@');
         return new ResolvedVariable
         {
             SlotId = -1,
-            Name = baseName,
+            Name = staticName[..ownerAt],
             OwnerFunctionName = fnName,
             ValueKind = valKind,
             Scope = VariableScopeKind.FunctionStatic,

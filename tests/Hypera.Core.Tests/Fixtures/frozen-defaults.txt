@@ -1,3 +1,30 @@
+AblUpFuncRegex ^ABLUP\d+$ IgnoreCase
+ComAbleFuncRegex ^COM_ABLE\d+$ IgnoreCase
+ComFuncRegex ^COM\d+$ IgnoreCase
+EventFunctionNames EVENTBUY
+EventFunctionNames EVENTCOM
+EventFunctionNames EVENTCOMEND
+EventFunctionNames EVENTEND
+EventFunctionNames EVENTFIRST
+EventFunctionNames EVENTLOAD
+EventFunctionNames EVENTSHOP
+EventFunctionNames EVENTTRAIN
+EventFunctionNames EVENTTURNEND
+SystemFunctionNames CALLTRAINEND
+SystemFunctionNames SAVEINFO
+SystemFunctionNames SHOW_ABLUP_SELECT
+SystemFunctionNames SHOW_JUEL
+SystemFunctionNames SHOW_SHOP
+SystemFunctionNames SHOW_STATUS
+SystemFunctionNames SHOW_USERCOM
+SystemFunctionNames SOURCE_CHECK
+SystemFunctionNames SYSTEM_AUTOSAVE
+SystemFunctionNames SYSTEM_LOADEND
+SystemFunctionNames SYSTEM_TITLE
+SystemFunctionNames TITLE_LOADGAME
+SystemFunctionNames USERABLUP
+SystemFunctionNames USERCOM
+SystemFunctionNames USERSHOP
 abi CallExpectsStringReturnBit 16384
 abi CallInlineTagMask 16383
 abi CallIsMethodBit 32768
@@ -7,6 +34,260 @@ abi MaxInlineBuiltinArgs 8
 abi MaxInlineUserCallArgs 7
 abi NoDynamicByRefTarget -1
 abi StrFormImplicitBeginBit 16384
+alias file ABL ABLNAME
+alias file ABLNAME ABLNAME
+alias file BASE BASENAME
+alias file BASENAME BASENAME
+alias file BOUGHT ITEMNAME
+alias file CDFLAG1 CDFLAGNAME1
+alias file CDFLAG2 CDFLAGNAME2
+alias file CDFLAGNAME1 CDFLAGNAME1
+alias file CDFLAGNAME2 CDFLAGNAME2
+alias file CDOWN PALAMNAME
+alias file CFLAG CFLAGNAME
+alias file CFLAGNAME CFLAGNAME
+alias file CSTR CSTRNAME
+alias file CSTRNAME CSTRNAME
+alias file CUP PALAMNAME
+alias file DAY DAYNAME
+alias file DAYNAME DAYNAME
+alias file DOWN PALAMNAME
+alias file DOWNBASE BASENAME
+alias file EQUIP EQUIPNAME
+alias file EQUIPNAME EQUIPNAME
+alias file EX EXNAME
+alias file EXNAME EXNAME
+alias file EXP EXPNAME
+alias file EXPLV EXPNAME
+alias file EXPNAME EXPNAME
+alias file FLAG FLAGNAME
+alias file FLAGNAME FLAGNAME
+alias file GLOBAL GLOBALNAME
+alias file GLOBALNAME GLOBALNAME
+alias file GLOBALS GLOBALSNAME
+alias file GLOBALSNAME GLOBALSNAME
+alias file GOTJUEL PALAMNAME
+alias file ITEM ITEMNAME
+alias file ITEMNAME ITEMNAME
+alias file ITEMPRICE ITEMNAME
+alias file ITEMSALES ITEMNAME
+alias file JUEL PALAMNAME
+alias file LOSEBASE BASENAME
+alias file MARK MARKNAME
+alias file MARKNAME MARKNAME
+alias file MAXBASE BASENAME
+alias file MONEY MONEYNAME
+alias file MONEYNAME MONEYNAME
+alias file NEXTCOM TRAINNAME
+alias file NOWEX EXNAME
+alias file PALAM PALAMNAME
+alias file PALAMLV PALAMNAME
+alias file PALAMNAME PALAMNAME
+alias file PBAND ITEMNAME
+alias file PREVCOM TRAINNAME
+alias file SAVESTR SAVESTRNAME
+alias file SAVESTRNAME SAVESTRNAME
+alias file SELECTCOM TRAINNAME
+alias file SOURCE SOURCENAME
+alias file SOURCENAME SOURCENAME
+alias file STAIN STAINNAME
+alias file STAINNAME STAINNAME
+alias file STR STRNAME
+alias file STRNAME STRNAME
+alias file TALENT TALENTNAME
+alias file TALENTNAME TALENTNAME
+alias file TCVAR TCVARNAME
+alias file TCVARNAME TCVARNAME
+alias file TEQUIP TEQUIPNAME
+alias file TEQUIPNAME TEQUIPNAME
+alias file TFLAG TFLAGNAME
+alias file TFLAGNAME TFLAGNAME
+alias file TIME TIMENAME
+alias file TIMENAME TIMENAME
+alias file TRAIN TRAINNAME
+alias file TRAINNAME TRAINNAME
+alias file TSTR TSTRNAME
+alias file TSTRNAME TSTRNAME
+alias file UP PALAMNAME
+calculated A None
+calculated ABL None
+calculated ABLNAME None
+calculated ARG None
+calculated ARGF None
+calculated ARGS None
+calculated ASSI None
+calculated ASSIPLAY None
+calculated B None
+calculated BASE None
+calculated BASENAME None
+calculated BOUGHT None
+calculated C None
+calculated CALLNAME None
+calculated CDFLAG None
+calculated CDFLAGNAME1 None
+calculated CDFLAGNAME2 None
+calculated CDOWN None
+calculated CFLAG None
+calculated CFLAGNAME None
+calculated CHARANUM CharaNum
+calculated COUNT None
+calculated CSTR None
+calculated CSTRNAME None
+calculated CUP None
+calculated CVAR None
+calculated CVAR2D None
+calculated CVARS None
+calculated CVARS2D None
+calculated D None
+calculated DA None
+calculated DAY None
+calculated DAYNAME None
+calculated DB None
+calculated DC None
+calculated DD None
+calculated DE None
+calculated DITEMTYPE None
+calculated DOWN None
+calculated DOWNBASE None
+calculated DRAWLINESTR DrawLineStr
+calculated E None
+calculated EJAC None
+calculated EMUERA_VERSION EmueraVersion
+calculated EQUIP None
+calculated EQUIPNAME None
+calculated EX None
+calculated EXNAME None
+calculated EXP None
+calculated EXPLV None
+calculated EXPNAME None
+calculated F None
+calculated FLAG None
+calculated FLAGNAME None
+calculated G None
+calculated GAMEBASE_ALLOWVERSION GameBaseAllowVersion
+calculated GAMEBASE_AUTHER GameBaseAuthor
+calculated GAMEBASE_AUTHOR GameBaseAuthor
+calculated GAMEBASE_DEFAULTCHARA GameBaseDefaultChara
+calculated GAMEBASE_GAMECODE GameBaseGameCode
+calculated GAMEBASE_INFO GameBaseInfo
+calculated GAMEBASE_NOITEM GameBaseNoItem
+calculated GAMEBASE_TITLE GameBaseTitle
+calculated GAMEBASE_URL GameBaseUrl
+calculated GAMEBASE_VERSION GameBaseVersion
+calculated GAMEBASE_VERSIONNAME GameBaseVersionName
+calculated GAMEBASE_YEAR GameBaseYear
+calculated GLOBAL None
+calculated GLOBALNAME None
+calculated GLOBALS None
+calculated GLOBALSNAME None
+calculated GOTJUEL None
+calculated H None
+calculated HPR_ENV_HOST EnvHost
+calculated HPR_ENV_NETWORK EnvNetwork
+calculated HPR_ENV_PLUGINS EnvPlugins
+calculated I None
+calculated ISASSI None
+calculated ISTIMEOUT IsTimeout
+calculated ITEM None
+calculated ITEMNAME None
+calculated ITEMPRICE None
+calculated ITEMSALES None
+calculated J None
+calculated JUEL None
+calculated K None
+calculated L None
+calculated LASTLOAD_NO LastLoadNo
+calculated LASTLOAD_TEXT LastLoadText
+calculated LASTLOAD_VERSION LastLoadVersion
+calculated LINECOUNT LineCount
+calculated LOCAL None
+calculated LOCALF None
+calculated LOCALS None
+calculated LOSEBASE None
+calculated M None
+calculated MARK None
+calculated MARKNAME None
+calculated MASTER None
+calculated MASTERNAME None
+calculated MAXBASE None
+calculated MONEY None
+calculated MONEYLABEL MoneyLabel
+calculated MONEYNAME None
+calculated N None
+calculated NAME None
+calculated NEXTCOM None
+calculated NICKNAME None
+calculated NO None
+calculated NOITEM None
+calculated NOWEX None
+calculated O None
+calculated P None
+calculated PALAM None
+calculated PALAMLV None
+calculated PALAMNAME None
+calculated PBAND None
+calculated PLAYER None
+calculated PREVCOM None
+calculated Q None
+calculated R None
+calculated RAND Rand
+calculated RANDDATA None
+calculated RELATION None
+calculated RESULT None
+calculated RESULTF None
+calculated RESULTS None
+calculated S None
+calculated SAVEDATA_TEXT None
+calculated SAVESTR None
+calculated SAVESTRNAME None
+calculated SELECTCOM None
+calculated SOURCE None
+calculated SOURCENAME None
+calculated STAIN None
+calculated STAINNAME None
+calculated STR None
+calculated STRNAME None
+calculated T None
+calculated TA None
+calculated TALENT None
+calculated TALENTNAME None
+calculated TARGET None
+calculated TB None
+calculated TCVAR None
+calculated TCVARNAME None
+calculated TEQUIP None
+calculated TEQUIPNAME None
+calculated TFLAG None
+calculated TFLAGNAME None
+calculated TIME None
+calculated TIMENAME None
+calculated TRAINNAME None
+calculated TSTR None
+calculated TSTRNAME None
+calculated U None
+calculated UP None
+calculated V None
+calculated VAR None
+calculated VAR2D None
+calculated VAR3D None
+calculated VARS None
+calculated VARS2D None
+calculated VARS3D None
+calculated W None
+calculated WINDOW_TITLE WindowTitle
+calculated X None
+calculated Y None
+calculated Z None
+calculated __FILE__ File
+calculated __FUNCTION__ Function
+calculated __INT_MAX__ IntMax
+calculated __INT_MIN__ IntMin
+calculated __LINE__ Line
+code page CHINESE_HANS 936
+code page CHINESE_HANT 950
+code page JAPANESE 932
+code page KOREAN 949
+code page default 932
 config AllowFunctionOverloading True
 config AllowLongInputByMouse False
 config AllowMultipleInstances True
@@ -130,8 +411,543 @@ config WindowPosY 0
 config WindowX 760
 config WindowY 480
 config ZipSaveData False
+config key <>を次の文で置き換える CBReplaceTags
+config key Allow CALL on event functions CompatiCallEvent
+config key Allow SP characters CompatiSPChara
+config key Allow arguments omission for user functions CompatiFuncArgOptional
+config key Allow debug commands UseDebugCommand
+config key Allow long input by mouse for ONEINPUT AllowLongInputByMouse
+config key Allow multiple instances AllowMultipleInstances
+config key Allow overriding system functions AllowFunctionOverloading
+config key AllowFunctionOverloading AllowFunctionOverloading
+config key AllowLongInputByMouse AllowLongInputByMouse
+config key AllowMultipleInstances AllowMultipleInstances
+config key Always start DRAWLINE in a new line CompatiDRAWLINE
+config key Auto TOSTR conversion for user function arguments CompatiFuncArgAutoConvert
+config key AutoSave AutoSave
+config key BAR character 1 BarChar1
+config key BAR character 2 BarChar2
+config key BAR字符1 BarChar1
+config key BAR字符2 BarChar2
+config key BAR文字1 BarChar1
+config key BAR文字2 BarChar2
+config key BackColor BackColor
+config key Background color BackColor
+config key BarChar1 BarChar1
+config key BarChar2 BarChar2
+config key Button wrapping ButtonWrap
+config key ButtonWrap ButtonWrap
+config key CALLNAMEが空文字列の時にNAMEを代入する CompatiCALLNAME
+config key CALLNAME空字符串时代入NAME CompatiCALLNAME
+config key CBBufferSize CBBufferSize
+config key CBClearBuffer CBClearBuffer
+config key CBIgnoreTags CBIgnoreTags
+config key CBMaxCB CBMaxCB
+config key CBMinTimer CBMinTimer
+config key CBNewLinesOnly CBNewLinesOnly
+config key CBReplaceTags CBReplaceTags
+config key CBScrollCount CBScrollCount
+config key CBTriggerAnyKeyWait CBTriggerAnyKeyWait
+config key CBTriggerDoubleLeftClick CBTriggerDoubleLeftClick
+config key CBTriggerInputWait CBTriggerInputWait
+config key CBTriggerLeftClick CBTriggerLeftClick
+config key CBTriggerMiddleClick CBTriggerMiddleClick
+config key CBUseClipboard CBUseClipboard
+config key COM_ABLE初始值 ComAbleDefault
+config key COM_ABLE初期値 ComAbleDefault
+config key CONFIGファイルの内容を英語で保存する EnglishConfigOutput
+config key Change MASTER mame in debug ChangeMasterNameIfDebug
+config key Change MASTER name in debug ChangeMasterNameIfDebug
+config key ChangeMasterNameIfDebug ChangeMasterNameIfDebug
+config key Changeable window height SizableWindow
+config key Check duplicate ERD identifier and private variablea CheckDuplicateIdentifier
+config key Check duplicate ERD identifier and private variables CheckDuplicateIdentifier
+config key CheckDuplicateIdentifier CheckDuplicateIdentifier
+config key Clipboard- AnyKey Wait Trigger CBTriggerAnyKeyWait
+config key Clipboard- Buffer Size CBBufferSize
+config key Clipboard- Clear Buffer when game clears screen CBClearBuffer
+config key Clipboard- Copy text to Clipboard during Game CBUseClipboard
+config key Clipboard- Double Left Click Trigger CBTriggerDoubleLeftClick
+config key Clipboard- LeftClick Trigger CBTriggerLeftClick
+config key Clipboard- Length of Clipboard CBMaxCB
+config key Clipboard- MiddleClick Trigger CBTriggerMiddleClick
+config key Clipboard- Replace <> with this CBReplaceTags
+config key Clipboard- Scrolled Lines per Key CBScrollCount
+config key Clipboard- Show new lines only CBNewLinesOnly
+config key Clipboard- Wait for Input Trigger CBTriggerInputWait
+config key Clipboard- ignore <> tags in text CBIgnoreTags
+config key Clipboard- min time between pastes CBMinTimer
+config key ComAbleDefault ComAbleDefault
+config key CompatiCALLNAME CompatiCALLNAME
+config key CompatiCallEvent CompatiCallEvent
+config key CompatiDRAWLINE CompatiDRAWLINE
+config key CompatiErrorLine CompatiErrorLine
+config key CompatiFuncArgAutoConvert CompatiFuncArgAutoConvert
+config key CompatiFuncArgOptional CompatiFuncArgOptional
+config key CompatiFunctionNoignoreCase CompatiFunctionNoignoreCase
+config key CompatiLinefeedAs1739 CompatiLinefeedAs1739
+config key CompatiRAND CompatiRAND
+config key CompatiSPChara CompatiSPChara
+config key Compress save data ZipSaveData
+config key Ctrl-Zで元に戻す機能を有効にする Ctrl_Z_Enabled
+config key Ctrl_Z_Enabled Ctrl_Z_Enabled
+config key Currency symbol MoneyLabel
+config key Currency symbol position MoneyFirst
+config key DRAWLINE character DrawLineString
+config key DRAWLINEを常に新しい行で行う CompatiDRAWLINE
+config key DRAWLINE字符 DrawLineString
+config key DRAWLINE总是在新行进行 CompatiDRAWLINE
+config key DRAWLINE文字 DrawLineString
+config key Debug window X position DebugWindowPosX
+config key Debug window Y position DebugWindowPosY
+config key Debug window always on top DebugWindowTopMost
+config key Debug window height DebugWindowHeight
+config key Debug window width DebugWindowWidth
+config key DebugSetWindowPos DebugSetWindowPos
+config key DebugShowWindow DebugShowWindow
+config key DebugWindowHeight DebugWindowHeight
+config key DebugWindowPosX DebugWindowPosX
+config key DebugWindowPosY DebugWindowPosY
+config key DebugWindowTopMost DebugWindowTopMost
+config key DebugWindowWidth DebugWindowWidth
+config key Default ANSI encoding useLanguage
+config key Default COM_ABLE ComAbleDefault
+config key Default EXPLV ExpLvDef
+config key Default PALAMLV PalamLvDef
+config key Default PBAND pbandDef
+config key Default RELATION RelationDef
+config key Default Stain StainDefault
+config key Disallow UPDATECHECK ForbidUpdateCheck
+config key Display loading report DisplayReport
+config key DisplayReport DisplayReport
+config key DisplayWarningLevel DisplayWarningLevel
+config key Do not auto-complete arguments for character variables SystemNoTarget
+config key Do not ignore case for functions and attributes CompatiFunctionNoignoreCase
+config key Do not process triple symbols inside FORM SystemIgnoreTripleSymbol
+config key DrawLineString DrawLineString
+config key Drawing interface TextDrawingMode
+config key Duplicated functions warning WarnNormalFunctionOverloading
+config key ERDで定義した識別子とローカル変数の重複を確認する CheckDuplicateIdentifier
+config key ERD機能を利用する UseERD
+config key EXPLVの初期値 ExpLvDef
+config key EXPLV初始值 ExpLvDef
+config key EditorArgument EditorArgument
+config key EditorType EditorType
+config key Emuera interface language EmueraLang
+config key EmueraIcon EmueraIcon
+config key EmueraLang EmueraLang
+config key Emueraのアイコンのパス EmueraIcon
+config key Emueraの表示言語 EmueraLang
+config key Emuera图标路径 EmueraIcon
+config key Emuera显示语言 EmueraLang
+config key Enable undo with ctrl-z Ctrl_Z_Enabled
+config key EnglishConfigOutput EnglishConfigOutput
+config key Eramaker compatibility warning WarnBackCompatibility
+config key Execute error lines CompatiErrorLine
+config key ExpLvDef ExpLvDef
+config key FORM中の三連記号を展開しない SystemIgnoreTripleSymbol
+config key FPS FPS
+config key Fixed debug window starting position DebugSetWindowPos
+config key Fixed window starting position SetWindowPos
+config key FocusColor FocusColor
+config key Font name FontName
+config key Font size FontSize
+config key FontName FontName
+config key FontSize FontSize
+config key ForbidUpdateCheck ForbidUpdateCheck
+config key ForeColor ForeColor
+config key Function is not found warning FunctionNotFoundWarning
+config key Function not called warning FunctionNotCalledWarning
+config key FunctionNotCalledWarning FunctionNotCalledWarning
+config key FunctionNotFoundWarning FunctionNotFoundWarning
+config key Highlight color FocusColor
+config key History log color LogColor
+config key History text color LogColor
+config key INPUTをトリガーにする CBTriggerInputWait
+config key INPUT时触发复制 CBTriggerInputWait
+config key If available pllugins, Show warning PluginAvailableWarn
+config key If available plugins, Show warning PluginAvailableWarn
+config key Ignore case IgnoreCase
+config key Ignore uncalled functions IgnoreUncalledFunction
+config key IgnoreCase IgnoreCase
+config key IgnoreUncalledFunction IgnoreUncalledFunction
+config key Imitate ERD to VARSIZE dimension specification VarsizeDimConfig
+config key Imitate behavior for RAND CompatiRAND
+config key Imitate behavior for TIMES TimesNotRigorousCalculation
+config key InfiniteLoopAlertTime InfiniteLoopAlertTime
+config key Items per line for PRINTC PrintCPerLine
+config key LOADTEXTとSAVETEXTで使える拡張子 ValidExtension
+config key LOADTEXT与SAVETEXT可用扩展名 ValidExtension
+config key LastKey LastKey
+config key Latest identify code LastKey
+config key Line height LineHeight
+config key LineHeight LineHeight
+config key Lines per scroll ScrollHeight
+config key LoadLabel LoadLabel
+config key Loading message LoadLabel
+config key LogColor LogColor
+config key Make autosaves AutoSave
+config key Max history log lines MaxLog
+config key Max shop item storage MaxShopItem
+config key MaxLog MaxLog
+config key MaxShopItem MaxShopItem
+config key Maximize window on startup WindowMaximixed
+config key Milliseconds for infinite loop warning InfiniteLoopAlertTime
+config key Minimum warning level DisplayWarningLevel
+config key MoneyFirst MoneyFirst
+config key MoneyLabel MoneyLabel
+config key Number of Item characters for PRINTC PrintCLength
+config key ONEINPUT系命令でマウスによる2文字以上の入力を許可する AllowLongInputByMouse
+config key Output English items in the config file EnglishConfigOutput
+config key PALAMLVの初期値 PalamLvDef
+config key PALAMLV初始值 PalamLvDef
+config key PBANDの初期値 pbandDef
+config key PBAND初始值 pbandDef
+config key PRINTCの文字数 PrintCLength
+config key PRINTCを並べる数 PrintCPerLine
+config key PRINTC并列数量 PrintCPerLine
+config key PRINTC文字数量 PrintCLength
+config key PalamLvDef PalamLvDef
+config key Path to a custom window icon EmueraIcon
+config key Plugin available warning PluginAvailableWarn
+config key PluginAvailableWarn PluginAvailableWarn
+config key PrintCLength PrintCLength
+config key PrintCPerLine PrintCPerLine
+config key RELATIONの初期値 RelationDef
+config key RELATION初始值 RelationDef
+config key Reduce argument on load ReduceArgumentOnLoad
+config key ReduceArgumentOnLoad ReduceArgumentOnLoad
+config key RelationDef RelationDef
+config key ReplaceContinuationBR ReplaceContinuationBR
+config key Reproduce wrapping behavior like in pre ver1739 CompatiLinefeedAs1739
+config key Rikai- Back Color RikaiColorBack
+config key Rikai- Dictionary Filename RikaiFilename
+config key Rikai- Enabled RikaiEnabled
+config key Rikai- Text Color RikaiColorText
+config key Rikai- Use Separate Boxes RikaiUseSeparateBoxes
+config key RikaiColorBack RikaiColorBack
+config key RikaiColorText RikaiColorText
+config key RikaiEnabled RikaiEnabled
+config key RikaiFilename RikaiFilename
+config key RikaiUseSeparateBoxes RikaiUseSeparateBoxes
+config key Rikaichanのファイルパス RikaiFilename
+config key Rikaichanを使用する RikaiEnabled
+config key Rikaichan词典文件路径 RikaiFilename
+config key Rikai弹窗文字色 RikaiColorText
+config key Rikai弹窗背景色 RikaiColorBack
+config key SPキャラを使用する CompatiSPChara
+config key Save data count per page SaveDataNos
+config key Save data in UTF-8 SystemSaveInUTF8
+config key SaveDataNos SaveDataNos
+config key ScrollHeight ScrollHeight
+config key Search subfolders SearchSubdirectory
+config key SearchSubdirectory SearchSubdirectory
+config key SetWindowPos SetWindowPos
+config key Show debug window on startup DebugShowWindow
+config key Show menu UseMenu
+config key SizableWindow SizableWindow
+config key Skip frames SkipFrame
+config key SkipFrame SkipFrame
+config key Sort filenames SortWithFilename
+config key SortWithFilename SortWithFilename
+config key StainDefault StainDefault
+config key String of replacing new line code inside continuation ReplaceContinuationBR
+config key String variable assignment on valid with string expression SystemIgnoreStringSet
+config key System function override warning WarnFunctionOverloading
+config key System menu 0 TitleMenuString0
+config key System menu 1 TitleMenuString1
+config key SystemAllowFullSpace SystemAllowFullSpace
+config key SystemIgnoreStringSet SystemIgnoreStringSet
+config key SystemIgnoreTripleSymbol SystemIgnoreTripleSymbol
+config key SystemNoTarget SystemNoTarget
+config key SystemSaveInBinary SystemSaveInBinary
+config key SystemSaveInUTF8 SystemSaveInUTF8
+config key TIMESの計算をeramakerにあわせる TimesNotRigorousCalculation
+config key TIMES的计算符合eramaker规范 TimesNotRigorousCalculation
+config key Text color ForeColor
+config key Text editor TextEditor
+config key Text editor command line arguments EditorArgument
+config key Text editor command line setting EditorType
+config key TextDrawingMode TextDrawingMode
+config key TextEditor TextEditor
+config key Time up message TimeupLabel
+config key TimesNotRigorousCalculation TimesNotRigorousCalculation
+config key TimeupLabel TimeupLabel
+config key TitleMenuString0 TitleMenuString0
+config key TitleMenuString1 TitleMenuString1
+config key UPDATECHECKを許可しない ForbidUpdateCheck
+config key Use ERD UseERD
+config key Use NAME if CALLNAME is empty CompatiCALLNAME
+config key Use UTF-8 for save data SystemSaveInUTF8
+config key Use _Rename.csv file UseRenameFile
+config key Use _Replace.csv file UseReplaceFile
+config key Use image buffer UseImageBuffer
+config key Use keyboard macros UseKeyMacro
+config key Use mouse UseMouse
+config key Use sav folder UseSaveFolder
+config key Use the binary format for saving data SystemSaveInBinary
+config key UseDebugCommand UseDebugCommand
+config key UseERD UseERD
+config key UseImageBuffer UseImageBuffer
+config key UseKeyMacro UseKeyMacro
+config key UseMenu UseMenu
+config key UseMouse UseMouse
+config key UseRenameFile UseRenameFile
+config key UseReplaceFile UseReplaceFile
+config key UseSaveFolder UseSaveFolder
+config key VARSIZEの次元指定をERD機能に合わせる VarsizeDimConfig
+config key VARSIZE维度指定符合ERD规范 VarsizeDimConfig
+config key Valid extensions for LOADTEXT and SAVETEXT ValidExtension
+config key ValidExtension ValidExtension
+config key VarsizeDimConfig VarsizeDimConfig
+config key WAITをトリガーにする CBTriggerAnyKeyWait
+config key WAIT时触发复制 CBTriggerAnyKeyWait
+config key WarnBackCompatibility WarnBackCompatibility
+config key WarnFunctionOverloading WarnFunctionOverloading
+config key WarnNormalFunctionOverloading WarnNormalFunctionOverloading
+config key Whitespace includes full-width space SystemAllowFullSpace
+config key Window X position WindowPosX
+config key Window Y position WindowPosY
+config key Window height WindowY
+config key Window width WindowX
+config key WindowMaximixed WindowMaximixed
+config key WindowPosX WindowPosX
+config key WindowPosY WindowPosY
+config key WindowX WindowX
+config key WindowY WindowY
+config key ZipSaveData ZipSaveData
+config key _Rename.csvを利用する UseRenameFile
+config key _Replace.csvを利用する UseReplaceFile
+config key eramaker互換性に関する警告を表示する WarnBackCompatibility
+config key pbandDef pbandDef
+config key useLanguage useLanguage
+config key ver1739以前の非ボタン折り返しを再現する CompatiLinefeedAs1739
+config key お金の単位 MoneyLabel
+config key イベント関数のCALLを許可する CompatiCallEvent
+config key イメージバッファを使用 UseImageBuffer
+config key イメージバッファを使用する UseImageBuffer
+config key ウィンドウの高さを可変にする SizableWindow
+config key ウィンドウ位置X WindowPosX
+config key ウィンドウ位置Y WindowPosY
+config key ウィンドウ幅 WindowX
+config key ウィンドウ高さ WindowY
+config key エディタに渡す行指定引数 EditorArgument
+config key オートセーブを行なう AutoSave
+config key キャラクタ変数の引数を補完しない SystemNoTarget
+config key キーボードマクロを使用する UseKeyMacro
+config key クリップボードに貼り付ける行数 CBMaxCB
+config key クリップボードの更新間隔(ミリ秒) CBMinTimer
+config key サブディレクトリを検索する SearchSubdirectory
+config key システムメニュー0 TitleMenuString0
+config key システムメニュー1 TitleMenuString1
+config key システム関数が上書きされたとき警告を表示する WarnFunctionOverloading
+config key システム関数の上書きを許可する AllowFunctionOverloading
+config key スクロールの行数 CBScrollCount
+config key スクロール行数 ScrollHeight
+config key セーブデータをUTF-8で保存する SystemSaveInUTF8
+config key セーブデータをsavフォルダ内に作成する UseSaveFolder
+config key セーブデータをバイナリ形式で保存する SystemSaveInBinary
+config key セーブデータを圧縮して保存する ZipSaveData
+config key ダブルクリックをトリガーにする CBTriggerDoubleLeftClick
+config key テキストエディタコマンドライン指定 EditorType
+config key テキスト中の<>タグを無視する CBIgnoreTags
+config key デバッグウィンドウ位置X DebugWindowPosX
+config key デバッグウィンドウ位置Y DebugWindowPosY
+config key デバッグウィンドウ位置を指定する DebugSetWindowPos
+config key デバッグウィンドウ幅 DebugWindowWidth
+config key デバッグウィンドウ高さ DebugWindowHeight
+config key デバッグウインドウを最前面に表示する DebugWindowTopMost
+config key デバッグコマンドを使用した時にMASTERの名前を変更する ChangeMasterNameIfDebug
+config key デバッグコマンドを使用する UseDebugCommand
+config key フォントサイズ FontSize
+config key フォント名 FontName
+config key フレーム毎秒 FPS
+config key ホイールクリックをトリガーにする CBTriggerMiddleClick
+config key ボタンの途中で行を折りかえさない ButtonWrap
+config key ポップアップの文字色 RikaiColorText
+config key ポップアップの背景色 RikaiColorBack
+config key マウスを使用する UseMouse
+config key メニューを使用する UseMenu
+config key ユーザー関数の全ての引数の省略を許可する CompatiFuncArgOptional
+config key ユーザー関数の引数に自動的にTOSTRを補完する CompatiFuncArgAutoConvert
+config key ロード時にレポートを表示する DisplayReport
+config key ロード時に引数を解析する ReduceArgumentOnLoad
+config key 一行の高さ LineHeight
+config key 不对按钮行折返换行 ButtonWrap
+config key 不展开FORM中的三连记号 SystemIgnoreTripleSymbol
+config key 中键点击触发复制 CBTriggerMiddleClick
+config key 仅复制新输出的行 CBNewLinesOnly
+config key 以UTF-8格式保存存档 SystemSaveInUTF8
+config key 以二进制形式保存存档 SystemSaveInBinary
+config key 以英文保存CONFIG文件内容 EnglishConfigOutput
+config key 伪变量RAND符合eramaker规范 CompatiRAND
+config key 使用SP角色 CompatiSPChara
+config key 使用全角空格填充空白区域 SystemAllowFullSpace
+config key 使用图像缓冲区 UseImageBuffer
+config key 使用存档数量 SaveDataNos
+config key 使用调试指令时改变MASTER的名字 ChangeMasterNameIfDebug
+config key 允许CALL调用事件函数 CompatiCallEvent
+config key 允许ONEINPUT系命令通过鼠标输入多字符 AllowLongInputByMouse
+config key 允许多重启动 AllowMultipleInstances
+config key 允许调整窗口高度 SizableWindow
+config key 允许重写系统函数 AllowFunctionOverloading
+config key 全角スペースをホワイトスペースに含める SystemAllowFullSpace
+config key 关联文本编辑器 TextEditor
+config key 内部で使用する東アジア言語 useLanguage
+config key 内部使用东亚语言 useLanguage
+config key 出售物品数 MaxShopItem
+config key 函数、属性大小写敏感 CompatiFunctionNoignoreCase
+config key 函数未找到时的警告处理 FunctionNotFoundWarning
+config key 函数未被调用时的警告处理 FunctionNotCalledWarning
+config key 刷新画面时清空剪贴板与缓冲区 CBClearBuffer
+config key 剪贴板总缓冲区大小 CBBufferSize
+config key 剪贴板更新间隔(毫秒) CBMinTimer
+config key 加载时显示报告 DisplayReport
+config key 加载时解析参数 ReduceArgumentOnLoad
+config key 单位位置 MoneyFirst
+config key 単位の位置 MoneyFirst
+config key 历史文字颜色 LogColor
+config key 压缩保存存档 ZipSaveData
+config key 同名の非イベント関数が複数定義されたとき警告する WarnNormalFunctionOverloading
+config key 启动时固定窗口位置 SetWindowPos
+config key 启动时将窗口最大化 WindowMaximixed
+config key 启动时显示文字 LoadLabel
+config key 启动时显示调试窗口 DebugShowWindow
+config key 启动窗口最前端显示 DebugWindowTopMost
+config key 启用Ctrl-Z撤销功能 Ctrl_Z_Enabled
+config key 启用ERD功能 UseERD
+config key 启用Rikaichan RikaiEnabled
+config key 启用_Rename.csv UseRenameFile
+config key 启用_Replace.csv UseReplaceFile
+config key 启用调试命令 UseDebugCommand
+config key 启用键盘宏 UseKeyMacro
+config key 启用鼠标 UseMouse
+config key 呼び出されなかった関数を無視する IgnoreUncalledFunction
+config key 在sav文件夹中创建存档 UseSaveFolder
+config key 复制到剪贴板的行数 CBMaxCB
+config key 外部プラグインが有効時に警告を表示する PluginAvailableWarn
+config key 外部插件可用时显示警告 PluginAvailableWarn
+config key 多重起動を許可する AllowMultipleInstances
+config key 大文字小文字の違いを無視する IgnoreCase
+config key 字体名称 FontName
+config key 字体大小 FontSize
+config key 字符串变量赋值时强制使用字符串 SystemIgnoreStringSet
+config key 将<>替换为指定文本 CBReplaceTags
+config key 将显示文本复制到剪贴板 CBUseClipboard
+config key 履歴ログの行数 MaxLog
+config key 履歴文字色 LogColor
+config key 左クリックをトリガーにする CBTriggerLeftClick
+config key 左键双击触发复制 CBTriggerDoubleLeftClick
+config key 左键点击触发复制 CBTriggerLeftClick
+config key 忽略大小写 IgnoreCase
+config key 忽略文本中的<>标签 CBIgnoreTags
+config key 忽略未被调用过的函数 IgnoreUncalledFunction
+config key 执行未能解析的行 CompatiErrorLine
+config key 指定调试窗口位置 DebugSetWindowPos
+config key 按文件名顺序读取 SortWithFilename
+config key 描画インターフェース TextDrawingMode
+config key 擬似変数RANDの仕様をeramakerに合わせる CompatiRAND
+config key 文字列変数の代入に文字列式を強制する SystemIgnoreStringSet
+config key 文字色 ForeColor
+config key 文字颜色 ForeColor
+config key 新しい行のみコピーする CBNewLinesOnly
+config key 显示eramaker兼容性相关警告 WarnBackCompatibility
+config key 显示菜单栏 UseMenu
+config key 時間切れ表示 TimeupLabel
+config key 最低显示警告等级 DisplayWarningLevel
+config key 最后更新代码 LastKey
+config key 最大SKIP帧数 SkipFrame
+config key 最大スキップフレーム数 SkipFrame
+config key 最終更新コード LastKey
+config key 检查ERD标识符与局部变量的重复 CheckDuplicateIdentifier
+config key 检索子目录 SearchSubdirectory
+config key 死循环超时警告(毫秒) InfiniteLoopAlertTime
+config key 每次滚动的行数 CBScrollCount
+config key 每秒帧数 FPS
+config key 每行高度 LineHeight
+config key 汚れの初期値 StainDefault
+config key 污垢初始值 StainDefault
+config key 滚动行数 ScrollHeight
+config key 無限ループ警告までのミリ秒数 InfiniteLoopAlertTime
+config key 用户函数允许省略全部参数 CompatiFuncArgOptional
+config key 用户参数自动补充TOSTR CompatiFuncArgAutoConvert
+config key 画面のリフレッシュ時にクリップボードとバッファを消去する CBClearBuffer
+config key 禁止UPDATECHECK ForbidUpdateCheck
+config key 禁用角色变量的参数自动补全 SystemNoTarget
+config key 窗口X坐标 WindowPosX
+config key 窗口Y坐标 WindowPosY
+config key 窗口宽度 WindowX
+config key 窗口高度 WindowY
+config key 系统菜单0 TitleMenuString0
+config key 系统菜单1 TitleMenuString1
+config key 総バッファサイズ CBBufferSize
+config key 绘图界面 TextDrawingMode
+config key 编辑器运行参数 EditorType
+config key 编辑器运行参数值 EditorArgument
+config key 翻訳中の語句を強調表示する RikaiUseSeparateBoxes
+config key 背景色 BackColor
+config key 背景颜色 BackColor
+config key 自动保存进度 AutoSave
+config key 行连接换行符替换字符串 ReplaceContinuationBR
+config key 行連結の改行コードの置換文字列 ReplaceContinuationBR
+config key 表示したテキストをクリップボードにコピーする CBUseClipboard
+config key 表示するセーブデータ数 SaveDataNos
+config key 表示する最低警告レベル DisplayWarningLevel
+config key 解釈不可能な行があっても実行する CompatiErrorLine
+config key 読み込み順をファイル名順にソートする SortWithFilename
+config key 记录日志的行数 MaxLog
+config key 调试窗口X坐标 DebugWindowPosX
+config key 调试窗口Y坐标 DebugWindowPosY
+config key 调试窗口宽度 DebugWindowWidth
+config key 调试窗口高度 DebugWindowHeight
+config key 販売アイテム数 MaxShopItem
+config key 起動時にウィンドウを最大化する WindowMaximixed
+config key 起動時にデバッグウインドウを表示する DebugShowWindow
+config key 起動時のウィンドウ位置を指定する SetWindowPos
+config key 起動時簡略表示 LoadLabel
+config key 超时显示 TimeupLabel
+config key 选中文字颜色 FocusColor
+config key 選択中文字色 FocusColor
+config key 重写系统函数时显示警告 WarnFunctionOverloading
+config key 重复定义非事件函数时显示警告 WarnNormalFunctionOverloading
+config key 重现ver1739前的非按钮折返 CompatiLinefeedAs1739
+config key 金钱单位 MoneyLabel
+config key 関数が呼び出されなかった警告の扱い FunctionNotCalledWarning
+config key 関数が見つからない警告の扱い FunctionNotFoundWarning
+config key 関数・属性については大文字小文字を無視しない CompatiFunctionNoignoreCase
+config key 関連づけるテキストエディタ TextEditor
+config key 高亮显示翻译中的词句 RikaiUseSeparateBoxes
 config pbandDef 4
 config useLanguage JAPANESE
+csv file (Abl.csv, ABLNAME, 100)
+csv file (Base.csv, BASENAME, 100)
+csv file (Cdflag1.csv, CDFLAGNAME1, 1)
+csv file (Cdflag2.csv, CDFLAGNAME2, 1)
+csv file (Cflag.csv, CFLAGNAME, 1000)
+csv file (Cstr.csv, CSTRNAME, 100)
+csv file (Day.csv, DAYNAME, 1000)
+csv file (Equip.csv, EQUIPNAME, 100)
+csv file (Ex.csv, EXNAME, 100)
+csv file (Exp.csv, EXPNAME, 100)
+csv file (Flag.csv, FLAGNAME, 10000)
+csv file (Global.csv, GLOBALNAME, 1000)
+csv file (Globals.csv, GLOBALSNAME, 100)
+csv file (Item.csv, ITEMNAME, 1000)
+csv file (Mark.csv, MARKNAME, 100)
+csv file (Money.csv, MONEYNAME, 1000)
+csv file (Palam.csv, PALAMNAME, 200)
+csv file (SaveStr.csv, SAVESTRNAME, 100)
+csv file (Source.csv, SOURCENAME, 1000)
+csv file (Stain.csv, STAINNAME, 1000)
+csv file (Str.csv, STR, 20000)
+csv file (StrName.csv, STRNAME, 20000)
+csv file (Talent.csv, TALENTNAME, 1000)
+csv file (Tcvar.csv, TCVARNAME, 100)
+csv file (Tequip.csv, TEQUIPNAME, 100)
+csv file (Tflag.csv, TFLAGNAME, 1000)
+csv file (Time.csv, TIMENAME, 1000)
+csv file (Train.csv, TRAINNAME, 1000)
+csv file (Tstr.csv, TSTRNAME, 100)
 csv reserved Abl
 csv reserved Base
 csv reserved CDFLAG
@@ -273,6 +1089,8 @@ csv table TFLAGNAME 1000
 csv table TIMENAME 1000
 csv table TRAINNAME 1000
 csv table TSTRNAME 100
+data beside scripts .als
+data beside scripts .erd
 instruction name ADDCHARA
 instruction name ADDCOPYCHARA
 instruction name ADDDEFCHARA
@@ -596,6 +1414,27 @@ jump operand JumpIfFalse
 jump operand JumpIfTrue
 jump operand RepeatInit
 jump operand RepeatStep
+layout add origin 3
+layout builtin arguments 39737
+layout by reference 8804699865860
+layout call arguments 6969
+layout call returning text 16384
+layout chara Assi 19
+layout chara Master 11
+layout chara Player 15
+layout chara Reg 3
+layout chara Target 7
+layout discard False 0
+layout discard True 8
+layout form False 1
+layout form True 5
+layout form print 40
+layout form value 2
+layout int32 22136 4660
+layout method call 32768
+layout prefix False 0
+layout prefix True 4
+layout reference window 13 28
 limit MaxArrayDimensions 3
 limit MaxCharacterVariableElements 1000000
 limit MaxConstantCount 5000000
@@ -785,6 +1624,7 @@ method name GSETPEN
 method name GWIDTH
 method name HOTKEY_STATE
 method name HOTKEY_STATE_INIT
+method name HPR_ARGCOUNT
 method name HPR_AUDIO_STATE
 method name HPR_HASINSTR
 method name HTML_ESCAPE
@@ -922,6 +1762,18 @@ method name XML_REPLACE_BYNAME
 method name XML_SET
 method name XML_SET_BYNAME
 method name XML_TOSTR
+random new -1 [489696,453805,106185,260077,715257,645237,995914,400525] [-5,6,12,-47] 805330
+random new 0 [805330,586033,490014,856590,34210,979389,85049,311607] [12,-33,-33,-14] 489696
+random new 1 [489696,453805,106185,260077,715257,645237,995914,400525] [-5,6,12,-47] 174062
+random new 2000th 6790093306461272095
+random new 42 [131615,275348,182086,269821,399475,37034,416778,739405] [35,-35,-45,14] 864557
+random new 78187493520 [658771,246115,486684,856409,182915,140158,284341,542746] [-1,17,-32,13] 343137
+random sfmt -1 [289724,839076,404080,665915,113995,960911,686730,931978] [-7,-15,42,-5] 290314
+random sfmt 0 [290314,578342,732087,424225,252197,9657,614727,517001] [-34,-20,-1,-26] 331407
+random sfmt 1 [331407,999025,359370,528941,334540,874216,770075,654458] [-36,-2,6,-45] 80433
+random sfmt 2000th 7644085884951194333
+random sfmt 42 [740917,719883,891153,874678,32572,872587,216860,411481] [-43,10,41,-37] 2908
+random sfmt 78187493520 [858605,64886,302785,256453,919599,521736,481524,781529] [23,-50,40,0] 827879
 replace BarChar1 *
 replace BarChar2 .
 replace ComAbleDefault 1
@@ -994,6 +1846,9 @@ start PBAND 4
 start PLAYER 0
 start PREVCOM -1
 start TARGET 1
+text 82A082A2 あい
+text B0A1 啊
+text C4E3BAC3 你好
 variable Name=A ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=False IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=null
 variable Name=ABL ValueKind=Int ArrayRank=1 DefaultDimensions=[1000] IsCharaData=True IsSavedata=True IsGlobal=False IsConst=False IsCalc=False IsReadOnly=False IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ABL
 variable Name=ABLNAME ValueKind=Str ArrayRank=1 DefaultDimensions=[100] IsCharaData=False IsSavedata=False IsGlobal=False IsConst=True IsCalc=False IsReadOnly=True IsFunctionLocal=False IsDynamicUserContainer=False AssociatedCsvNameTable=ABL

@@ -154,19 +154,55 @@ public sealed partial class CsvGameDataLoader
             ["CDFLAGNAME2"] = "CDFLAGNAME2",
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> ReservedCsvStems =
-        NameCsvSpecs.Select(static s => Path.GetFileNameWithoutExtension(s.FileName))
-            .Concat(["GameBase", "VariableSize", "_Replace", "_Rename", "Juel", "CDFLAG"])
-            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    // The files of CSV/ that are no named indices of a variable, as v6.0 has them. It is not derived from
+    // NameCsvSpecs: a table added later must not take the file of the same name from a published game.
+    private static readonly FrozenSet<string> ReservedCsvStems = new[]
+    {
+        "Abl", "Talent", "Item", "Train", "Base", "Palam", "Mark", "Exp", "Source", "Ex", "Equip", "Tequip", "Cflag",
+        "Flag", "Tflag", "Str", "StrName", "Cstr", "Tstr", "SaveStr", "Stain", "Tcvar", "Global", "Globals", "Day",
+        "Time", "Money", "Cdflag1", "Cdflag2", "GameBase", "VariableSize", "_Replace", "_Rename", "Juel", "CDFLAG",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether this engine gives <paramref name="name"/> a meaning of its own when it reads a package, as a built-in
+    /// variable or as the name of a table. A compiled game that has a variable of that name keeps its files.
+    /// </summary>
+    internal static bool IsEngineName(string name) =>
+        BuiltinVariableCatalog.TryGet(name, ignoreCase: true, out _)
+        || AlsStemToTableKey.ContainsKey(name)
+        || NameCsvSpecs.Any(s => Path.GetFileNameWithoutExtension(s.FileName).Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether the two settings read a package's data files in the same way.</summary>
+    internal static bool ReadsDataAlike(CompilerOptions a, CompilerOptions b) =>
+        a.IgnoreCase == b.IgnoreCase
+        && a.UseERD == b.UseERD
+        && a.UseRenameFile == b.UseRenameFile
+        && a.UseReplaceFile == b.UseReplaceFile
+        && a.SortWithFilename == b.SortWithFilename
+        && a.SearchSubdirectory == b.SearchSubdirectory
+        && a.CompatiSPChara == b.CompatiSPChara
+        && a.CompatiCALLNAME == b.CompatiCALLNAME;
 
     public static CsvGameDataLoader Default { get; } = new();
 
     public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions = null) =>
         Load(vfs, compilerOptions, diagnostics: null);
 
-    public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions, DiagnosticBag? diagnostics)
+    public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions, DiagnosticBag? diagnostics) =>
+        Load(vfs, compilerOptions, diagnostics, gameVariables: null);
+
+    /// <param name="gameVariables">
+    /// The global variables that a compiled game says are its own. Their files are the game's, also when this
+    /// engine has a built-in of the same name.
+    /// </param>
+    internal GameData Load(
+        IVirtualFileSystem vfs,
+        CompilerOptions? compilerOptions,
+        DiagnosticBag? diagnostics,
+        IReadOnlySet<string>? gameVariables)
     {
         ArgumentNullException.ThrowIfNull(vfs);
+        bool IsGames(string name) => gameVariables?.Contains(name) == true;
         CompilerOptions options = compilerOptions ?? CompilerOptions.Default;
         StringComparer comparer = options.IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         DiagnosticBag diagBag = diagnostics ?? new DiagnosticBag();
@@ -224,7 +260,7 @@ public sealed partial class CsvGameDataLoader
         var erdByKey = new Dictionary<(string Var, int Dim), ErdDefinition>();
         if (options.UseERD)
         {
-            foreach (string erdPath in EnumerateDistinctFiles(vfs, "*.erd", options.SortWithFilename))
+            foreach (string erdPath in EnumerateSourceFolderData(vfs, SourceFolderFiles.NamedIndices, options.SortWithFilename))
             {
                 ErdDefinition? erd = ParseErdFile(erdPath, vfs.ReadAllText(erdPath), options.IgnoreCase);
                 if (erd is not null)
@@ -248,7 +284,7 @@ public sealed partial class CsvGameDataLoader
                 {
                     string stem = Path.GetFileNameWithoutExtension(VfsPathNormalizer.GetFileName(csvPath));
                     if (string.IsNullOrWhiteSpace(stem)
-                        || ReservedCsvStems.Contains(stem)
+                        || (ReservedCsvStems.Contains(stem) && !IsGames(stem))
                         || stem.StartsWith("Chara", StringComparison.OrdinalIgnoreCase)
                         || stem.StartsWith("VarExt", StringComparison.OrdinalIgnoreCase)
                         || stem.StartsWith('_'))
@@ -257,7 +293,7 @@ public sealed partial class CsvGameDataLoader
                     }
 
                     (string varName, int dimIndex) = SplitErdStem(stem);
-                    if (BuiltinVariableCatalog.TryGet(varName, ignoreCase: true, out _))
+                    if (BuiltinVariableCatalog.TryGet(varName, ignoreCase: true, out _) && !IsGames(varName))
                     {
                         continue;
                     }
@@ -280,7 +316,7 @@ public sealed partial class CsvGameDataLoader
         }
 
         // Load *.als alias files into their bound CSV name tables (or matching ERD definitions) BEFORE Chara*.csv
-        foreach (string alsPath in EnumerateDistinctFiles(vfs, "*.als", options.SortWithFilename))
+        foreach (string alsPath in EnumerateSourceFolderData(vfs, SourceFolderFiles.Aliases, options.SortWithFilename))
         {
             string stem = Path.GetFileNameWithoutExtension(VfsPathNormalizer.GetFileName(alsPath));
             if (string.IsNullOrWhiteSpace(stem))
@@ -289,6 +325,7 @@ public sealed partial class CsvGameDataLoader
             }
 
             if (AlsStemToTableKey.TryGetValue(stem, out string? tableKey)
+                && !IsGames(stem)
                 && nameTables.TryGetValue(tableKey, out CsvNameTable? targetTable))
             {
                 ParseAlsIntoTable(vfs.ReadAllText(alsPath), targetTable, tableKey, alsPath, diagBag);
@@ -368,9 +405,15 @@ public sealed partial class CsvGameDataLoader
         };
     }
 
-    private static IEnumerable<string> EnumerateDistinctFiles(IVirtualFileSystem vfs, string pattern, bool sort)
+    private static IEnumerable<string> EnumerateSourceFolderData(IVirtualFileSystem vfs, string extension, bool sort)
     {
-        IEnumerable<string> files = vfs.EnumerateFiles(string.Empty, pattern, recursive: true);
+        // Looked for everywhere, also beside the scripts, where a package keeps only what is listed.
+        if (!SourceFolderFiles.DataExtensions.Contains(extension))
+        {
+            throw new ArgumentException($"'{extension}' is missing from SourceFolderFiles.DataExtensions.", nameof(extension));
+        }
+
+        IEnumerable<string> files = vfs.EnumerateFiles(string.Empty, "*" + extension, recursive: true);
         return sort ? files.OrderBy(static p => p, VfsPathNormalizer.Comparer) : files;
     }
 

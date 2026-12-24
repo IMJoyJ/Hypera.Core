@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "bob.inkbrush",
+  "version": "0.3.0",
+  "name": "水墨旁白",
+  "author": "Bob",
+  "engine": "6.0",
+  "priority": 0,
+  "instructions": [
+    { "name": "SCREEN_FLASH", "params": ["INT color", "INT ms?"], "handler": "INK_FLASH" },
+    { "name": "SCREEN_SHAKE", "params": ["INT strength"], "handler": "INK_SHAKE" },
+    { "name": "NARRATE", "params": ["FORM text"], "handler": "INK_NARRATE" },
+    { "name": "MOOD_NAME", "params": ["INT level"], "returns": "STR", "handler": "INK_MOOD" }
+  ]
+}

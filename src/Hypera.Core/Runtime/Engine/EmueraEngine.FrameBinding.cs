@@ -110,11 +110,7 @@ public sealed partial class EmueraEngine
         // Such a function has no code of its own: its entry point is the next function's.
         if ((desc.Attributes & FunctionAttributes.BodyOmitted) != 0)
         {
-            throw new InvalidOperationException(HyperaLocalizer.Default.Format(
-                "diag.runtime.body_omitted",
-                null,
-                "Function '@{0}' was not compiled because the game never calls it. Add #HPR_EXPORT under its header to keep it.",
-                desc.Name));
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.body_omitted", desc.Name));
         }
 
         int fnId = desc.FunctionId;
@@ -193,7 +189,7 @@ public sealed partial class EmueraEngine
             }
         }
 
-        StringComparison varCmp = module.CompilerOptions.IgnoreCase
+        StringComparison varCmp = (desc.Segment?.Owner?.Options ?? module.CompilerOptions).IgnoreCase
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
@@ -388,6 +384,8 @@ public sealed partial class EmueraEngine
             IsMethodFunction = desc.IsMethodFunction,
             DiscardCallerRegisterWrite = discardReturnReg,
             LocalSlots = localSlots,
+            Code = desc.Segment,
+            Owner = desc.Segment?.Owner,
         };
     }
 
@@ -402,12 +400,15 @@ public sealed partial class EmueraEngine
 
     private void BindCallArguments(CallFrame caller, CallFrame callee, FunctionRuntimePlan plan, Instruction insn)
     {
+        // At a call across the border the caller's options decide how arguments convert.
+        bool autoConvert = (caller.Owner?.Options ?? Module.CompilerOptions).CompatiFuncArgAutoConvert;
         SharedFunctionBindingPlan shared = plan.Shared;
         FunctionDescriptor target = shared.Descriptor;
         // Clear ARG@FUNC / ARGS@FUNC before binding arguments (O(1) pre-resolved slot IDs, zero string allocations!)
         ResetFunctionArgStatics(plan);
 
         int passedCount = insn.D;
+        callee.ArgumentCount = passedCount;
         ushort intBase = insn.B;
         ushort strBase = insn.C;
         ushort aux = insn.Aux;
@@ -439,7 +440,7 @@ public sealed partial class EmueraEngine
 
             if (tag == CallArgTag.ByRef && b.Kind is not (ParamBindKind.ByRef or ParamBindKind.Discard))
             {
-                throw new InvalidOperationException($"Cannot pass bare multi-dimensional array by value for argument #{i + 1} of '@{target.Name}'.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.bare_array_by_value", i + 1, target.Name));
             }
 
             switch (b.Kind)
@@ -459,14 +460,14 @@ public sealed partial class EmueraEngine
                         long shadowTarget = caller.IntRegisters[dynamicRefBase + i];
                         if (shadowTarget == BytecodeAbi.NoDynamicByRefTarget)
                         {
-                            throw new InvalidOperationException($"Missing by-reference argument #{i + 1} for '@{target.Name}'.");
+                            throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_ref_argument", i + 1, target.Name));
                         }
 
                         packedTarget = shadowTarget;
                     }
                     else
                     {
-                        throw new InvalidOperationException($"Missing by-reference argument #{i + 1} for '@{target.Name}'.");
+                        throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_ref_argument", i + 1, target.Name));
                     }
 
                     var (slotId, origin, fixedIdx0) = BytecodeAbi.UnpackByRefTarget(packedTarget);
@@ -477,8 +478,7 @@ public sealed partial class EmueraEngine
                         int srcRank = Math.Max(1, srcLocal.Rank);
                         if (b.SubRank > 0 && srcRank != b.SubRank)
                         {
-                            throw new InvalidOperationException(
-                                $"By-reference argument #{i + 1} dimension ({srcLocal.ValueKind} {srcRank}D) does not match parameter '{dstRef.Name}' ({dstRef.ValueKind} {b.SubRank}D) in '@{target.Name}'.");
+                            throw new InvalidOperationException(EngineText.Of("diag.runtime.ref_argument_dimension", i + 1, srcLocal.ValueKind, srcRank, dstRef.Name, dstRef.ValueKind, b.SubRank, target.Name));
                         }
 
                         dstRef.CopyBindingFrom(srcLocal);
@@ -571,7 +571,7 @@ public sealed partial class EmueraEngine
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
-                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                        CallArgTag.Int when autoConvert =>
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
@@ -584,7 +584,7 @@ public sealed partial class EmueraEngine
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
-                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                        CallArgTag.Int when autoConvert =>
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
@@ -603,7 +603,7 @@ public sealed partial class EmueraEngine
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
-                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                        CallArgTag.Int when autoConvert =>
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
@@ -621,7 +621,7 @@ public sealed partial class EmueraEngine
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
-                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                        CallArgTag.Int when autoConvert =>
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
@@ -639,7 +639,7 @@ public sealed partial class EmueraEngine
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
-                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                        CallArgTag.Int when autoConvert =>
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
@@ -657,7 +657,7 @@ public sealed partial class EmueraEngine
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
-                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                        CallArgTag.Int when autoConvert =>
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
@@ -675,7 +675,7 @@ public sealed partial class EmueraEngine
                 CallArgTag tag = GetArgTag(i);
                 if (tag == CallArgTag.ByRef)
                 {
-                    throw new InvalidOperationException($"Cannot pass bare multi-dimensional array by value for argument #{i + 1} of '@{target.Name}'.");
+                    throw new InvalidOperationException(EngineText.Of("diag.runtime.bare_array_by_value", i + 1, target.Name));
                 }
 
                 if (tag == CallArgTag.Int)

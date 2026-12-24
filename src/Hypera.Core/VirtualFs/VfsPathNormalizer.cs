@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Text;
 
 namespace Hypera.VirtualFs;
@@ -163,7 +164,7 @@ public static class VfsPathNormalizer
             {
                 if (stack.Count == 0)
                 {
-                    throw new InvalidOperationException($"Virtual path '{path}' attempts to traverse outside virtual root.");
+                    throw new InvalidOperationException(EngineText.Of("diag.runtime.path_outside_root", path));
                 }
 
                 stack.RemoveAt(stack.Count - 1);

@@ -46,7 +46,7 @@ public sealed class DynamicCallByRefTests
         BytecodeModule reloaded = BytecodeSerializer.Deserialize(bytes);
         BytecodeVerifier.Verify(reloaded);
 
-        var engine = new EmueraEngine(reloaded, new CompilerMemoryVfs());
+        var engine = new EmueraEngine(reloaded, new CompilerMemoryVfs()) { Language = "en" };
         var vars = (VariableStore)engine.Variables!;
         foreach (VariableSlotDescriptor desc in reloaded.StaticVariables)
         {

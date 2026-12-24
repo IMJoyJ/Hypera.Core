@@ -19,7 +19,34 @@ public sealed record PluginLoadResult(
     string Location,
     PluginPackage? Package,
     string? Id,
-    ImmutableArray<Diagnostic> Problems);
+    ImmutableArray<Diagnostic> Problems)
+{
+    /// <summary><see cref="PathOf"/>, followed by line and column when the problem has them.</summary>
+    public string PlaceOf(Diagnostic problem) => problem.Span.StartLine > 0
+        ? string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{PathOf(problem)}({problem.Span.StartLine},{problem.Span.StartColumn})")
+        : PathOf(problem);
+
+    /// <summary>The file a problem is about, as seen from where <see cref="Location"/> is.</summary>
+    public string PathOf(Diagnostic problem)
+    {
+        string? file = problem.FilePath;
+        bool onDisk = Directory.Exists(Location);
+        if (string.IsNullOrEmpty(file) || file == Location)
+        {
+            return Location;
+        }
+
+        // The manifest is named together with the folder already, a script only from inside it.
+        if (file != PluginPackage.ManifestPath(Location) && !Path.IsPathRooted(file))
+        {
+            file = Location.TrimEnd('/', '\\') + "/" + file;
+        }
+
+        return onDisk ? file.Replace('/', Path.DirectorySeparatorChar) : file;
+    }
+}
 
 /// <summary>A validated, compiled plugin.</summary>
 public sealed class PluginPackage
@@ -27,7 +54,7 @@ public sealed class PluginPackage
     public const string Extension = ".hpx";
     internal const string BytecodeFileName = "plugin.heb";
 
-    private PluginPackage(
+    internal PluginPackage(
         string location,
         PluginManifest manifest,
         BytecodeModule module,
@@ -41,7 +68,42 @@ public sealed class PluginPackage
         ManifestBytes = manifestBytes;
         Bytecode = bytecode;
         Problems = problems;
-        Fingerprint = Convert.ToHexStringLower(SHA256.HashData(bytecode));
+        Fingerprint = ComputeFingerprint(manifest, bytecode);
+    }
+
+    // The code, and then each part of plugin.json that changes what runs. A part that a plugin has nothing of is left
+    // out, so that a new kind of part changes no other plugin's fingerprint.
+    private static string ComputeFingerprint(PluginManifest manifest, byte[] bytecode)
+    {
+        using var content = new MemoryStream();
+        using var writer = new BinaryWriter(content);
+        writer.Write(bytecode);
+
+        if (!manifest.Instructions.IsEmpty)
+        {
+            writer.Write("instructions");
+            writer.Write(manifest.Instructions.Length);
+            foreach (PluginInstruction instruction in manifest.Instructions
+                .OrderBy(static i => i.Signature.Name.ToUpperInvariant(), StringComparer.Ordinal))
+            {
+                writer.Write(instruction.Signature.Name.ToUpperInvariant());
+                writer.Write((byte)instruction.Signature.ReturnKind);
+                writer.Write(instruction.Signature.IsVariadic);
+                writer.Write(instruction.IsForm);
+                writer.Write(instruction.Signature.Parameters.Length);
+                foreach (ExtensionParameter parameter in instruction.Signature.Parameters)
+                {
+                    writer.Write((byte)parameter.Kind);
+                    writer.Write(parameter.IsOptional);
+                }
+
+                writer.Write(instruction.Handler);
+                writer.Write(instruction.Group ?? string.Empty);
+            }
+        }
+
+        writer.Flush();
+        return Convert.ToHexStringLower(SHA256.HashData(content.GetBuffer().AsSpan(0, (int)content.Length)));
     }
 
     public string Location { get; }
@@ -50,7 +112,10 @@ public sealed class PluginPackage
     public PluginVersion Version => Manifest.Version;
     public BytecodeModule Module { get; }
 
-    /// <summary>Lowercase hexadecimal SHA-256 of the code: of <c>plugin.heb</c>, or of the module compiled from a folder.</summary>
+    /// <summary>
+    /// Lowercase hexadecimal SHA-256 of what runs: <c>plugin.heb</c>, or the module compiled from a folder, and the
+    /// instructions of <c>plugin.json</c> in any order. Name, author, version, priority and layout do not count.
+    /// </summary>
     public string Fingerprint { get; }
 
     /// <summary>Warnings found while opening.</summary>
@@ -59,15 +124,45 @@ public sealed class PluginPackage
     internal byte[] ManifestBytes { get; }
     internal byte[] Bytecode { get; }
 
-    /// <summary>Opens a plugin folder or a <c>.hpx</c> file. Problems are returned, not thrown.</summary>
-    public static PluginLoadResult Open(string path)
+    /// <summary>
+    /// Opens a plugin folder or a <c>.hpx</c> file. Problems are returned, not thrown. Every way of opening refuses
+    /// a plugin that no game could link.
+    /// </summary>
+    public static PluginLoadResult Open(string path) => Open(path, keepInformation: false);
+
+    /// <summary>
+    /// Opens a plugin as <see cref="Open(string)"/> does and, for a folder, also gives the compiler's information
+    /// messages, such as the names that are looked up in the game. For tools that check a plugin for its author.
+    /// </summary>
+    public static PluginLoadResult Check(string path)
+    {
+        PluginLoadResult result = Open(path, keepInformation: true);
+        if (result.Package is not { } package)
+        {
+            return result;
+        }
+
+        // The text form of a save has no place for these.
+        IEnumerable<Diagnostic> notKept = package.Module.StaticVariables
+            .Where(static v => v.IsSavedata && !BuiltinVariableCatalog.CaseInsensitive.ContainsKey(v.Name)
+                && (v.ValueKind == VariableValueKind.Str && v.Dimensions.Length >= 2
+                    || v.ValueKind == VariableValueKind.Int && v.Dimensions.Length >= 3))
+            .Select(v => PluginProblems.Warning(
+                "HPX1160",
+                result.Location,
+                "A text save does not keep '{0}': 3-D numbers and 2-D or 3-D strings are kept only by binary saves.",
+                v.Name));
+        return result with { Problems = PluginProblems.Limit([.. result.Problems, .. notKept], result.Location) };
+    }
+
+    private static PluginLoadResult Open(string path, bool keepInformation)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         return Guard(path, () =>
         {
             if (Directory.Exists(path))
             {
-                return OpenFolder(path, ReadDirectory(path, out Diagnostic? problem), problem);
+                return OpenFolder(path, ReadDirectory(path, out Diagnostic? problem), problem, keepInformation);
             }
 
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -102,20 +197,28 @@ public sealed class PluginPackage
         });
     }
 
-    /// <summary>Plugin files are untrusted: whatever one of them provokes stays its own problem.</summary>
+    /// <summary>
+    /// Plugin files are untrusted: whatever one of them provokes stays its own problem, running out of memory
+    /// included, and there is a limit to how many problems it can report.
+    /// </summary>
     private static PluginLoadResult Guard(string location, Func<PluginLoadResult> open)
     {
         try
         {
-            return open();
+            PluginLoadResult result = open();
+            return result with { Problems = PluginProblems.Limit(result.Problems, location) };
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex)
         {
             return Failed(location, PluginProblems.Error("HPX1102", location, "The plugin cannot be read: {0}", ex.Message));
         }
     }
 
     private static PluginLoadResult Failed(string location, Diagnostic problem) => new(location, null, null, [problem]);
+
+    /// <summary>What problems in the manifest of a folder or a <c>.hpx</c> file name.</summary>
+    internal static string ManifestPath(string location) =>
+        location.TrimEnd('/', '\\') + "/" + PluginManifest.FileName;
 
     private static Diagnostic TooLarge(string location, string file) =>
         PluginProblems.Error("HPX1105", location, "'{0}' exceeds the size or number limit for plugins.", file);
@@ -136,7 +239,7 @@ public sealed class PluginPackage
                 bool isManifest = current.Depth == 0 && entry.Name.Equals(PluginManifest.FileName, StringComparison.OrdinalIgnoreCase);
                 bool isScriptRoot = current.Depth == 0
                     && entry is DirectoryInfo
-                    && (entry.Name.Equals("ERB", StringComparison.OrdinalIgnoreCase) || entry.Name.Equals("ERH", StringComparison.OrdinalIgnoreCase));
+                    && entry.Name.Equals("ERB", StringComparison.OrdinalIgnoreCase);
                 bool isScript = entry is FileInfo && PluginLimits.IsScriptPath(path);
                 bool isScriptDirectory = entry is DirectoryInfo && (current.Depth > 0 ? entry.Name[0] != '.' : isScriptRoot);
                 if (!isManifest && !isScript && !isScriptDirectory)
@@ -217,7 +320,11 @@ public sealed class PluginPackage
         return (manifest, sources);
     }
 
-    private static PluginLoadResult OpenFolder(string location, (byte[]? Manifest, PluginFiles Sources) folder, Diagnostic? problem)
+    private static PluginLoadResult OpenFolder(
+        string location,
+        (byte[]? Manifest, PluginFiles Sources) folder,
+        Diagnostic? problem,
+        bool keepInformation = false)
     {
         if (problem is { } found)
         {
@@ -229,13 +336,13 @@ public sealed class PluginPackage
             return Failed(location, PluginProblems.Error("HPX1101", location, "plugin.json is missing."));
         }
 
-        if (!PluginManifest.TryParse(folder.Manifest, location, out PluginManifest? manifest, out ImmutableArray<Diagnostic> problems))
+        if (!PluginManifest.TryParse(folder.Manifest, ManifestPath(location), out PluginManifest? manifest, out ImmutableArray<Diagnostic> problems))
         {
             return new(location, null, null, problems);
         }
 
         CompilationResult compiled = Compile(folder.Sources);
-        problems = problems.AddRange(compiled.Diagnostics.Where(static d => d.Severity != DiagnosticSeverity.Info));
+        problems = problems.AddRange(compiled.Diagnostics.Where(d => keepInformation || d.Severity != DiagnosticSeverity.Info));
         if (problems.HasErrors())
         {
             return new(location, null, manifest!.Id, problems);
@@ -254,6 +361,8 @@ public sealed class PluginPackage
             IgnoreUncalledFunction = false,
             SearchSubdirectory = true,
             SortWithFilename = true,
+            // As a game without configuration joins the lines of a { } block.
+            ReplaceContinuationBR = " ",
         };
         ConfigLoadResult config = ConfigLoader.Default.LoadFromText(null, null, null) with { CompilerOptions = options };
         var external = new CompilerExternalContext { IsPluginUnit = true };
@@ -305,7 +414,7 @@ public sealed class PluginPackage
         }
 
         byte[] manifestBytes = archive.ReadAllBytes(PluginManifest.FileName);
-        if (!PluginManifest.TryParse(manifestBytes, location, out PluginManifest? manifest, out ImmutableArray<Diagnostic> problems))
+        if (!PluginManifest.TryParse(manifestBytes, ManifestPath(location), out PluginManifest? manifest, out ImmutableArray<Diagnostic> problems))
         {
             return new(location, null, null, problems);
         }
@@ -316,7 +425,7 @@ public sealed class PluginPackage
         {
             module = BytecodeSerializer.Deserialize(bytecode, new BytecodeReadOptions { MaxDecodeParallelism = 1 }, verify: true);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex)
         {
             return new(location, null, manifest!.Id, problems.Add(
                 PluginProblems.Error("HPX1107", location, "plugin.heb is not valid bytecode for this engine: {0}", ex.Message)));
@@ -333,10 +442,15 @@ public sealed class PluginPackage
         byte[] bytecode,
         ImmutableArray<Diagnostic> problems)
     {
-        problems = problems.AddRange(PluginValidator.Validate(manifest, module, location));
+        problems = PluginProblems.Limit(problems.AddRange(PluginValidator.Validate(manifest, module, location)), location);
         PluginPackage? package = problems.HasErrors()
             ? null
             : new PluginPackage(location, manifest, module, manifestBytes, bytecode, problems);
+        if (package is not null && PluginLinker.Rehearse(package) is { } defect)
+        {
+            return new(location, null, manifest.Id, problems.Add(defect));
+        }
+
         return new(location, package, manifest.Id, problems);
     }
 }

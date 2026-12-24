@@ -16,8 +16,11 @@ public sealed class RegexCache
     private readonly Dictionary<string, Regex> _cache = new(StringComparer.Ordinal);
     private readonly int _maxEntries;
 
-    public RegexCache(int maxEntries = 2048)
+    private readonly TimeSpan _matchTimeout;
+
+    public RegexCache(int maxEntries = 2048, TimeSpan? matchTimeout = null)
     {
+        _matchTimeout = matchTimeout ?? Regex.InfiniteMatchTimeout;
         _maxEntries = Math.Max(16, maxEntries);
     }
 
@@ -59,7 +62,7 @@ public sealed class RegexCache
             _cache.Clear();
         }
 
-        var created = new Regex(pattern, RegexOptions.CultureInvariant);
+        var created = new Regex(pattern, RegexOptions.CultureInvariant, _matchTimeout);
         _cache[pattern] = created;
         return created;
     }

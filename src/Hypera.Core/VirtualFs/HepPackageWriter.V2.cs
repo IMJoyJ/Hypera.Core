@@ -277,7 +277,7 @@ public static partial class HepPackageWriter
             SchemaVersion = HepPackageManifest.CurrentSchemaVersion,
             CoreVersion = HepPackageManifest.ResolveDefaultCoreVersion(),
             BytecodeFormatVersion = BytecodeModuleHeader.CurrentVersion,
-            BuiltAtUtc = opts.BuiltAtUtc ?? DateTimeOffset.UtcNow,
+            BuiltAtUtc = opts.BuiltAtUtc,
             Title = title,
             Author = author,
             GameVersion = gameVersion,

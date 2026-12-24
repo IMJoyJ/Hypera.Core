@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
@@ -26,7 +27,7 @@ internal static partial class VmBuiltinExecutor
                 long times = w.GetInt(1);
                 if (times <= 0 || string.IsNullOrEmpty(unit)) return string.Empty;
                 if (times == 1) return unit;
-                var sb = new StringBuilder(checked(unit.Length * (int)times));
+                var sb = new StringBuilder(ScriptStringLength.Require(unit.Length, times));
                 for (int i = 0; i < times; i++) sb.Append(unit);
                 return sb.ToString();
             }
@@ -117,7 +118,7 @@ internal static partial class VmBuiltinExecutor
                 return engine.CurrentAlignmentName;
 
             case BuiltinMethodKind.GETDOINGFUNCTION:
-                return frame.FunctionName;
+                return frame.ScriptFunctionName;
 
             case BuiltinMethodKind.ERDNAME:
             {
@@ -134,7 +135,7 @@ internal static partial class VmBuiltinExecutor
                 return EvalCsvCharaStr(vars.Characters, kind, w.GetInt(0), w.HasArg(1) ? (int)w.GetInt(1) : 0, w.HasArg(2) && w.GetInt(2) != 0);
 
             case BuiltinMethodKind.GGETFONT:
-                return engine.Graphics.GetFont((int)w.GetInt(0));
+                return engine.Graphics.GetFont(engine.CanvasId(w.GetInt(0)));
 
             case BuiltinMethodKind.HTML_ESCAPE:
                 return HtmlPrintEngine.Escape(w.GetStr(0));
@@ -149,7 +150,7 @@ internal static partial class VmBuiltinExecutor
                 return EvalDataTableToXml(engine, w);
 
             case BuiltinMethodKind.XML_TOSTR:
-                return vars.Xmls.ToStr(w.GetAnyAsKeyString(0));
+                return vars.Xmls.ToStr(engine.FindXml(w.GetAnyAsKeyString(0)));
 
             case BuiltinMethodKind.MAP_GET:
                 return EvalMapStr(engine, MapSubOp.Get, w);
@@ -190,7 +191,7 @@ internal static partial class VmBuiltinExecutor
                 string pat = w.GetStr(0);
                 if (string.IsNullOrEmpty(pat))
                 {
-                    throw new ArgumentException("GETLINESTR pattern cannot be empty.");
+                    throw new ArgumentException(EngineText.Of("diag.runtime.getlinestr_empty"));
                 }
 
                 return engine.BuildLineString(pat);
@@ -205,10 +206,12 @@ internal static partial class VmBuiltinExecutor
             case BuiltinMethodKind.HTML_SUBSTRING:
             {
                 (string head, string tail) = HtmlPrintEngine.SubstringSplit(
-                    w.GetStr(0),
+                    engine.ShownHtml(w.GetStr(0)),
                     (int)w.GetInt(1),
                     fontSize: engine.Options.FontSize,
                     sprites: engine.Sprites);
+                head = engine.ScriptHtml(head);
+                tail = engine.ScriptHtml(tail);
                 Span<string> results = vars.ResultsSpan;
                 if (results.Length > 0)
                 {

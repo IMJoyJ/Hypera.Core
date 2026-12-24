@@ -41,6 +41,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid StrArray1D length: {len}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(len);
         string[] arr = new string[len];
         Array.Fill(arr, string.Empty);
         int idx = 0;
@@ -135,6 +136,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid StrArray2D dimensions: {d0}x{d1}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(d0, d1);
         string[,] arr = new string[d0, d1];
         for (int a = 0; a < d0; a++)
         {
@@ -267,6 +269,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid StrArray3D dimensions: {d0}x{d1}x{d2}.");
         }
 
+        ((SaveBinaryReader)r).Arrays.Claim(d0, d1, d2);
         string[,,] arr = new string[d0, d1, d2];
         for (int a = 0; a < d0; a++)
         {
@@ -351,7 +354,7 @@ public static partial class EraSaveSerializer
             throw new InvalidDataException($"Invalid Map entry count: {count}.");
         }
 
-        var map = new Dictionary<string, string>(count, StringComparer.Ordinal);
+        var map = new Dictionary<string, string>(Math.Min(count, 1024), StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
             string k = r.ReadString();

@@ -65,7 +65,8 @@ public sealed record HepPackageManifest
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string CoreVersion { get; init; } = ResolveDefaultCoreVersion();
     public int BytecodeFormatVersion { get; init; } = BytecodeModuleHeader.CurrentVersion;
-    public DateTimeOffset BuiltAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    /// <summary>Recorded only when the builder gave a time, so that the same input gives the same file.</summary>
+    public DateTimeOffset? BuiltAtUtc { get; init; }
     public string? Title { get; init; }
     public string? Author { get; init; }
     public string? GameVersion { get; init; }

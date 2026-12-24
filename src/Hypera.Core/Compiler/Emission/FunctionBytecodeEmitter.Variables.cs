@@ -102,9 +102,26 @@ internal sealed partial class FunctionBytecodeEmitter
                 return IsPureCannotMutateImplicitChara(b.Left) && IsPureCannotMutateImplicitChara(b.Right);
 
             case TernaryExpr t:
-                return IsPureCannotMutateImplicitChara(t.Condition)
-                    && IsPureCannotMutateImplicitChara(t.TrueExpr)
-                    && IsPureCannotMutateImplicitChara(t.FalseExpr);
+                for (ExprNode rest = t; ; )
+                {
+                    if (rest is not TernaryExpr arm)
+                    {
+                        return IsPureCannotMutateImplicitChara(rest);
+                    }
+
+                    if (!IsPureCannotMutateImplicitChara(arm.Condition) || !IsPureCannotMutateImplicitChara(arm.TrueExpr))
+                    {
+                        return false;
+                    }
+
+                    rest = arm.FalseExpr;
+                }
+
+            case ChainExpr chain:
+                return IsPureCannotMutateImplicitChara(chain.First) && chain.Steps.TrueForAll(IsPureCannotMutateImplicitChara);
+
+            case ChainValueExpr:
+                return true;
 
             case VariableAccessExpr va:
                 if (va.Variable.IsCalc)

@@ -15,6 +15,10 @@ namespace Hypera.Compiler;
 public sealed partial class RuntimeDynamicCompiler : IDynamicEvaluator
 {
     private readonly BytecodeModule _module;
+    /// <summary>The plugin whose names this compiler resolves first, or <see langword="null"/> for the game.</summary>
+    private readonly Plugins.PluginUnit? _owner;
+    private readonly RuntimeDynamicCompiler? _root;
+    private readonly Dictionary<Plugins.PluginUnit, RuntimeDynamicCompiler> _owners = [];
     private readonly CompilerOptions _options;
     private readonly SymbolTable _symbols;
     private readonly ErbLexer _lexer;
@@ -55,7 +59,7 @@ public sealed partial class RuntimeDynamicCompiler : IDynamicEvaluator
         _module = module;
         _options = module.CompilerOptions;
         _symbols = symbols ?? CreateSharedSymbolTable(module, externalContext);
-        _lexer = new ErbLexer(_options, isDebugMode: true, _symbols.TryGetMacroTokens);
+        _lexer = new ErbLexer(_options, isDebugMode: true, _symbols.TryGetMacroTokens) { LimitsMacroTotal = false };
         _exprParser = new ExpressionParser(_symbols)
         {
             AllowDeferredMissingFunctions = true,
@@ -69,6 +73,17 @@ public sealed partial class RuntimeDynamicCompiler : IDynamicEvaluator
                 _funcSymbolsById[fn.FunctionId] = fn;
             }
         }
+    }
+
+    private RuntimeDynamicCompiler(RuntimeDynamicCompiler root, Plugins.PluginUnit owner, SymbolTable symbols)
+    {
+        _root = root;
+        _owner = owner;
+        _module = root._module;
+        _options = owner.Options;
+        _symbols = symbols;
+        _lexer = new ErbLexer(_options, isDebugMode: true, _symbols.TryGetMacroTokens);
+        _exprParser = new ExpressionParser(_symbols) { AllowDeferredMissingFunctions = true };
     }
 
     /// <summary>

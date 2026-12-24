@@ -32,9 +32,12 @@ internal static class PluginLimits
         return output.ToArray();
     }
 
-    /// <summary><c>ERB/</c> and <c>ERH/</c> scripts are all the compiler sees of a plugin folder.</summary>
+    /// <summary>
+    /// The scripts under <c>ERB/</c> are all the compiler sees of a plugin folder. Whatever else lies in it, such
+    /// as a header for game authors, is not part of the plugin.
+    /// </summary>
     public static bool IsScriptPath(string path) =>
-        (path.StartsWith("ERB/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("ERH/", StringComparison.OrdinalIgnoreCase))
+        path.StartsWith("ERB/", StringComparison.OrdinalIgnoreCase)
         && (path.EndsWith(".erb", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".erh", StringComparison.OrdinalIgnoreCase));
 }
 

@@ -23,24 +23,24 @@ public sealed partial class GlyphMeasurer
 
     private sealed class HarfBuzzTypefaceData : IDisposable
     {
-        public HarfBuzzTypefaceData(Blob blob, Face face, Font font, int unitsPerEm)
+        private readonly SharedFontData _data;
+
+        public HarfBuzzTypefaceData(SharedFontData data, int ttcIndex)
         {
-            Blob = blob;
-            Face = face;
-            Font = font;
-            UnitsPerEm = Math.Max(1, unitsPerEm);
+            _data = data;
+            Face face = data.GetFace(ttcIndex);
+            UnitsPerEm = face.UnitsPerEm > 0 ? face.UnitsPerEm : 1000;
+            Font = new Font(face);
+            Font.SetScale(UnitsPerEm, UnitsPerEm);
         }
 
-        public Blob Blob { get; }
-        public Face Face { get; }
         public Font Font { get; }
         public int UnitsPerEm { get; }
 
         public void Dispose()
         {
             Font.Dispose();
-            Face.Dispose();
-            Blob.Dispose();
+            _data.Release();
         }
     }
 
@@ -98,7 +98,8 @@ public sealed partial class GlyphMeasurer
         SKTextBlob? Blob,
         string? FallbackText,
         float FallbackOffsetX,
-        SKFont? FallbackFont);
+        SKFont? FallbackFont,
+        GlyphRun? Host = null);
 
     private sealed class CachedDrawPlan : IDisposable
     {
@@ -294,30 +295,25 @@ public sealed partial class GlyphMeasurer
                 int read = stream.Read(buffer, length);
                 if (read > 0)
                 {
-                    Blob blob = CreateDuplicatedBlob(buffer, read);
-                    var face = new Face(blob, ttcIndex);
-                    var font = new Font(face);
-                    int upem = face.UnitsPerEm > 0 ? face.UnitsPerEm : 1000;
-                    font.SetScale(upem, upem);
-                    created = new HarfBuzzTypefaceData(blob, face, font, upem);
+                    SharedFontData data = SharedFontData.Acquire(buffer.AsSpan(0, read));
+                    try
+                    {
+                        created = new HarfBuzzTypefaceData(data, ttcIndex);
+                    }
+                    catch
+                    {
+                        data.Release();
+                        throw;
+                    }
                 }
             }
         }
-        catch
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            created?.Dispose();
             created = null;
         }
 
         _hbCache[handle] = created;
         return created;
-    }
-
-    private static unsafe Blob CreateDuplicatedBlob(byte[] buffer, int length)
-    {
-        fixed (byte* ptr = buffer)
-        {
-            return new Blob((IntPtr)ptr, length, MemoryMode.Duplicate);
-        }
     }
 }

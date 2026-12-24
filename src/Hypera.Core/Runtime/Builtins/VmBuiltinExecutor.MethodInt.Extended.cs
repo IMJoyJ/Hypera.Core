@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Rendering;
@@ -18,10 +19,10 @@ internal static partial class VmBuiltinExecutor
         {
             // Graphics / Sprite / CBG Built-in Methods
             case BuiltinMethodKind.GCREATE:
-                return engine.Graphics.Create((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
+                return engine.Graphics.Create(engine.CreateCanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
             case BuiltinMethodKind.GCREATEFROMFILE:
             {
-                int gid = (int)w.GetInt(0);
+                int gid = engine.CreateCanvasId(w.GetInt(0));
                 string imgPath = w.GetStr(1);
                 int imgIdx = w.HasArg(2) ? (int)w.GetInt(2) : 0;
                 bool ok = engine.Graphics.CreateFromFile(gid, engine.FileSystem, imgPath, imgIdx);
@@ -29,48 +30,48 @@ internal static partial class VmBuiltinExecutor
                 {
                     engine.RecordDiagnostic(
                         "GFX",
-                        $"GCREATEFROMFILE failed: id={gid}, path='{imgPath}'",
+                        EngineText.Of("diag.runtime.gcreatefromfile_failed", w.GetInt(0), imgPath),
                         dedupeKey: $"GCREATEFROMFILE:{imgPath}");
                 }
 
                 return ok ? 1L : 0L;
             }
             case BuiltinMethodKind.GDISPOSE:
-                return engine.Graphics.DisposeSurface((int)w.GetInt(0)) ? 1L : 0L;
+                return engine.Graphics.DisposeSurface(engine.OwnCanvasId(w.GetInt(0))) ? 1L : 0L;
             case BuiltinMethodKind.GCREATED:
-                return engine.Graphics.IsCreated((int)w.GetInt(0)) ? 1L : 0L;
+                return engine.Graphics.IsCreated(engine.OwnCanvasId(w.GetInt(0))) ? 1L : 0L;
             case BuiltinMethodKind.GWIDTH:
-                return engine.Graphics.TryGetSurface((int)w.GetInt(0), out GraphicsSurface gw) ? gw.Width : 0L;
+                return engine.Graphics.TryGetSurface(engine.CanvasId(w.GetInt(0)), out GraphicsSurface gw) ? gw.Width : 0L;
             case BuiltinMethodKind.GHEIGHT:
-                return engine.Graphics.TryGetSurface((int)w.GetInt(0), out GraphicsSurface gh) ? gh.Height : 0L;
+                return engine.Graphics.TryGetSurface(engine.CanvasId(w.GetInt(0)), out GraphicsSurface gh) ? gh.Height : 0L;
             case BuiltinMethodKind.GCLEAR:
                 return w.Count >= 6
-                    ? (engine.Graphics.ClearRect((int)w.GetInt(0), (uint)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4), (int)w.GetInt(5)) ? 1L : 0L)
-                    : (engine.Graphics.Clear((int)w.GetInt(0), (uint)w.GetInt(1)) ? 1L : 0L);
+                    ? (engine.Graphics.ClearRect(engine.CanvasId(w.GetInt(0)), (uint)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4), (int)w.GetInt(5)) ? 1L : 0L)
+                    : (engine.Graphics.Clear(engine.CanvasId(w.GetInt(0)), (uint)w.GetInt(1)) ? 1L : 0L);
             case BuiltinMethodKind.GFILLRECTANGLE:
-                return engine.Graphics.FillRectangle((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
+                return engine.Graphics.FillRectangle(engine.CanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
             case BuiltinMethodKind.GSETBRUSH:
-                return engine.Graphics.SetBrush((int)w.GetInt(0), (uint)w.GetInt(1)) ? 1L : 0L;
+                return engine.Graphics.SetBrush(engine.CanvasId(w.GetInt(0)), (uint)w.GetInt(1)) ? 1L : 0L;
             case BuiltinMethodKind.GGETBRUSH:
-                return engine.Graphics.GetBrush((int)w.GetInt(0));
+                return engine.Graphics.GetBrush(engine.CanvasId(w.GetInt(0)));
             case BuiltinMethodKind.GSETPEN:
-                return engine.Graphics.SetPen((int)w.GetInt(0), (uint)w.GetInt(1), w.HasArg(2) ? (float)w.GetInt(2, 1) : 1f) ? 1L : 0L;
+                return engine.Graphics.SetPen(engine.CanvasId(w.GetInt(0)), (uint)w.GetInt(1), w.HasArg(2) ? (float)w.GetInt(2, 1) : 1f) ? 1L : 0L;
             case BuiltinMethodKind.GGETPEN:
-                return engine.Graphics.GetPen((int)w.GetInt(0));
+                return engine.Graphics.GetPen(engine.CanvasId(w.GetInt(0)));
             case BuiltinMethodKind.GGETPENWIDTH:
-                return engine.Graphics.GetPenWidth((int)w.GetInt(0));
+                return engine.Graphics.GetPenWidth(engine.CanvasId(w.GetInt(0)));
             case BuiltinMethodKind.GSETFONT:
-                return engine.Graphics.SetFont((int)w.GetInt(0), w.GetStr(1), (float)w.GetInt(2), w.HasArg(3) ? (FontStyleFlags)(w.GetInt(3) & 0xF) : FontStyleFlags.Regular) ? 1L : 0L;
+                return engine.Graphics.SetFont(engine.CanvasId(w.GetInt(0)), w.GetStr(1), (float)w.GetInt(2), w.HasArg(3) ? (FontStyleFlags)(w.GetInt(3) & 0xF) : FontStyleFlags.Regular) ? 1L : 0L;
             case BuiltinMethodKind.GGETFONTSIZE:
-                return engine.Graphics.GetFontSize((int)w.GetInt(0));
+                return engine.Graphics.GetFontSize(engine.CanvasId(w.GetInt(0)));
             case BuiltinMethodKind.GGETFONTSTYLE:
-                return (long)engine.Graphics.GetFontStyle((int)w.GetInt(0));
+                return (long)engine.Graphics.GetFontStyle(engine.CanvasId(w.GetInt(0)));
             case BuiltinMethodKind.GDASHSTYLE:
-                return engine.Graphics.SetDashStyle((int)w.GetInt(0), (GraphicsDashStyle)w.GetInt(1), (GraphicsDashCap)w.GetInt(2)) ? 1L : 0L;
+                return engine.Graphics.SetDashStyle(engine.CanvasId(w.GetInt(0)), (GraphicsDashStyle)w.GetInt(1), (GraphicsDashCap)w.GetInt(2)) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWLINE:
-                return engine.Graphics.DrawLine((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
+                return engine.Graphics.DrawLine(engine.CanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWTEXT:
-                return engine.Graphics.DrawText((int)w.GetInt(0), w.GetStr(1), w.HasArg(2) ? (int)w.GetInt(2) : 0, w.HasArg(3) ? (int)w.GetInt(3) : 0) ? 1L : 0L;
+                return engine.Graphics.DrawText(engine.CanvasId(w.GetInt(0)), w.GetStr(1), w.HasArg(2) ? (int)w.GetInt(2) : 0, w.HasArg(3) ? (int)w.GetInt(3) : 0) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWG:
             {
                 long[,]? cm = null;
@@ -91,8 +92,8 @@ internal static partial class VmBuiltinExecutor
                 }
 
                 return engine.Graphics.DrawGraphics(
-                    (int)w.GetInt(0),
-                    (int)w.GetInt(1),
+                    engine.CanvasId(w.GetInt(0)),
+                    engine.CanvasId(w.GetInt(1)),
                     (int)w.GetInt(2),
                     (int)w.GetInt(3),
                     (int)w.GetInt(4),
@@ -104,34 +105,34 @@ internal static partial class VmBuiltinExecutor
                     cm) ? 1L : 0L;
             }
             case BuiltinMethodKind.GDRAWGWITHMASK:
-                return engine.Graphics.DrawGraphicsWithMask((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
+                return engine.Graphics.DrawGraphicsWithMask(engine.CanvasId(w.GetInt(0)), engine.CanvasId(w.GetInt(1)), engine.CanvasId(w.GetInt(2)), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWGWITHROTATE:
-                return engine.Graphics.DrawGraphicsWithRotate((int)w.GetInt(0), (int)w.GetInt(1), (float)w.GetInt(2), w.HasArg(3) ? (float)w.GetInt(3) : 0f, w.HasArg(4) ? (float)w.GetInt(4) : 0f) ? 1L : 0L;
+                return engine.Graphics.DrawGraphicsWithRotate(engine.CanvasId(w.GetInt(0)), engine.CanvasId(w.GetInt(1)), (float)w.GetInt(2), w.HasArg(3) ? (float)w.GetInt(3) : 0f, w.HasArg(4) ? (float)w.GetInt(4) : 0f) ? 1L : 0L;
             case BuiltinMethodKind.GROTATE:
-                return engine.Graphics.Rotate((int)w.GetInt(0), (float)w.GetInt(1), w.HasArg(2) ? (float)w.GetInt(2) : 0f, w.HasArg(3) ? (float)w.GetInt(3) : 0f) ? 1L : 0L;
+                return engine.Graphics.Rotate(engine.CanvasId(w.GetInt(0)), (float)w.GetInt(1), w.HasArg(2) ? (float)w.GetInt(2) : 0f, w.HasArg(3) ? (float)w.GetInt(3) : 0f) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWSPRITE:
                 return engine.Graphics.DrawSprite(
-                    (int)w.GetInt(0),
+                    engine.CanvasId(w.GetInt(0)),
                     engine.Sprites,
-                    w.GetStr(1),
+                    engine.FindSprite(w.GetStr(1)),
                     w.HasArg(2) ? (int)w.GetInt(2) : 0,
                     w.HasArg(3) ? (int)w.GetInt(3) : 0,
                     w.HasArg(4) ? (int)w.GetInt(4) : null,
                     w.HasArg(5) ? (int)w.GetInt(5) : null) ? 1L : 0L;
             case BuiltinMethodKind.GSAVE:
-                return engine.Graphics.Save((int)w.GetInt(0), (int)w.GetInt(1)) ? 1L : 0L;
+                return engine.SaveImage(engine.CanvasId(w.GetInt(0)), w.GetInt(1)) ? 1L : 0L;
             case BuiltinMethodKind.GLOAD:
-                return engine.Graphics.Load((int)w.GetInt(0), (int)w.GetInt(1)) ? 1L : 0L;
+                return engine.LoadImage(engine.CreateCanvasId(w.GetInt(0)), w.GetInt(1)) ? 1L : 0L;
             case BuiltinMethodKind.GSETCOLOR:
-                return engine.Graphics.SetColor((int)w.GetInt(0), (uint)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3)) ? 1L : 0L;
+                return engine.Graphics.SetColor(engine.CanvasId(w.GetInt(0)), (uint)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3)) ? 1L : 0L;
             case BuiltinMethodKind.GGETCOLOR:
-                return engine.Graphics.IsCreated((int)w.GetInt(0))
-                    ? engine.Graphics.GetColor((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2))
+                return engine.Graphics.IsCreated(engine.CanvasId(w.GetInt(0)))
+                    ? engine.Graphics.GetColor(engine.CanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2))
                     : -1L;
             case BuiltinMethodKind.SPRITECREATE:
                 return engine.Sprites.CreateSprite(
-                    w.GetStr(0),
-                    (int)w.GetInt(1),
+                    engine.OwnSprite(w.GetStr(0)),
+                    engine.CanvasId(w.GetInt(1)),
                     engine.Graphics,
                     w.HasArg(2) ? (int)w.GetInt(2) : 0,
                     w.HasArg(3) ? (int)w.GetInt(3) : 0,
@@ -140,11 +141,11 @@ internal static partial class VmBuiltinExecutor
                     w.HasArg(6) ? (int)w.GetInt(6) : 0,
                     w.HasArg(7) ? (int)w.GetInt(7) : 0) ? 1L : 0L;
             case BuiltinMethodKind.SPRITEANIMECREATE:
-                return engine.Sprites.CreateAnimatedSprite(w.GetStr(0), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
+                return engine.Sprites.CreateAnimatedSprite(engine.OwnSprite(w.GetStr(0)), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
             case BuiltinMethodKind.SPRITEANIMEADDFRAME:
                 return engine.Sprites.AddAnimatedFrame(
-                    w.GetStr(0),
-                    (int)w.GetInt(1),
+                    engine.FindSprite(w.GetStr(0)),
+                    engine.ShownCanvasId(w.GetInt(1)),
                     (int)w.GetInt(2),
                     (int)w.GetInt(3),
                     (int)w.GetInt(4),
@@ -153,25 +154,25 @@ internal static partial class VmBuiltinExecutor
                     w.HasArg(7) ? (int)w.GetInt(7) : 0,
                     w.HasArg(8) ? (int)w.GetInt(8) : 100) ? 1L : 0L;
             case BuiltinMethodKind.SPRITEWIDTH:
-                return engine.Sprites.GetWidth(w.GetStr(0));
+                return engine.Sprites.GetWidth(engine.FindSprite(w.GetStr(0)));
             case BuiltinMethodKind.SPRITEHEIGHT:
-                return engine.Sprites.GetHeight(w.GetStr(0));
+                return engine.Sprites.GetHeight(engine.FindSprite(w.GetStr(0)));
             case BuiltinMethodKind.SPRITEPOSX:
-                return engine.Sprites.GetPosX(w.GetStr(0));
+                return engine.Sprites.GetPosX(engine.FindSprite(w.GetStr(0)));
             case BuiltinMethodKind.SPRITEPOSY:
-                return engine.Sprites.GetPosY(w.GetStr(0));
+                return engine.Sprites.GetPosY(engine.FindSprite(w.GetStr(0)));
             case BuiltinMethodKind.SPRITESETPOS:
-                return engine.Sprites.SetPos(w.GetStr(0), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
+                return engine.Sprites.SetPos(engine.FindSprite(w.GetStr(0)), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
             case BuiltinMethodKind.SPRITEMOVE:
-                return engine.Sprites.Move(w.GetStr(0), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
+                return engine.Sprites.Move(engine.FindSprite(w.GetStr(0)), (int)w.GetInt(1), (int)w.GetInt(2)) ? 1L : 0L;
             case BuiltinMethodKind.SPRITECREATED:
-                return engine.Sprites.Exists(w.GetStr(0)) ? 1L : 0L;
+                return engine.Sprites.Exists(engine.OwnSprite(w.GetStr(0))) ? 1L : 0L;
             case BuiltinMethodKind.SPRITEDISPOSE:
-                return engine.Sprites.DisposeSprite(w.GetStr(0)) ? 1L : 0L;
+                return engine.Sprites.DisposeSprite(engine.OwnSprite(w.GetStr(0))) ? 1L : 0L;
             case BuiltinMethodKind.SPRITEDISPOSEALL:
             {
                 int before = engine.Sprites.Count;
-                engine.Sprites.DisposeAll(onlyDynamic: true);
+                engine.DisposeOwnSprites();
                 return Math.Max(0, before - engine.Sprites.Count);
             }
             case BuiltinMethodKind.CBGCLEAR:
@@ -184,23 +185,23 @@ internal static partial class VmBuiltinExecutor
                 engine.ConsoleBuffer.CbgRemoveRange((int)w.GetInt(0), (int)w.GetInt(1));
                 return 1L;
             case BuiltinMethodKind.CBGSETG:
-                engine.ConsoleBuffer.CbgSetGraphics((int)w.GetInt(0), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3));
+                engine.ConsoleBuffer.CbgSetGraphics(engine.ShownCanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3));
                 return 1L;
             case BuiltinMethodKind.CBGSETSPRITE:
-                engine.ConsoleBuffer.CbgSetSprite(w.GetStr(0), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3));
+                engine.ConsoleBuffer.CbgSetSprite(engine.ShownSprite(w.GetStr(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3));
                 return 1L;
             case BuiltinMethodKind.CBGSETBUTTONSPRITE:
                 engine.ConsoleBuffer.CbgSetButtonSprite(
                     (int)w.GetInt(0),
-                    w.GetStr(1),
-                    w.GetStr(2),
+                    engine.ShownSprite(w.GetStr(1)),
+                    engine.ShownSprite(w.GetStr(2)),
                     (int)w.GetInt(3),
                     (int)w.GetInt(4),
                     (int)w.GetInt(5),
                     w.HasArg(6) ? w.GetStr(6) : null);
                 return 1L;
             case BuiltinMethodKind.CBGSETBMAPG:
-                engine.ConsoleBuffer.CbgSetButtonMap((int)w.GetInt(0));
+                engine.ConsoleBuffer.CbgSetButtonMap(engine.ShownCanvasId(w.GetInt(0)));
                 return 1L;
             case BuiltinMethodKind.CBGREMOVEBMAP:
                 engine.ConsoleBuffer.CbgRemoveButtonMap();
@@ -355,7 +356,7 @@ internal static partial class VmBuiltinExecutor
 
             case BuiltinMethodKind.HTML_STRINGLINES:
                 return HtmlPrintEngine.GetStringLines(
-                    w.GetStr(0),
+                    engine.ShownHtml(w.GetStr(0)),
                     (int)w.GetInt(1, engine.Viewport.LogicalWidth),
                     engine.Glyphs,
                     engine.Options.FontSize,
@@ -366,7 +367,7 @@ internal static partial class VmBuiltinExecutor
 
             case BuiltinMethodKind.SPRITEGETCOLOR:
                 return engine.Sprites.GetColor(
-                    w.GetStr(0),
+                    engine.FindSprite(w.GetStr(0)),
                     (int)w.GetInt(1),
                     (int)w.GetInt(2),
                     engine.Graphics,
@@ -380,7 +381,7 @@ internal static partial class VmBuiltinExecutor
                 long interval = w.GetInt(0);
                 if (interval < int.MinValue || interval > 32767)
                 {
-                    throw new ArgumentOutOfRangeException(nameof(interval), $"SETANIMETIMER interval {interval} is out of valid range.");
+                    throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.animetimer_range", interval));
                 }
 
                 engine.AnimeTimerIntervalMs = (int)interval;
@@ -431,34 +432,34 @@ internal static partial class VmBuiltinExecutor
                 return EvalClearMemory();
 
             case BuiltinMethodKind.ISDEFINED:
-                return EvalIsDefined(engine, w.GetStr(0));
+                return EvalIsDefined(engine, frame.Owner, w.GetStr(0));
 
             case BuiltinMethodKind.ENUMFUNCBEGINSWITH:
-                return EvalEnumFunctions(engine, vars, w, EnumMatchAction.BeginsWith);
+                return EvalEnumFunctions(engine, frame.Owner, vars, w, EnumMatchAction.BeginsWith);
 
             case BuiltinMethodKind.ENUMFUNCENDSWITH:
-                return EvalEnumFunctions(engine, vars, w, EnumMatchAction.EndsWith);
+                return EvalEnumFunctions(engine, frame.Owner, vars, w, EnumMatchAction.EndsWith);
 
             case BuiltinMethodKind.ENUMFUNCWITH:
-                return EvalEnumFunctions(engine, vars, w, EnumMatchAction.Contains);
+                return EvalEnumFunctions(engine, frame.Owner, vars, w, EnumMatchAction.Contains);
 
             case BuiltinMethodKind.ENUMVARBEGINSWITH:
-                return EvalEnumVariables(vars, w, EnumMatchAction.BeginsWith);
+                return EvalEnumVariables(engine, frame.Owner, vars, w, EnumMatchAction.BeginsWith);
 
             case BuiltinMethodKind.ENUMVARENDSWITH:
-                return EvalEnumVariables(vars, w, EnumMatchAction.EndsWith);
+                return EvalEnumVariables(engine, frame.Owner, vars, w, EnumMatchAction.EndsWith);
 
             case BuiltinMethodKind.ENUMVARWITH:
-                return EvalEnumVariables(vars, w, EnumMatchAction.Contains);
+                return EvalEnumVariables(engine, frame.Owner, vars, w, EnumMatchAction.Contains);
 
             case BuiltinMethodKind.ENUMMACROBEGINSWITH:
-                return EvalEnumMacros(engine, vars, w, EnumMatchAction.BeginsWith);
+                return EvalEnumMacros(engine, frame.Owner, vars, w, EnumMatchAction.BeginsWith);
 
             case BuiltinMethodKind.ENUMMACROENDSWITH:
-                return EvalEnumMacros(engine, vars, w, EnumMatchAction.EndsWith);
+                return EvalEnumMacros(engine, frame.Owner, vars, w, EnumMatchAction.EndsWith);
 
             case BuiltinMethodKind.ENUMMACROWITH:
-                return EvalEnumMacros(engine, vars, w, EnumMatchAction.Contains);
+                return EvalEnumMacros(engine, frame.Owner, vars, w, EnumMatchAction.Contains);
 
             case BuiltinMethodKind.ENUMFILES:
                 return EvalEnumFiles(engine, vars, w);
@@ -476,7 +477,7 @@ internal static partial class VmBuiltinExecutor
                 return 0L;
 
             case BuiltinMethodKind.EXISTMETH:
-                return engine.TryGetMethodFunction(w.GetStr(0), out FunctionDescriptor? methDesc) && methDesc is not null
+                return engine.TryGetMethodFunction(w.GetStr(0), frame.Owner, out FunctionDescriptor? methDesc) && methDesc is not null
                     ? (methDesc.MethodReturnKind == VariableValueKind.Str ? 2L : 1L)
                     : 0L;
 
@@ -497,7 +498,10 @@ internal static partial class VmBuiltinExecutor
                 return 0L;
 
             case BuiltinMethodKind.HPR_HASINSTR:
-                return engine.HasInstruction(w.GetStr(0)) ? 1L : 0L;
+                return engine.HasInstruction(w.GetStr(0), frame.Owner) ? 1L : 0L;
+
+            case BuiltinMethodKind.HPR_ARGCOUNT:
+                return frame.ArgumentCount;
 
             case BuiltinMethodKind.HPR_AUDIO_STATE:
                 return EvalAudioState(engine, w);

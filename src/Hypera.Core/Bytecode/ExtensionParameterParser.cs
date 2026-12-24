@@ -22,12 +22,35 @@ public enum ExtensionParameterError
     /// <summary><c>FORM</c> in the parameters of an expression function.</summary>
     FormInFunction,
     RequiredAfterOptional,
+    /// <summary><c>...</c> written after the name instead of the type.</summary>
+    VariadicAfterName,
 }
 
 /// <param name="Reason">What is wrong.</param>
 /// <param name="ParameterIndex">Zero-based number of the offending parameter.</param>
 /// <param name="Position">Zero-based character offset in the string that was parsed.</param>
-public readonly record struct ExtensionParameterParseError(ExtensionParameterError Reason, int ParameterIndex, int Position);
+public readonly record struct ExtensionParameterParseError(ExtensionParameterError Reason, int ParameterIndex, int Position)
+{
+    /// <summary>The parameter as it was probably meant, when that is known.</summary>
+    public string? Suggestion { get; init; }
+
+    /// <summary>The reason in words, in English; the texts of the other languages are in the locale files.</summary>
+    internal string Describe() => Reason switch
+    {
+        ExtensionParameterError.MissingType => "a type is expected",
+        ExtensionParameterError.UnknownType => "unknown type; use INT, STR, FORM, REF or REFS",
+        ExtensionParameterError.MissingName => "the parameter needs a name",
+        ExtensionParameterError.InvalidName => "invalid parameter name",
+        ExtensionParameterError.UnexpectedText => "unexpected text",
+        ExtensionParameterError.VariadicKind => "only INT and STR can repeat",
+        ExtensionParameterError.VariadicOptional => "a repeating parameter cannot take '?'",
+        ExtensionParameterError.VariadicNotLast => "a repeating parameter must be last",
+        ExtensionParameterError.FormNotLast => "FORM must be last",
+        ExtensionParameterError.FormInFunction => "an expression function cannot take FORM",
+        ExtensionParameterError.VariadicAfterName => $"'...' belongs to the type, not to the name; write {Suggestion}",
+        _ => "a required parameter cannot follow an optional one",
+    };
+}
 
 /// <param name="Parameter">A repeating parameter is optional.</param>
 /// <param name="IsForm">Written as <c>FORM</c>. A way of writing only; the kind is <see cref="ExtensionValueKind.Str"/>.</param>
@@ -192,6 +215,21 @@ public static class ExtensionParameterParser
             while (position < end && (char.IsLetterOrDigit(text[position]) || text[position] == '_'))
             {
                 position++;
+            }
+
+            if (!isVariadic && kind is ExtensionValueKind.Int or ExtensionValueKind.Str && !isForm)
+            {
+                // "INT v..." and "INT ...v" both mean "INT... v".
+                ReadOnlySpan<char> written = text.AsSpan(nameStart, end - nameStart).Trim();
+                if (written.StartsWith("...") || written.EndsWith("..."))
+                {
+                    string meant = written.Trim('.').Trim().ToString();
+                    error = new(ExtensionParameterError.VariadicAfterName, index, written.StartsWith("...") ? nameStart : position)
+                    {
+                        Suggestion = $"{type.ToString().ToUpperInvariant()}... {meant}".TrimEnd(),
+                    };
+                    return false;
+                }
             }
 
             if (position == nameStart || char.IsDigit(text[nameStart]))

@@ -24,6 +24,7 @@ namespace Hypera.Compiler;
 internal static class BytecodeCfgOptimizer
 {
     private const int MaxIterations = 8;
+    private const int MaxJumpHops = 1024;
 
     private const byte TargetCharaBit = 1 << 0;
     private const byte MasterCharaBit = 1 << 1;
@@ -1171,8 +1172,15 @@ internal static class BytecodeCfgOptimizer
         }
 
         int cur = target;
+        int hops = 0;
         while ((uint)cur < (uint)count && code[cur].Op == OpCode.Jump)
         {
+            // Every jump of a long run is chased, so an unbounded chase takes quadratic time. Leave such a run alone.
+            if (++hops > MaxJumpHops)
+            {
+                return target;
+            }
+
             int next = code[cur].Immediate;
             if (next == cur)
             {

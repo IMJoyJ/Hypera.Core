@@ -22,6 +22,12 @@ internal sealed class CompilerMemoryVfs : IVirtualFileSystem
         return this;
     }
 
+    public CompilerMemoryVfs AddBinaryFile(string virtualPath, byte[] content)
+    {
+        _files[Normalize(virtualPath)] = content;
+        return this;
+    }
+
     public bool FileExists(string virtualPath) => _files.ContainsKey(Normalize(virtualPath));
 
     public bool DirectoryExists(string virtualPath)

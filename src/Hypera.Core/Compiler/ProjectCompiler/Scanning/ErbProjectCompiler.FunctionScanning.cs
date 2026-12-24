@@ -113,6 +113,7 @@ public sealed partial class ErbProjectCompiler
 
             seenBodyStatementInCurrentFunc = true;
             currentUnit.BodyLines.Add(line);
+            currentUnit.Symbol.CountsArguments |= symbols.MayCountArguments(trimmed);
 
             if (trimmed[0] == '$')
             {

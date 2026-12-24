@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
+using Hypera.Localization;
+using System.Text;
 
 namespace Hypera.Persistence;
 
@@ -31,7 +33,107 @@ public static partial class BytecodeSerializer
     private static readonly FrozenSet<string> WrittenOnLoad = new[]
     {
         "ASSI", "TARGET", "MASTER", "PLAYER", "NEXTCOM", "PREVCOM", "PBAND", "EJAC", "PALAMLV", "EXPLV", "RESULT", "COUNT",
+        "NOITEM",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Why the writer refuses a module, in the words of its author: the variable or macro to change. Returns
+    /// <see langword="null"/> for the faults that no script can cause.
+    /// </summary>
+    private static string? RefusalForAuthor(BytecodeModule module, BytecodeReadOptions opts)
+    {
+        static string Say(string key, params object[] args) => HyperaLocalizer.Default.Format(
+            key,
+            null,
+            null,
+            Array.ConvertAll(args, static a => Convert.ToString(a, System.Globalization.CultureInfo.InvariantCulture)!));
+
+        long characterElements = 0;
+        IEnumerable<VariableSlotDescriptor> variables = (module.StaticVariables.IsDefault ? [] : module.StaticVariables)
+            .Concat((module.Functions.IsDefault ? [] : module.Functions)
+                .SelectMany(static f => f.LocalVariables.IsDefault ? [] : f.LocalVariables));
+        foreach (VariableSlotDescriptor v in variables)
+        {
+            double elements = 1;
+            foreach (int dimension in v.Dimensions.IsDefault ? [] : v.Dimensions)
+            {
+                elements *= Math.Max(1, dimension);
+            }
+
+            bool isCharacter = v.IsCharaData || v.Scope == VariableScopeKind.CharacterDim;
+            if (elements > opts.MaxVariableTotalElements)
+            {
+                return Say("diag.heb.variable_too_large", v.Name, elements, opts.MaxVariableTotalElements);
+            }
+
+            if (isCharacter)
+            {
+                if (elements > opts.MaxCharacterVariableElements)
+                {
+                    return Say("diag.heb.variable_too_large", v.Name, elements, opts.MaxCharacterVariableElements);
+                }
+
+                characterElements += (long)elements;
+                if (characterElements > opts.MaxElementsPerCharacter)
+                {
+                    return Say("diag.heb.character_data_too_large", v.Name, opts.MaxElementsPerCharacter);
+                }
+            }
+
+            if (!v.IsGameDefined
+                && WrittenOnLoad.Contains(v.Name)
+                && (v.IsConst || v.Scope == VariableScopeKind.Constant))
+            {
+                return Say("diag.heb.builtin_declaration", v.Name);
+            }
+        }
+
+        foreach (string text in (module.StringConstants.IsDefault ? [] : module.StringConstants)
+            .Concat((module.Functions.IsDefault ? [] : module.Functions).Select(static f => f.Name))
+            .Concat(variables.Select(static v => v.Name)))
+        {
+            if (text.Length > opts.MaxStringByteLength / 3 && Encoding.UTF8.GetByteCount(text) > opts.MaxStringByteLength)
+            {
+                return Say("diag.heb.text_too_long", string.Concat(text.AsSpan(0, 60), "..."), opts.MaxStringByteLength);
+            }
+        }
+
+        foreach ((string key, int count, int limit) in ((string, int, int)[])
+        [
+            ("diag.heb.too_many_instructions", module.Instructions.Length, opts.MaxInstructionCount),
+            ("diag.heb.too_many_functions", module.Functions.Length, opts.MaxFunctionCount),
+            ("diag.heb.too_many_variables", module.StaticVariables.Length, opts.MaxStaticVariableCount),
+            ("diag.heb.too_many_constants", module.StringConstants.Length + module.IntConstants.Length, opts.MaxConstantCount),
+            ("diag.heb.too_many_macros", module.DefinedMacros.Length, opts.MaxDefinedMacroCount),
+        ])
+        {
+            if (count > limit)
+            {
+                return Say(key, count, limit);
+            }
+        }
+
+        long macroText = 0;
+        int macros = Math.Min(
+            module.DefinedMacros.IsDefault ? 0 : module.DefinedMacros.Length,
+            module.DefinedMacroBodies.IsDefault ? 0 : module.DefinedMacroBodies.Length);
+        for (int i = 0; i < macros; i++)
+        {
+            int length = module.DefinedMacroBodies[i].Length;
+            macroText += length;
+            if (length > opts.MaxMacroBodyLength)
+            {
+                return Say("diag.heb.macro_too_long", module.DefinedMacros[i], length, opts.MaxMacroBodyLength);
+            }
+
+            if (macroText > opts.MaxMacroTextLength)
+            {
+                return Say("diag.heb.macros_too_long", module.DefinedMacros[i], opts.MaxMacroTextLength);
+            }
+        }
+
+        return null;
+    }
 
     private static void CheckContents(BytecodeModule module, BytecodeReadOptions opts)
     {

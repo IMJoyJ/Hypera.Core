@@ -5,12 +5,12 @@ using Hypera.Diagnostics;
 namespace Hypera.Runtime;
 
 /// <summary>
-/// Isolated transient bytecode segment executed on a single <see cref="CallFrame"/> without mutating
-/// the engine's shared read-only <see cref="BytecodeModule"/>. Used by the Side Console multi-line ERB
-/// evaluator and serves as the low-level foundation for future runtime overlay modules.
+/// The code a <see cref="CallFrame"/> reads: instructions, constants, jump tables and source map. The game's own
+/// segment is the module's arrays themselves; a plugin and a side console block each bring their own.
 /// </summary>
-internal sealed record TransientCodeOverlay(
-    FunctionDescriptor Function,
+/// <param name="Owner">The plugin the code belongs to, or <see langword="null"/> for the game.</param>
+internal sealed record CodeSegment(
+    Plugins.PluginUnit? Owner,
     ImmutableArray<Instruction> Instructions,
     ImmutableArray<long> IntConstants,
     ImmutableArray<string> StringConstants,
@@ -18,6 +18,9 @@ internal sealed record TransientCodeOverlay(
     ImmutableArray<SparseIntJumpTable> SparseIntJumpTables,
     ImmutableArray<StringJumpTable> StringJumpTables,
     SourceMap SourceMap);
+
+/// <summary>A side console block: a function of its own with its own code, compiled while the game runs.</summary>
+internal sealed record TransientCodeOverlay(FunctionDescriptor Function, CodeSegment Code);
 
 /// <summary>
 /// Structured outcome of executing a single expression, assignment, or multi-line ERB code block

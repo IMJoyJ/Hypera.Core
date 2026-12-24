@@ -1,3 +1,5 @@
+using System.Globalization;
+using Hypera.Localization;
 using System.IO.Enumeration;
 using System.Text;
 
@@ -56,13 +58,13 @@ public static class WritableUserStoragePaths
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
         if (Path.IsPathRooted(relativePath))
         {
-            throw new UnauthorizedAccessException($"Absolute paths are forbidden in sandboxed user storage: '{relativePath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.storage_path_absolute", relativePath));
         }
 
         string normalized = VfsPathNormalizer.Normalize(relativePath);
         if (normalized.Length == 0)
         {
-            throw new ArgumentException("Relative path cannot resolve to the storage root.", nameof(relativePath));
+            throw new ArgumentException(EngineText.Of("diag.runtime.storage_path_root"));
         }
 
         return normalized;
@@ -72,7 +74,7 @@ public static class WritableUserStoragePaths
     {
         if (saveNo < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(saveNo), saveNo, "Save slot number must be non-negative.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.save_slot_negative"));
         }
 
         string fileName = $"save{saveNo:00}.sav";
@@ -88,7 +90,7 @@ public static class WritableUserStoragePaths
         string sanitized = name.Trim();
         if (sanitized.Contains('/') || sanitized.Contains('\\') || sanitized.Contains(".."))
         {
-            throw new UnauthorizedAccessException($"Invalid dat identifier: '{name}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.invalid_dat_name", name));
         }
 
         string prefix = isCharaVar ? "chara_" : "var_";
@@ -154,8 +156,7 @@ public sealed class InMemoryWritableStorage : IWritableUserStorage
             long nextTotal = _totalBytes - prevLen + copy.LongLength;
             if (MaxTotalBytes.HasValue && nextTotal > MaxTotalBytes.Value)
             {
-                throw new InvalidOperationException(
-                    $"Storage quota exceeded seeding '{normalized}' ({nextTotal:N0} > {MaxTotalBytes.Value:N0} bytes).");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.storage_quota_seed", normalized, (nextTotal).ToString("N0", CultureInfo.InvariantCulture), (MaxTotalBytes.Value).ToString("N0", CultureInfo.InvariantCulture)));
             }
 
             _files[normalized] = copy;
@@ -250,7 +251,7 @@ public sealed class InMemoryWritableStorage : IWritableUserStorage
         {
             if (!_files.TryGetValue(normalized, out byte[]? bytes))
             {
-                throw new FileNotFoundException($"File not found in writable user storage: '{normalized}'.", normalized);
+                throw new FileNotFoundException(EngineText.Of("diag.runtime.storage_file_missing", normalized), normalized);
             }
 
             return [.. bytes];
@@ -267,8 +268,7 @@ public sealed class InMemoryWritableStorage : IWritableUserStorage
             long nextTotal = _totalBytes - prevLen + copy.LongLength;
             if (MaxTotalBytes.HasValue && nextTotal > MaxTotalBytes.Value)
             {
-                throw new InvalidOperationException(
-                    $"User storage quota exceeded writing '{normalized}' ({nextTotal:N0} > {MaxTotalBytes.Value:N0} bytes).");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.storage_quota_write", normalized, (nextTotal).ToString("N0", CultureInfo.InvariantCulture), (MaxTotalBytes.Value).ToString("N0", CultureInfo.InvariantCulture)));
             }
 
             _files[normalized] = copy;
@@ -378,8 +378,7 @@ public sealed class InMemoryWritableStorage : IWritableUserStorage
         if (!IsExtensionAllowed(relativePath))
         {
             string ext = VfsPathNormalizer.GetExtension(relativePath);
-            throw new UnauthorizedAccessException(
-                $"File extension '{ext}' is not permitted by ValidExtension whitelist for '{relativePath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.extension_not_permitted", ext, relativePath));
         }
     }
 

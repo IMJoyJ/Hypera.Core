@@ -18,6 +18,9 @@ public sealed partial class GlyphMeasurer : IDisposable
     private const int MaxCachedStringLength = 512;
 
     private readonly object _sync = new();
+    private readonly object _frameGate = new();
+    private int _framesInFlight;
+    private bool _ending;
     private readonly FontRegistry _fontRegistry;
     private readonly Dictionary<IntPtr, HarfBuzzTypefaceData?> _hbCache = [];
     private readonly Dictionary<IntPtr, GlyphIdCache> _glyphIdCaches = [];
@@ -309,13 +312,13 @@ public sealed partial class GlyphMeasurer : IDisposable
                 var cacheKey = new TextCacheKey(fontKey, text);
                 if (!_drawPlanCache.TryGetValue(cacheKey, out plan))
                 {
-                    plan = BuildDrawPlanLocked(text.AsSpan(), entry, style);
+                    plan = BuildDrawPlanLocked(text.AsSpan(), entry, style, fontFamily);
                     AddDrawPlanCacheLocked(cacheKey, plan);
                 }
             }
             else
             {
-                plan = BuildDrawPlanLocked(text.AsSpan(), entry, style);
+                plan = BuildDrawPlanLocked(text.AsSpan(), entry, style, fontFamily);
                 disposePlanAfterDraw = true;
             }
 
@@ -362,12 +365,16 @@ public sealed partial class GlyphMeasurer : IDisposable
         }
     }
 
-    private static void DrawSegments(SKCanvas canvas, DrawPlanSegment[] segments, float startX, float baselineY, SKPaint paint)
+    private void DrawSegments(SKCanvas canvas, DrawPlanSegment[] segments, float startX, float baselineY, SKPaint paint)
     {
         for (int i = 0; i < segments.Length; i++)
         {
             DrawPlanSegment seg = segments[i];
-            if (seg.Blob is not null)
+            if (seg.Host is not null)
+            {
+                DrawHostRunLocked(canvas, seg.Host, startX + seg.FallbackOffsetX, baselineY, seg.FallbackFont!, paint);
+            }
+            else if (seg.Blob is not null)
             {
                 canvas.DrawText(seg.Blob, startX, baselineY, paint);
             }
@@ -388,8 +395,46 @@ public sealed partial class GlyphMeasurer : IDisposable
         return (isCrispTileMode ? MathF.Round(topY) : topY) + offset;
     }
 
+    /// <summary>
+    /// Keeps <see cref="Dispose"/> waiting until <see cref="EndFrame"/>, so that nothing a frame reads is freed
+    /// under it. False when the measurer is disposed or about to be: then nothing may be drawn.
+    /// </summary>
+    internal bool TryBeginFrame()
+    {
+        lock (_frameGate)
+        {
+            if (_ending)
+            {
+                return false;
+            }
+
+            _framesInFlight++;
+            return true;
+        }
+    }
+
+    internal void EndFrame()
+    {
+        lock (_frameGate)
+        {
+            if (--_framesInFlight == 0)
+            {
+                Monitor.PulseAll(_frameGate);
+            }
+        }
+    }
+
     public void Dispose()
     {
+        lock (_frameGate)
+        {
+            _ending = true;
+            while (_framesInFlight > 0)
+            {
+                Monitor.Wait(_frameGate);
+            }
+        }
+
         lock (_sync)
         {
             if (_disposed)
@@ -426,6 +471,7 @@ public sealed partial class GlyphMeasurer : IDisposable
             _fallbackFontCache.Clear();
             _glyphIdCaches.Clear();
             _hbCache.Clear();
+            DisposeMasksLocked();
             _reusableHbBuffer.Dispose();
             _reusableFillPaint.Dispose();
             _reusableStrokePaint.Dispose();

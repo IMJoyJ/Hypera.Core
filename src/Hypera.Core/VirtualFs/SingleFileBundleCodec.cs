@@ -171,17 +171,11 @@ public static class SingleFileBundleCodec
             throw new FileNotFoundException("Host executable template not found.", hostTemplatePath);
         }
 
-        string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputExecutablePath));
-        if (!string.IsNullOrEmpty(outDir))
-        {
-            Directory.CreateDirectory(outDir);
-        }
+        long payloadOffset = 0;
+        long payloadLength = 0;
+        BundlePayloadKind kind = default;
 
-        long payloadOffset;
-        long payloadLength;
-        BundlePayloadKind kind;
-
-        using (var outStream = new FileStream(outputExecutablePath, FileMode.Create, FileAccess.Write, FileShare.None))
+        AtomicFile.Write(outputExecutablePath, outStream =>
         {
             using (var hostStream = new FileStream(hostTemplatePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
@@ -204,7 +198,7 @@ public static class SingleFileBundleCodec
             BinaryPrimitives.WriteInt64LittleEndian(trailer[8..16], payloadLength);
             TrailerMagic.CopyTo(trailer[16..24]);
             outStream.Write(trailer);
-        }
+        });
 
         if (!OperatingSystem.IsWindows())
         {

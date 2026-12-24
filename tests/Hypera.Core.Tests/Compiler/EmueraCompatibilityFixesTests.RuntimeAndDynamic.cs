@@ -200,7 +200,7 @@ public sealed partial class EmueraCompatibilityFixesTests
         }
 
         // 2. Standalone passive capture (UseDebugCommand=false, AlwaysCaptureDebugPrint=true): captures valid line, skips faulty line without crashing
-        using (var engPassive = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default with { UseDebugCommand = false }))
+        using (var engPassive = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default with { UseDebugCommand = false }) { Language = "en" })
         {
             engPassive.AlwaysCaptureDebugPrint = true;
             engPassive.PushEntryFrame(compiled.Module.Functions[0]);

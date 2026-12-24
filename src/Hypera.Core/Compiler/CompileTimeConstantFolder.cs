@@ -1,4 +1,6 @@
 using System.Text;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Hypera.Bytecode;
 using Hypera.Configuration;
 using Hypera.Data;
@@ -35,7 +37,8 @@ public sealed partial class CompileTimeConstantFolder
 {
     private const int MaxFoldDepth = 64;
     private const int MaxStrFormDepth = 8;
-    private const int MaxRepeatedStringLength = 10_000_000;
+    private const string TextTooLong = "string constant exceeds maximum allowed length";
+    private const string RegexTooSlow = "the regular expressions of this compilation take too long";
 
     private static readonly IReadOnlyDictionary<ConfigCode, object> DefaultConfigValues =
         ConfigLoader.CreateDefaultConfigValues();
@@ -279,7 +282,7 @@ public sealed partial class CompileTimeConstantFolder
                 return FoldKeywordSubscript(kwSub, activeFunction, filePath, lineNo, depth + 1, strFormDepth);
 
             case BuiltinMethodCallExpr builtinCall:
-                return FoldBuiltinMethod(builtinCall, activeFunction, filePath, lineNo, depth + 1, strFormDepth);
+                return FoldBuiltinCall(builtinCall, activeFunction, filePath, lineNo, depth + 1, strFormDepth);
 
             case UserMethodCallExpr userCall:
                 return ConstantFoldResult.Fail(userCall.Span, $"user function '@{userCall.FunctionName}' cannot be evaluated at compile time");
@@ -290,6 +293,44 @@ public sealed partial class CompileTimeConstantFolder
             default:
                 return ConstantFoldResult.Fail(expr.Span, $"expression node '{expr.GetType().Name}' is not a compile-time constant");
         }
+    }
+
+    /// <summary>A method can lengthen its text, and calls inside one another multiply that.</summary>
+    private ConstantFoldResult FoldBuiltinCall(
+        BuiltinMethodCallExpr call,
+        UserFunctionSymbol? activeFunction,
+        string? filePath,
+        int lineNo,
+        int depth,
+        int strFormDepth)
+    {
+        // These run a pattern that the source gives, and one pattern can take for ever.
+        bool matches = call.Method.Kind is BuiltinMethodKind.REGEXPMATCH or BuiltinMethodKind.REPLACE
+            or BuiltinMethodKind.STRCOUNT or BuiltinMethodKind.FINDELEMENT or BuiltinMethodKind.FINDLASTELEMENT;
+        if (matches && _symbols.RegexTimeSpent > CompileLimits.MaxRegexTime)
+        {
+            return ConstantFoldResult.Fail(call.Span, RegexTooSlow);
+        }
+
+        long started = matches ? Stopwatch.GetTimestamp() : 0;
+        ConstantFoldResult result;
+        try
+        {
+            result = FoldBuiltinMethod(call, activeFunction, filePath, lineNo, depth, strFormDepth);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            result = ConstantFoldResult.Fail(call.Span, RegexTooSlow);
+        }
+
+        if (matches)
+        {
+            _symbols.RegexTimeSpent += Stopwatch.GetElapsedTime(started);
+        }
+
+        return result.FoldedExpr is StrLiteralExpr text && !_symbols.MayFold(text.Value.Length)
+            ? ConstantFoldResult.Fail(call.Span, TextTooLong)
+            : result;
     }
 
     private string BuildCompileTimeLineString(string pattern)
@@ -346,7 +387,7 @@ public sealed partial class CompileTimeConstantFolder
         _cachedGameData ??= _lazyGameDataProvider?.Invoke();
 
     private RegexCache GetRegexCache() =>
-        _regexCache ??= new RegexCache();
+        _regexCache ??= new RegexCache(matchTimeout: TimeSpan.FromMilliseconds(500));
 
     private static ConfigLoadResult CreateDefaultConfigResult(CompilerOptions options) =>
         new(

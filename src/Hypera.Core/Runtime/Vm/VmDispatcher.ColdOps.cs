@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -37,7 +38,7 @@ internal static partial class VmDispatcher
         else
         {
             int curWidth = EastAsianStringOps.GetStrlenS(rawText, engine.Options.LanguageCodePage);
-            int pad = (int)width - curWidth;
+            int pad = ScriptStringLength.Require(1, width) - curWidth;
             if (pad <= 0)
             {
                 sb.Append(rawText);
@@ -300,7 +301,7 @@ internal static partial class VmDispatcher
                 if (rhs == 0.0)
                 {
                     frame.ProgramCounter = pc;
-                    throw new DivideByZeroException("Real division by zero in ERB script.");
+                    throw new DivideByZeroException(EngineText.Of("diag.runtime.real_division_by_zero"));
                 }
 
                 intRegs[insn.A] = BitConverter.DoubleToInt64Bits(BitConverter.Int64BitsToDouble(intRegs[insn.B]) / rhs);
@@ -313,7 +314,7 @@ internal static partial class VmDispatcher
                 if (rhs == 0.0)
                 {
                     frame.ProgramCounter = pc;
-                    throw new DivideByZeroException("Real modulo by zero in ERB script.");
+                    throw new DivideByZeroException(EngineText.Of("diag.runtime.real_modulo_by_zero"));
                 }
 
                 intRegs[insn.A] = BitConverter.DoubleToInt64Bits(BitConverter.Int64BitsToDouble(intRegs[insn.B]) % rhs);
@@ -364,7 +365,7 @@ internal static partial class VmDispatcher
 
             default:
                 frame.ProgramCounter = pc;
-                throw new NotSupportedException($"Unsupported VM opcode '{insn.Op}' (0x{(ushort)insn.Op:X4}).");
+                throw new NotSupportedException(EngineText.Of("diag.runtime.unsupported_opcode", insn.Op, ((ushort)insn.Op).ToString("X4", CultureInfo.InvariantCulture)));
         }
 
         return null;

@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Bytecode;
 
 namespace Hypera.Runtime;
@@ -6,7 +7,7 @@ public sealed partial class VariableStore
 {
     private VariableSlotDescriptor GetStaticDescriptorOrThrow(int slotId) =>
         _module?.TryGetStaticDescriptor(slotId)
-        ?? throw new KeyNotFoundException($"Unknown variable slot ID {slotId}.");
+        ?? throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable_slot", slotId));
 
     private static int ComputeDescriptorFlatIndex(VariableSlotDescriptor desc, ReadOnlySpan<long> indices)
     {
@@ -21,7 +22,7 @@ public sealed partial class VariableStore
             1 => ComputeDescriptorFlat1D(desc.Name, rank, d0, d1, d2, indices[0]),
             2 => ComputeDescriptorFlat2D(desc.Name, d0, d1, d2, indices[0], indices[1]),
             3 => ComputeDescriptorFlat3D(desc.Name, d0, d1, d2, indices[0], indices[1], indices[2]),
-            _ => throw new ArgumentOutOfRangeException(nameof(indices), $"Too many indices for variable '{desc.Name}'."),
+            _ => throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.too_many_indices", desc.Name)),
         };
     }
 
@@ -30,12 +31,12 @@ public sealed partial class VariableStore
         if (rank == 0)
         {
             if (idx0 == 0) return 0;
-            throw new IndexOutOfRangeException($"Index {idx0} is out of bounds [0..{d0}) for variable '{name}'.");
+            throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index_out_of_range", idx0, d0, name));
         }
 
         if ((ulong)idx0 >= (ulong)d0)
         {
-            throw new IndexOutOfRangeException($"Index {idx0} is out of bounds [0..{d0}) for variable '{name}'.");
+            throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index_out_of_range", idx0, d0, name));
         }
 
         return (int)idx0 * d1 * d2;
@@ -45,7 +46,7 @@ public sealed partial class VariableStore
     {
         if ((ulong)idx0 >= (ulong)d0 || (ulong)idx1 >= (ulong)d1)
         {
-            throw new IndexOutOfRangeException($"Index ({idx0}, {idx1}) is out of bounds ({d0}, {d1}) for variable '{name}'.");
+            throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index2_out_of_range", idx0, idx1, d0, d1, name));
         }
 
         return (((int)idx0 * d1) + (int)idx1) * d2;
@@ -55,7 +56,7 @@ public sealed partial class VariableStore
     {
         if ((ulong)idx0 >= (ulong)d0 || (ulong)idx1 >= (ulong)d1 || (ulong)idx2 >= (ulong)d2)
         {
-            throw new IndexOutOfRangeException($"Index ({idx0}, {idx1}, {idx2}) is out of bounds ({d0}, {d1}, {d2}) for variable '{name}'.");
+            throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.index3_out_of_range", idx0, idx1, idx2, d0, d1, d2, name));
         }
 
         return ((((int)idx0 * d1) + (int)idx1) * d2) + (int)idx2;
@@ -66,7 +67,7 @@ public sealed partial class VariableStore
         VariableSlotDescriptor desc = GetStaticDescriptorOrThrow(slotId);
         if (desc.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{desc.Name}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", desc.Name));
         }
 
         int flat = ComputeDescriptorFlatIndex(desc, indices);
@@ -125,7 +126,7 @@ public sealed partial class VariableStore
         VariableSlotDescriptor desc = GetStaticDescriptorOrThrow(slotId);
         if (desc.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{desc.Name}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", desc.Name));
         }
 
         if (desc.IsConst)
@@ -244,7 +245,7 @@ public sealed partial class VariableStore
         VariableSlotDescriptor desc = GetStaticDescriptorOrThrow(slotId);
         if (desc.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{desc.Name}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", desc.Name));
         }
 
         int flat = ComputeDescriptorFlatIndex(desc, indices);
@@ -303,7 +304,7 @@ public sealed partial class VariableStore
         VariableSlotDescriptor desc = GetStaticDescriptorOrThrow(slotId);
         if (desc.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{desc.Name}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", desc.Name));
         }
 
         if (desc.IsConst)

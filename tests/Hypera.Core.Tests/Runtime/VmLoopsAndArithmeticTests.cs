@@ -1,25 +1,17 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Runtime;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Hypera.Tests.Runtime;
 
 public sealed class VmLoopsAndArithmeticTests
 {
-    private readonly ITestOutputHelper _output;
-
-    public VmLoopsAndArithmeticTests(ITestOutputHelper output)
-    {
-        _output = output;
-    }
 
     [Fact]
-    public void OneMillionIteration_TightForStepLoop_ExecutesInMilliseconds()
+    public void OneMillionIteration_TightForStepLoop_CostsTwoInstructionsAnIteration()
     {
         int flagSlot = TestModuleBuilder.BuiltinSlot("FLAG");
         var mb = new TestModuleBuilder();
@@ -45,25 +37,13 @@ public sealed class VmLoopsAndArithmeticTests
         }, intRegs: 8, strRegs: 2);
 
         using EmueraEngine engine = mb.BuildEngine();
-        FunctionDescriptor fn = engine.Module.Functions[0];
+        engine.PushEntryFrame(engine.Module.Functions[0]);
 
-        // JIT warmup pass
-        engine.PushEntryFrame(fn);
-        Assert.Equal(EngineStepStatus.Completed, engine.Step(maxInstructions: 10_000_000));
+        // A limit in milliseconds says more about the machine than about the loop, so the work is counted: two
+        // instructions for each iteration, and a few before and after them.
+        Assert.Equal(EngineStepStatus.Completed, engine.Step(maxInstructions: 2_000_016));
         Assert.Equal(500_000_500_000L, engine.FastVariables!.Result);
-
-        // Timed 1,000,000-iteration benchmark pass
-        var sw = Stopwatch.StartNew();
-        engine.PushEntryFrame(fn);
-        EngineStepStatus status = engine.Step(maxInstructions: 10_000_000);
-        sw.Stop();
-
-        _output.WriteLine($"1,000,000-iteration tight ForStep loop completed in {sw.Elapsed.TotalMilliseconds:F3} ms");
-
-        Assert.Equal(EngineStepStatus.Completed, status);
-        Assert.Equal(500_000_500_000L, engine.FastVariables.Result);
         Assert.Equal(500_000_500_000L, engine.FastVariables.GetInt("FLAG", 0));
-        Assert.True(sw.Elapsed.TotalMilliseconds < 500.0, $"Expected millisecond execution, got {sw.Elapsed.TotalMilliseconds:F2} ms");
     }
 
     [Fact]

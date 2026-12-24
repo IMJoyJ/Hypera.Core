@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using Hypera.Audio;
@@ -7,6 +8,7 @@ using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Localization;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime.Database;
 using Hypera.Runtime.Determinism;
@@ -45,7 +47,18 @@ public readonly record struct GameLoadProgress(
 /// </summary>
 public sealed class SharedGamePackage
 {
+    /// <summary>What the engine runs: the game, linked with its plugins when one of them serves something.</summary>
     public required BytecodeModule Module { get; init; }
+
+    /// <summary>The game's own module; the same object as <see cref="Module"/> when nothing is linked.</summary>
+    public BytecodeModule GameModule => Module.GameModule;
+
+    /// <summary>The enabled plugins, as given.</summary>
+    public ImmutableArray<PluginPackage> Plugins { get; init; } = [];
+
+    /// <summary>Which plugin runs which instruction, and why.</summary>
+    public BindingReport Binding { get; init; } = BindingReport.Empty;
+
     public required ConfigLoadResult Config { get; init; }
     public required GameData GameData { get; init; }
     public required SymbolTable SharedSymbols { get; init; }
@@ -55,7 +68,25 @@ public sealed class SharedGamePackage
     public BytecodeCompatibilityException? PrebuiltBytecodeFallback { get; init; }
 
     /// <summary>SHA-256 of the game's <c>.heb</c> bytes, as used by save states and replays.</summary>
-    public string GameFingerprint => Module.GameFingerprint;
+    public string GameFingerprint => GameModule.GameFingerprint;
+
+    /// <summary>A package of the same game for another set of plugins, sharing everything else.</summary>
+    /// <param name="plugins">The enabled plugins in the player's order.</param>
+    public SharedGamePackage WithPlugins(ImmutableArray<PluginPackage> plugins)
+    {
+        PluginLinkResult link = PluginLinker.Link(GameModule, plugins);
+        return new SharedGamePackage
+        {
+            Module = link.Module,
+            Plugins = plugins.IsDefault ? [] : plugins,
+            Binding = link.Binding,
+            Config = Config,
+            GameData = GameData,
+            SharedSymbols = SharedSymbols,
+            LoadedFromPrebuiltBytecode = LoadedFromPrebuiltBytecode,
+            PrebuiltBytecodeFallback = PrebuiltBytecodeFallback,
+        };
+    }
 }
 
 /// <summary>
@@ -70,6 +101,12 @@ public sealed class HyperaGameLoadOptions
     /// save files remain in-memory unless a writable directory is explicitly provided.
     /// </summary>
     public string? SaveDirectory { get; init; }
+
+    /// <summary>
+    /// The enabled plugins in the player's order. With a <see cref="SharedPackage"/> an empty list means the
+    /// package's own set.
+    /// </summary>
+    public ImmutableArray<PluginPackage> Plugins { get; init; } = [];
 
     /// <summary>
     /// Optional pluggable <see cref="IWritableUserStorage"/> backend (e.g. <see cref="InMemoryWritableStorage"/>
@@ -99,6 +136,11 @@ public sealed class HyperaGameLoadOptions
     public IAudioBackend? AudioBackend { get; init; }
 
     /// <summary>
+    /// Draws characters that no font of the game or the system has, on hosts without system fonts (the browser).
+    /// </summary>
+    public IGlyphRasterizer? GlyphRasterizer { get; init; }
+
+    /// <summary>
     /// Optional display snapshot sink for headless/Web/CloudEmuera hosts.
     /// </summary>
     public IDisplaySnapshotSink? DisplaySink { get; init; }
@@ -116,6 +158,9 @@ public sealed class HyperaGameLoadOptions
     /// from <c>Hypera.Database.Sqlite</c>, or a custom <see cref="IDatabaseBackendFactory"/> implementation).
     /// </summary>
     public IDatabaseBackendFactory? DatabaseBackendFactory { get; init; }
+
+    /// <summary>Sets <see cref="EmueraEngine.Language"/> of the new engine.</summary>
+    public string? Language { get; init; }
 
     /// <summary>
     /// When true (default), loads precompiled embedded <c>.heb</c> bytecode from <c>.hep</c> archives if present.
@@ -225,6 +270,15 @@ public sealed class HyperaGameHost : IDisposable
     public EmueraEngine Engine { get; }
     public IVirtualFileSystem FileSystem { get; }
     public BytecodeModule Module => Engine.Module;
+
+    /// <inheritdoc cref="SharedGamePackage.GameModule"/>
+    public BytecodeModule GameModule => Module.GameModule;
+
+    /// <inheritdoc cref="SharedGamePackage.Plugins"/>
+    public ImmutableArray<PluginPackage> Plugins { get; private init; } = [];
+
+    /// <inheritdoc cref="SharedGamePackage.Binding"/>
+    public BindingReport Binding { get; private init; } = BindingReport.Empty;
     public ConfigLoadResult Config { get; }
     public GameData GameData { get; }
     public RuntimeDynamicCompiler DynamicCompiler { get; }
@@ -258,6 +312,8 @@ public sealed class HyperaGameHost : IDisposable
         return new SharedGamePackage
         {
             Module = Module,
+            Plugins = Plugins,
+            Binding = Binding,
             Config = Config,
             GameData = GameData,
             SharedSymbols = symbols,
@@ -470,7 +526,7 @@ public sealed class HyperaGameHost : IDisposable
             SharedSymbols = symbols,
             LoadedFromPrebuiltBytecode = loadedPrebuilt,
             PrebuiltBytecodeFallback = fallback,
-        };
+        }.WithPlugins([]);
     }
 
     /// <summary>
@@ -483,23 +539,56 @@ public sealed class HyperaGameHost : IDisposable
         BytecodeModule module,
         CompilerOptions configured)
     {
-        CompilerOptions compiled = module.CompilerOptions;
-        CompilerOptions options = configured with
+        // Everything the file records; it leaves out only what decides warnings while compiling.
+        CompilerOptions options = module.CompilerOptions with
         {
-            IgnoreCase = compiled.IgnoreCase,
-            UseERD = compiled.UseERD,
-            UseRenameFile = compiled.UseRenameFile,
-            UseReplaceFile = compiled.UseReplaceFile,
-            SortWithFilename = compiled.SortWithFilename,
+            FunctionNotCalledWarning = configured.FunctionNotCalledWarning,
+            DisplayWarningLevel = configured.DisplayWarningLevel,
+            WarnBackCompatibility = configured.WarnBackCompatibility,
         };
-        if (options != configured)
+        var gameVariables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool sharesName = false;
+        foreach (VariableSlotDescriptor variable in module.StaticVariables)
         {
-            gameData = CsvGameDataLoader.Default.Load(vfs, options);
+            if (variable.IsGameDefined && variable.Scope != VariableScopeKind.FunctionStatic)
+            {
+                gameVariables.Add(variable.Name);
+                sharesName = sharesName || CsvGameDataLoader.IsEngineName(variable.Name);
+            }
+        }
+
+        if (sharesName || !CsvGameDataLoader.ReadsDataAlike(options, configured))
+        {
+            gameData = CsvGameDataLoader.Default.Load(vfs, options, diagnostics: null, gameVariables);
         }
 
         return options.UseReplaceFile && vfs.FileExists("csv/_Replace.csv")
             ? gameData
             : gameData.WithReplaceConfig(module.ReplaceConfig);
+    }
+
+    /// <summary>
+    /// Makes what goes wrong during a load speak <see cref="HyperaGameLoadOptions.Language"/>, on this thread only.
+    /// Without a language nothing changes: errors then carry their English text.
+    /// </summary>
+    private readonly ref struct LoadLanguage
+    {
+        private readonly bool _entered;
+        private readonly EngineText.Scope _scope;
+
+        public LoadLanguage(string? language)
+        {
+            _entered = language is not null;
+            _scope = _entered ? EngineText.Use(language) : default;
+        }
+
+        public void Dispose()
+        {
+            if (_entered)
+            {
+                _scope.Dispose();
+            }
+        }
     }
 
     internal static HyperaGameHost LoadFromVfsCore(
@@ -512,6 +601,7 @@ public sealed class HyperaGameHost : IDisposable
         HyperaGameLoadOptions opts = options ?? new HyperaGameLoadOptions();
         IProgress<GameLoadProgress>? progress = opts.Progress;
         CancellationToken ct = opts.CancellationToken;
+        using var language = new LoadLanguage(opts.Language);
 
         static void Report(
             IProgress<GameLoadProgress>? sink,
@@ -551,6 +641,8 @@ public sealed class HyperaGameHost : IDisposable
         CompilationResult? compilation = null;
         SymbolTable? sharedSymbols = null;
         bool loadedPrebuilt = false;
+        ImmutableArray<PluginPackage> plugins = opts.Plugins.IsDefault ? [] : opts.Plugins;
+        BindingReport? binding = null;
         BytecodeCompatibilityException? fallback = null;
 
         if (opts.SharedPackage is { } shared)
@@ -560,7 +652,14 @@ public sealed class HyperaGameHost : IDisposable
             compilerOptions = opts.CompilerOptionsOverride ?? config.CompilerOptions;
             runtimeOptions = opts.RuntimeOptionsOverride ?? config.RuntimeOptions;
             gameData = shared.GameData;
+            if (!plugins.IsEmpty && !plugins.SequenceEqual(shared.Plugins))
+            {
+                shared = shared.WithPlugins(plugins);
+            }
+
             module = shared.Module;
+            plugins = shared.Plugins;
+            binding = shared.Binding;
             sharedSymbols = shared.SharedSymbols;
             loadedPrebuilt = shared.LoadedFromPrebuiltBytecode;
             fallback = shared.PrebuiltBytecodeFallback;
@@ -657,6 +756,13 @@ public sealed class HyperaGameHost : IDisposable
             gameData = ReadDataAsCompiled(vfs, gameData, module, compilerOptions);
         }
 
+        if (binding is null)
+        {
+            PluginLinkResult link = PluginLinker.Link(module, plugins);
+            module = link.Module;
+            binding = link.Binding;
+        }
+
         // 4. Construct isolated stores & engine
         INondeterministicBoundary effectiveBoundary = opts.Boundary
             ?? (opts.TimeProvider is not null
@@ -692,6 +798,8 @@ public sealed class HyperaGameHost : IDisposable
             opts.DisplaySink,
             opts.DatabaseBackendFactory,
             effectiveBoundary);
+        using var unfinished = new UnfinishedEngine { Engine = engine };
+        engine.Glyphs.Rasterizer = opts.GlyphRasterizer;
         if (opts.MaxSpriteCacheBytes.HasValue)
         {
             engine.Sprites.MaxDecodedCacheBytes = opts.MaxSpriteCacheBytes.Value;
@@ -702,6 +810,8 @@ public sealed class HyperaGameHost : IDisposable
         // 5. Populate CSV tables, VariableSize overrides, STR.CSV, _Replace.csv, Chara*.csv, ERD, VarExt, and #DIM initializers
         Report(progress, 96, "Applying game data tables...");
         engine.HostEnvironment = opts.HostEnvironment ?? HyperaEnvironment.Unknown;
+        engine.Language = opts.Language;
+        engine.Binding = binding;
         engine.ConfigureConfigValues(config.RawValues);
         engine.ApplyGameData(gameData);
         compilation?.ApplyStaticInitializers(variables);
@@ -744,7 +854,7 @@ public sealed class HyperaGameHost : IDisposable
 
         if (fallback is not null)
         {
-            engine.PrintSingleLine(HyperaLocalizer.Default.Format("diag.heb.fallback_to_source", null, null, fallback.FoundVersion.ToString(CultureInfo.InvariantCulture)));
+            engine.PrintSingleLine(HyperaLocalizer.Default.Format("diag.heb.fallback_to_source", opts.Language, null, fallback.FoundVersion.ToString(CultureInfo.InvariantCulture)));
         }
 
         // 9. Optionally enter BEGIN TITLE lifecycle
@@ -755,6 +865,7 @@ public sealed class HyperaGameHost : IDisposable
         }
 
         Report(progress, 100, "Ready");
+        unfinished.Engine = null;
         return new HyperaGameHost(
             engine,
             vfs,
@@ -767,8 +878,21 @@ public sealed class HyperaGameHost : IDisposable
             loadedPrebuilt,
             dynamicSymbols)
         {
+            Plugins = plugins,
+            Binding = binding,
             PrebuiltBytecodeFallback = fallback,
         };
+    }
+
+    /// <summary>
+    /// Releases what a cancelled or failed load built, because no caller ever gets the engine to dispose it.
+    /// The audio backend is left alone: it is the host's, which may load again.
+    /// </summary>
+    private sealed class UnfinishedEngine : IDisposable
+    {
+        public required EmueraEngine? Engine { get; set; }
+
+        public void Dispose() => Engine?.ReleaseDrawingResources();
     }
 
     private static bool HasPrebuiltBytecode(IVirtualFileSystem vfs)
@@ -779,18 +903,16 @@ public sealed class HyperaGameHost : IDisposable
             return true;
         }
 
-        return HasHepPrebuiltBytecode(vfs);
+        return SaysItIsCompiled(vfs);
     }
 
-    private static bool HasHepPrebuiltBytecode(IVirtualFileSystem vfs)
+    /// <summary>A package that says so never runs from source instead of its compiled game.</summary>
+    private static bool SaysItIsCompiled(IVirtualFileSystem vfs) => vfs switch
     {
-        if (vfs is OverlayVirtualFileSystem overlay)
-        {
-            return HasHepPrebuiltBytecode(overlay.Upper) || HasHepPrebuiltBytecode(overlay.Lower);
-        }
-
-        return vfs is HepArchiveVfs { HasPrebuiltBytecode: true };
-    }
+        OverlayVirtualFileSystem overlay => SaysItIsCompiled(overlay.Upper) || SaysItIsCompiled(overlay.Lower),
+        HepArchiveVfs hep => hep.HasPrebuiltBytecode || hep.Manifest is { CompiledOnly: true },
+        _ => false,
+    };
 
     /// <summary>
     /// Returns <see langword="false"/> when the package has no embedded bytecode, or when that bytecode is too old
@@ -814,11 +936,31 @@ public sealed class HyperaGameHost : IDisposable
             ex.InnerException is BytecodeCompatibilityException { Reason: BytecodeIncompatibility.VersionTooOld }
             && HasScriptSources(vfs))
         {
+            // The version is read before the checksum is, so make sure that the file is old and not damaged.
+            if (vfs.FileExists(HepPackageWriter.DefaultPrebuiltBytecodePath))
+            {
+                try
+                {
+                    _ = vfs.ReadAllBytes(HepPackageWriter.DefaultPrebuiltBytecodePath);
+                }
+                catch (InvalidDataException damaged) when (SaysItIsCompiled(vfs))
+                {
+                    throw Damaged(damaged);
+                }
+            }
+
             onFallback?.Invoke((BytecodeCompatibilityException)ex.InnerException!);
             module = null;
             return false;
         }
+        catch (InvalidDataException ex) when (SaysItIsCompiled(vfs) && BytecodeCompatibilityException.Find(ex) is null)
+        {
+            throw Damaged(ex);
+        }
     }
+
+    private static InvalidDataException Damaged(InvalidDataException cause) =>
+        new(EngineText.Of("diag.runtime.package_bytecode_damaged", cause.Message), cause);
 
     private static bool HasScriptSources(IVirtualFileSystem vfs)
     {
@@ -864,6 +1006,11 @@ public sealed class HyperaGameHost : IDisposable
         if (TryLoadFromHepIfPrebuilt(vfs, out module, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken))
         {
             return true;
+        }
+
+        if (SaysItIsCompiled(vfs))
+        {
+            throw new InvalidDataException(EngineText.Of("diag.runtime.package_bytecode_missing"));
         }
 
         return false;
@@ -967,10 +1114,13 @@ public sealed class HyperaGameHost : IDisposable
                    TryLoadFromHepIfPrebuilt(overlay.Lower, out module, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken);
         }
 
-        if (vfs is HepArchiveVfs { HasPrebuiltBytecode: true })
+        if (vfs is HepArchiveVfs { HasPrebuiltBytecode: true } hep)
         {
-            string? firstHeb = vfs.EnumerateFiles(recursive: true)
-                .FirstOrDefault(static p => VfsPathNormalizer.GetExtension(p).Equals(".heb", StringComparison.OrdinalIgnoreCase));
+            // Version 2 marks the entry. Plugins travel as .hpx, so any .heb of a version 1 archive is the game.
+            string? firstHeb = hep.FormatVersion == HepHeaderV2.CurrentVersion
+                ? hep.Entries.FirstOrDefault(static e => e.EntryFlags.HasFlag(HepEntryFlags.PrebuiltBytecode)).NormalizedPath
+                : hep.EnumerateFiles(recursive: true)
+                    .FirstOrDefault(static p => VfsPathNormalizer.GetExtension(p).Equals(".heb", StringComparison.OrdinalIgnoreCase));
             if (firstHeb is not null)
             {
                 module = ReadAndDeserializeBytecodeEntry(vfs, firstHeb, bytecodeReadOptions, decompressProgress, deserializeProgress, cancellationToken);

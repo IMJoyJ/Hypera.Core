@@ -35,6 +35,9 @@ public sealed partial class CallFrame
 
     public int FunctionId { get; }
     public string FunctionName { get; }
+
+    /// <summary>The name a script knows the function by, without the plugin it belongs to.</summary>
+    internal string ScriptFunctionName => Owner?.ShortName(FunctionName) ?? FunctionName;
     public int EntryPc { get; init; }
     public int ProgramCounter { get; set; }
     public long[] IntRegisters { get; }
@@ -48,7 +51,13 @@ public sealed partial class CallFrame
     public bool DiscardCallerRegisterWrite { get; internal set; }
     public FrameLocalStorage[] LocalSlots { get; init; } = [];
     public long RepeatEnd { get; set; }
-    internal TransientCodeOverlay? CodeOverlay { get; init; }
+    internal CodeSegment? Code { get; set; }
+
+    /// <summary>The plugin this frame runs for, or <see langword="null"/> for the game.</summary>
+    internal Plugins.PluginUnit? Owner { get; set; }
+
+    /// <summary>How many arguments the function was called with, the answer of <c>HPR_ARGCOUNT</c>.</summary>
+    public int ArgumentCount { get; internal set; }
 
     internal void ResetForReuse(int entryPc, ushort callerReturnReg, bool expectsStrReturn, bool discardReturnReg)
     {
@@ -59,6 +68,7 @@ public sealed partial class CallFrame
         ActiveCatchTargetPc = null;
         PassiveDebugGuardEndPc = -1;
         RepeatEnd = 0;
+        ArgumentCount = 0;
         ResetActiveStrForm();
 
         if (IntRegisters.Length > 0)
@@ -157,7 +167,8 @@ public sealed partial class CallFrame
 
     public bool TryGetLocal(string name, bool ignoreCase, out FrameLocalStorage? storage)
     {
-        StringComparison cmp = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        // A plugin's code runs with the plugin's own options.
+        StringComparison cmp = (Owner?.Options.IgnoreCase ?? ignoreCase) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         FrameLocalStorage[] locals = LocalSlots;
         for (int i = 0; i < locals.Length; i++)
         {
@@ -189,7 +200,9 @@ public sealed partial class CallFrame
             IsMethodFunction = IsMethodFunction,
             DiscardCallerRegisterWrite = DiscardCallerRegisterWrite,
             RepeatEnd = RepeatEnd,
-            CodeOverlay = CodeOverlay,
+            Code = Code,
+            Owner = Owner,
+            ArgumentCount = ArgumentCount,
             LocalSlots = CloneLocalSlots(LocalSlots, liveToClonedArrayMap),
         };
 

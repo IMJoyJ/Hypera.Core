@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Bytecode;
 using Hypera.Data;
 
@@ -24,7 +25,7 @@ public sealed partial class CharacterStore
 
         if (_templates.Count > 0 || _spTemplates.Count > 0)
         {
-            throw new InvalidOperationException($"Undefined character template NO={templateCharacterNo}.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.unknown_character_template", templateCharacterNo));
         }
 
         int idx = AddVoidCharacter();
@@ -43,7 +44,7 @@ public sealed partial class CharacterStore
     {
         if (enforceCompatiSwitch && !_compilerOptions.CompatiSPChara)
         {
-            throw new InvalidOperationException("ADDSPCHARA is disabled unless CompatiSPChara is enabled.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.spchara_disabled"));
         }
 
         int id = checked((int)templateCharacterNo);
@@ -71,7 +72,7 @@ public sealed partial class CharacterStore
 
         if (_templates.Count > 0 || _spTemplates.Count > 0)
         {
-            throw new InvalidOperationException($"Undefined SP character template NO={templateCharacterNo}.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.unknown_sp_character_template", templateCharacterNo));
         }
 
         int voidIdx = AddVoidCharacter();
@@ -156,7 +157,7 @@ public sealed partial class CharacterStore
             ValidateCharacterIndex(idx);
             if (!seen.Add(idx))
             {
-                throw new InvalidOperationException($"Duplicate character index {idx} in DELCHARA.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.duplicate_delchara", idx));
             }
 
             sorted[i] = idx;

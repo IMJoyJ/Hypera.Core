@@ -6,6 +6,8 @@ using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Runtime;
+using System.Text.RegularExpressions;
+using Hypera.VirtualFs;
 using Hypera.Tests.Compiler;
 using Xunit;
 
@@ -122,6 +124,152 @@ public sealed class FrozenDefaultsTests
             {
                 yield return $"reserved word {word}";
             }
+        }
+
+        foreach (string line in Layouts().Concat(Random()).Concat(Tables()))
+        {
+            yield return line;
+        }
+    }
+
+    /// <summary>
+    /// How operands are packed into instructions. A published file holds the packed numbers, so a changed bit makes
+    /// every published game execute something else, although a game compiled today behaves the same.
+    /// </summary>
+    private static IEnumerable<string> Layouts()
+    {
+        foreach (ImplicitCharaKind chara in Enum.GetValues<ImplicitCharaKind>())
+        {
+            yield return $"layout chara {chara} {BytecodeAbi.PackCharaAux(3, chara)}";
+        }
+
+        foreach (bool flag in new[] { false, true })
+        {
+            yield return $"layout form {flag} {BytecodeAbi.PackFormatStr1Aux((FormatStr1ValueKind)1, flag, default)}";
+            yield return $"layout prefix {flag} {BytecodeAbi.PackAddStoreAux(default, flag, discardDst: false)}";
+            yield return $"layout discard {flag} {BytecodeAbi.PackAddStoreAux(default, isPrefix: false, flag)}";
+        }
+
+        yield return $"layout form value {BytecodeAbi.PackFormatStr1Aux((FormatStr1ValueKind)2, false, default)}";
+        yield return $"layout form print {BytecodeAbi.PackFormatStr1Aux(default, false, (FormatStr1PrintKind)5)}";
+        yield return $"layout add origin {BytecodeAbi.PackAddStoreAux((VariableSlotOrigin)3, false, false)}";
+
+        BytecodeAbi.PackInt32ToRegs(0x12345678, out ushort lo, out ushort hi);
+        yield return $"layout int32 {lo} {hi}";
+
+        CallArgTag[] tags =
+        [
+            (CallArgTag)1, (CallArgTag)2, (CallArgTag)3, default, (CallArgTag)3, (CallArgTag)2, (CallArgTag)1, (CallArgTag)2,
+        ];
+        yield return $"layout builtin arguments {BytecodeAbi.PackBuiltinArgTags(tags)}";
+        yield return $"layout call arguments {BytecodeAbi.PackUserCallAux(tags, false, false)}";
+        yield return $"layout call returning text {BytecodeAbi.PackUserCallAux([], true, false)}";
+        yield return $"layout method call {BytecodeAbi.PackUserCallAux([], false, true)}";
+        yield return $"layout by reference {BytecodeAbi.PackByRefTarget(0x01020304, (VariableSlotOrigin)2, 7)}";
+        yield return $"layout reference window {BytecodeAbi.GetDynamicCallRefWindowBase(10, 3)} "
+            + $"{BytecodeAbi.GetDynamicCallRefWindowBase(10, 9)}";
+    }
+
+    /// <summary>
+    /// The numbers that a seed gives. A game that seeds RAND shows other things, and a replay or a save state of a
+    /// published game goes another way, when one of these changes.
+    /// </summary>
+    private static IEnumerable<string> Random()
+    {
+        foreach (bool useNew in new[] { false, true })
+        {
+            foreach (long seed in new long[] { 0, 1, 42, -1, 0x1234567890 })
+            {
+                var random = new SfmtRandom(seed) { UseNewRandom = useNew };
+                string draws = Text(Enumerable.Range(0, 8).Select(_ => random.NextInt64(1_000_000)).ToArray());
+                string ranged = Text(Enumerable.Range(0, 4).Select(_ => random.NextInt64(-50, 50)).ToArray());
+                random.Randomize(seed + 1);
+                yield return $"random {(useNew ? "new" : "sfmt")} {seed} {draws} {ranged} {random.NextInt64(1_000_000)}";
+            }
+
+            // Far enough to reach the second block of the generator.
+            var far = new SfmtRandom(7) { UseNewRandom = useNew };
+            long last = 0;
+            for (int i = 0; i < 2000; i++)
+            {
+                last = far.NextInt64(long.MaxValue);
+            }
+
+            yield return $"random {(useNew ? "new" : "sfmt")} 2000th {last}";
+        }
+    }
+
+    /// <summary>
+    /// What else the engine decides by a name or a number that no file holds.
+    /// </summary>
+    private static IEnumerable<string> Tables()
+    {
+        // A built-in that becomes calculated replaces what published games store in it.
+        MethodInfo calculated = typeof(VariableStore)
+            .GetMethod("ResolveCalcKind", BindingFlags.NonPublic | BindingFlags.Static)!;
+        foreach (BuiltinVariableSpec v in BuiltinVariableCatalog.All.Concat(BuiltinVariableCatalog.SkiaRealProfileVariables))
+        {
+            yield return $"calculated {v.Name} {calculated.Invoke(null, [v.Name])}";
+        }
+
+        // A new event or system function makes the engine call a function that a published game uses for itself.
+        foreach (string list in new[] { "EventFunctionNames", "SystemFunctionNames" })
+        {
+            var names = (string[])typeof(SymbolTable).GetField(list, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            foreach (string name in names)
+            {
+                yield return $"{list} {name}";
+            }
+        }
+
+        // Packages without UseLanguage in their configuration are read and measured with these.
+        yield return $"code page default {ConfigLoader.Default.Load(new CompilerMemoryVfs()).RuntimeOptions.LanguageCodePage}";
+        foreach (UseLanguage language in Enum.GetValues<UseLanguage>())
+        {
+            var vfs = new CompilerMemoryVfs().AddFile("emuera.config", $"内部で使用する東アジア言語:{language}\n");
+            yield return $"code page {language} {ConfigLoader.Default.Load(vfs).RuntimeOptions.LanguageCodePage}";
+        }
+
+        // COM40 and the like are called by number.
+        foreach (string regex in new[] { "ComFuncRegex", "ComAbleFuncRegex", "AblUpFuncRegex" })
+        {
+            var pattern = (Regex)typeof(SymbolTable).GetMethod(regex, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, null)!;
+            yield return $"{regex} {pattern} {pattern.Options & RegexOptions.IgnoreCase}";
+        }
+
+        // A CSV file of a package without a byte order mark is read as Japanese or Chinese by what its bytes allow.
+        byte[][] unmarked = [[0x82, 0xA0, 0x82, 0xA2], [0xC4, 0xE3, 0xBA, 0xC3], [0xB0, 0xA1]];
+        foreach (byte[] bytes in unmarked)
+        {
+            yield return $"text {Convert.ToHexString(bytes)} {EncodingDetector.Default.Decode(bytes, out _)}";
+        }
+
+        // GETCONFIG and GETCONFIGS take the key by any of these names.
+        var keys = (IReadOnlyDictionary<string, ConfigCode>)typeof(ConfigLoader)
+            .GetField("KeyMap", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        foreach ((string name, ConfigCode code) in keys)
+        {
+            yield return $"config key {name} {code}";
+        }
+
+        // Which file of CSV/ fills which table.
+        var tables = (IEnumerable)typeof(CsvGameDataLoader)
+            .GetField("NameCsvSpecs", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        foreach (object table in tables)
+        {
+            yield return $"csv file {table}";
+        }
+
+        var aliases = (IReadOnlyDictionary<string, string>)typeof(CsvGameDataLoader)
+            .GetField("AlsStemToTableKey", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        foreach ((string stem, string table) in aliases)
+        {
+            yield return $"alias file {stem} {table}";
+        }
+
+        foreach (string extension in SourceFolderFiles.DataExtensions)
+        {
+            yield return $"data beside scripts {extension}";
         }
     }
 

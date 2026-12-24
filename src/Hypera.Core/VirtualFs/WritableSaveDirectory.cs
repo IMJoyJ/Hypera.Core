@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.IO.Enumeration;
 using System.Text;
 
@@ -64,13 +65,13 @@ public sealed class WritableSaveDirectory : IWritableUserStorage
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
         if (Path.IsPathRooted(relativePath))
         {
-            throw new UnauthorizedAccessException($"Absolute paths are forbidden in sandboxed save storage: '{relativePath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.save_path_absolute", relativePath));
         }
 
         string normalized = VfsPathNormalizer.Normalize(relativePath);
         if (normalized.Length == 0)
         {
-            throw new ArgumentException("Relative path cannot resolve to the root directory.", nameof(relativePath));
+            throw new ArgumentException(EngineText.Of("diag.runtime.path_is_root"));
         }
 
         string combined = Path.GetFullPath(Path.Combine(_rootFullPath, normalized.Replace('/', Path.DirectorySeparatorChar)));
@@ -80,7 +81,7 @@ public sealed class WritableSaveDirectory : IWritableUserStorage
 
         if (!combined.StartsWith(_rootWithSeparator, pathComparison))
         {
-            throw new UnauthorizedAccessException($"Path '{relativePath}' escapes the sandbox root '{_rootFullPath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.path_escapes_sandbox", relativePath, _rootFullPath));
         }
 
         return combined;
@@ -90,7 +91,7 @@ public sealed class WritableSaveDirectory : IWritableUserStorage
     {
         if (saveNo < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(saveNo), saveNo, "Save slot number must be non-negative.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.save_slot_negative"));
         }
 
         string fileName = $"save{saveNo:00}.sav";
@@ -106,7 +107,7 @@ public sealed class WritableSaveDirectory : IWritableUserStorage
         string sanitized = name.Trim();
         if (sanitized.Contains('/') || sanitized.Contains('\\') || sanitized.Contains(".."))
         {
-            throw new UnauthorizedAccessException($"Invalid dat identifier: '{name}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.invalid_dat_name", name));
         }
 
         string prefix = isCharaVar ? "chara_" : "var_";
@@ -257,8 +258,7 @@ public sealed class WritableSaveDirectory : IWritableUserStorage
         if (!IsExtensionAllowed(relativePath))
         {
             string ext = VfsPathNormalizer.GetExtension(relativePath);
-            throw new UnauthorizedAccessException(
-                $"File extension '{ext}' is not permitted by ValidExtension whitelist for '{relativePath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.extension_not_permitted", ext, relativePath));
         }
     }
 }

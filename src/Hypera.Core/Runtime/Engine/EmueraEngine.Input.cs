@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Rendering;
@@ -89,7 +90,10 @@ public sealed partial class EmueraEngine
         bool mouseExtended = false,
         bool skipWithDefault = false)
     {
-        SystemFlow.NotifyWaitOccurredInScript();
+        if (_evaluations == 0)
+        {
+            SystemFlow.NotifyWaitOccurredInScript();
+        }
 
         // Match EmueraConsole.callEmueraProgram: PrintFlush(false) commits any non-empty pending line
         // whenever execution pauses for WAIT / TWAIT / INPUT* / BINPUT* / ONEINPUT* / TINPUT* / INPUTMOUSEKEY
@@ -130,7 +134,7 @@ public sealed partial class EmueraEngine
             {
                 if (!hasDef)
                 {
-                    throw new InvalidOperationException("BINPUT/ONEBINPUT executed when zero matching active buttons exist in the current generation.");
+                    throw new InvalidOperationException(EngineText.Of("diag.runtime.binput_no_buttons"));
                 }
 
                 if (FastVariables is not null)
@@ -175,6 +179,8 @@ public sealed partial class EmueraEngine
 
             return false;
         }
+
+        RefuseWaitInSynchronousCall();
 
         if (displayTime && timeoutMs is long tMs && !IsSkipDisplay)
         {
@@ -306,7 +312,7 @@ public sealed partial class EmueraEngine
                 ApplyMouseExtendedSlots(response.HitTest, ExtractClickedButtonValue(response));
             }
 
-            if (meta.TargetRegister is int dstIntReg && _callStack.Count > 0 && dstIntReg < _callStack[^1].IntRegisters.Length)
+            if (meta.TargetRegister is int dstIntReg && _callStack.Count > 0 && (uint)dstIntReg < (uint)_callStack[^1].IntRegisters.Length)
             {
                 _callStack[^1].IntRegisters[dstIntReg] = resolvedInt;
             }
@@ -327,7 +333,7 @@ public sealed partial class EmueraEngine
                 WriteResultsSlot(0, string.Empty);
                 ApplyMouseExtendedSlots(response.HitTest, clickedButtonStr);
 
-                if (meta.TargetRegister is int dstExtStrReg && _callStack.Count > 0 && dstExtStrReg < _callStack[^1].StrRegisters.Length)
+                if (meta.TargetRegister is int dstExtStrReg && _callStack.Count > 0 && (uint)dstExtStrReg < (uint)_callStack[^1].StrRegisters.Length)
                 {
                     _callStack[^1].StrRegisters[dstExtStrReg] = string.Empty;
                 }
@@ -370,7 +376,7 @@ public sealed partial class EmueraEngine
 
             WriteResultsSlot(0, resolvedStr);
 
-            if (meta.TargetRegister is int dstStrReg && _callStack.Count > 0 && dstStrReg < _callStack[^1].StrRegisters.Length)
+            if (meta.TargetRegister is int dstStrReg && _callStack.Count > 0 && (uint)dstStrReg < (uint)_callStack[^1].StrRegisters.Length)
             {
                 _callStack[^1].StrRegisters[dstStrReg] = resolvedStr;
             }
@@ -398,7 +404,7 @@ public sealed partial class EmueraEngine
         if (isIntInput)
         {
             WriteResultSlot(targetSlotIndex, defInt);
-            if (targetReg is int dstIntReg && _callStack.Count > 0 && dstIntReg < _callStack[^1].IntRegisters.Length)
+            if (targetReg is int dstIntReg && _callStack.Count > 0 && (uint)dstIntReg < (uint)_callStack[^1].IntRegisters.Length)
             {
                 _callStack[^1].IntRegisters[dstIntReg] = defInt;
             }
@@ -407,7 +413,7 @@ public sealed partial class EmueraEngine
         {
             string normalizedDef = defStr ?? string.Empty;
             WriteResultsSlot(targetSlotIndex, normalizedDef);
-            if (targetReg is int dstStrReg && _callStack.Count > 0 && dstStrReg < _callStack[^1].StrRegisters.Length)
+            if (targetReg is int dstStrReg && _callStack.Count > 0 && (uint)dstStrReg < (uint)_callStack[^1].StrRegisters.Length)
             {
                 _callStack[^1].StrRegisters[dstStrReg] = normalizedDef;
             }

@@ -196,7 +196,10 @@ public sealed partial class ExpressionParser
                     continue;
                 }
 
-                bool omitDefaultAtCallSite = _symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized;
+                // Unoptimised code writes the default in here. A callee that counts its arguments must not get it,
+                // because HPR_ARGCOUNT is the same in every profile.
+                bool omitDefaultAtCallSite = _symbols.Options.OptimizationProfile != BytecodeOptimizationProfile.DebugUnoptimized
+                    || targetFn.CountsArguments;
                 converted[i] = !omitDefaultAtCallSite && param.HasExplicitDefault
                     ? destVar.ValueKind switch
                     {
@@ -323,6 +326,11 @@ public sealed partial class ExpressionParser
                     {
                         va.Variable.IsRegisterPromoted = false;
                     }
+                }
+
+                if (spec.Kind == BuiltinMethodKind.HPR_HASINSTR && resolvedArgs is [ExprNode asked])
+                {
+                    _symbols.ReportAlwaysMissingInstruction(asked, callSpan, ctx.FilePath, ctx.Diagnostics);
                 }
 
                 bool canFold = spec.CanConstantFold

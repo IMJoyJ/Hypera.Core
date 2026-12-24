@@ -72,12 +72,28 @@ public sealed partial class GlyphMeasurer
         float total = 0f;
 
         SKTypeface? activeFallback = null;
+        int previous = 0;
         int runStart = 0;
         int i = 0;
         while (i < text.Length)
         {
             int cpStart = i;
             int codePoint = DecodeCodePoint(text, ref i);
+            int before = previous;
+            previous = codePoint;
+            if (IsHostGlyphLocked(codePoint, entry, style))
+            {
+                if (cpStart > runStart)
+                {
+                    total += MeasureRunSliceLocked(text[runStart..cpStart], entry, activeFallback, style);
+                }
+
+                total += GetHostAdvanceLocked(codePoint, before, entry);
+                activeFallback = null;
+                runStart = i;
+                continue;
+            }
+
             if (IsBoxDrawingOrGeometricSymbol(codePoint))
             {
                 if (cpStart > runStart)

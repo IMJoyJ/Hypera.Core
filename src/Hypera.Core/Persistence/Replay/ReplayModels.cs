@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Configuration;
 using Hypera.Runtime;
 using Hypera.Runtime.Determinism;
@@ -46,6 +47,8 @@ public enum ReplayEventKind : byte
     AsyncTaskCompleted = 0x80,
     HttpResponseChunk = 0x81,
     WebSocketFrame = 0x82,
+    AsyncWaitTimedOut = 0x83,
+    RequestSent = 0x84,
 }
 
 /// <summary>
@@ -214,7 +217,7 @@ public sealed record ReplayFaultSummary
 /// </summary>
 public sealed record ReplayHeader
 {
-    public const ushort CurrentFormatVersion = 1;
+    public const ushort CurrentFormatVersion = 2;
 
     public ushort FormatVersion { get; init; } = CurrentFormatVersion;
     public string EngineProtocolVersion { get; init; } = "4.2.0";
@@ -223,6 +226,12 @@ public sealed record ReplayHeader
     public long GameCode { get; init; }
     public string ModuleFingerprint { get; init; } = string.Empty;
     public string? PackageFingerprint { get; init; }
+    /// <summary>The plugins that were linked, in order; null in a replay of an older Hypera.</summary>
+    public IReadOnlyList<PluginStamp>? Plugins { get; init; }
+
+    /// <summary>What <c>HPR_ENV_*</c> read while recording; null in a replay of an older Hypera.</summary>
+    public HyperaEnvironment? Environment { get; init; }
+
     public long InitialRandomSeed { get; init; }
     public bool UseNewRandom { get; init; }
     public bool StartsFromSnapshot { get; init; }
@@ -419,4 +428,19 @@ public sealed class ReplayFormatException : IOException
     }
 
     public ReplayFailureReason FailureReason { get; }
+
+    /// <summary>
+    /// What to tell the user. A recording is read before there is an engine and its language, so a host names the
+    /// language here; without this the recording of a newer version is described in the default language.
+    /// </summary>
+    public string Describe(string? language) => Describe(FailureReason, Message, language)!;
+
+    /// <inheritdoc cref="Describe(string?)"/>
+    public static string? Describe(ReplayFailureReason reason, string? message, string? language) =>
+        reason is ReplayFailureReason.UnsupportedVersion or ReplayFailureReason.UnknownEventKind
+            ? HyperaLocalizer.Default.Format(
+                "diag.replay_newer_version",
+                language,
+                "This replay was made by a newer Hypera and cannot be played.")
+            : message;
 }

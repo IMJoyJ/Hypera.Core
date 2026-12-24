@@ -48,7 +48,9 @@ public sealed partial class ErbProjectCompiler
             if ((BuiltinMethodCatalog.TryGet(rawName, ignoreFuncCase, _options.SkiaRealNumericProfile, out BuiltinMethodSpec? bm) && bm is not null)
                 || (_symbols.TryGetExtension(rawName, out ExtensionDeclaration extension) && !extension.IsStatement))
             {
-                CompileBareMethodCallStatement(rawName, argSpan[rawName.Length..], line, argCol, lineSpan);
+                // The arguments follow the name in brackets or after a comma, as those of a user function do.
+                ReadOnlySpan<char> arguments = rawArgs.StartsWith(',') ? rawArgs.AsSpan(1) : rawArgs;
+                CompileBareMethodCallStatement(rawName, arguments, line, argCol + argsOffset, lineSpan);
                 return;
             }
 
@@ -65,7 +67,7 @@ public sealed partial class ErbProjectCompiler
                 ushort dstInt = _emitter.AllocateIntReg();
 
                 // A missing TRYCALLF target must leave RESULT:0 alone, so it jumps over the store.
-                int skip = isTry ? _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0)) : -1;
+                int skip = -1;
                 _emitter.EmitDynamicUserCall(
                     new StrLiteralExpr(rawName, lineSpan),
                     lateArgs,
@@ -73,7 +75,8 @@ public sealed partial class ErbProjectCompiler
                     expectsStr: false,
                     isMethodCall: true,
                     isTry: isTry,
-                    isJump: false);
+                    isJump: false,
+                    beforeCall: isTry ? () => skip = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0)) : null);
                 if (isTry)
                 {
                     _module.Emit(Instruction.Simple(OpCode.CatchLeave));
@@ -358,6 +361,13 @@ public sealed partial class ErbProjectCompiler
             }
 
             List<ExprNode?> vals = ParseCommaExprList(line, cleanArg, argCol, lineSpan, minCount: 1, maxCount: int.MaxValue, static _ => VariableValueKind.Int);
+            if (vals.Count == 0)
+            {
+                // Such as a lone '=', which holds no value. It has been reported.
+                _module.Emit(Instruction.Simple(OpCode.ReturnVoid));
+                return;
+            }
+
             var mark = _emitter.MarkTempRegs();
 
             bool allTailConstant = true;

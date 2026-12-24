@@ -45,6 +45,13 @@ public sealed partial class ErhCompiler
             }
             else if (kw.Equals("REF", cmp))
             {
+                // A reference is bound by a call, so outside a function nothing could ever give it a variable.
+                if (!isPrivate)
+                {
+                    diagnostics.ReportError("ERA1509", "'REF' is only valid on function-private #DIM/#DIMS variables.", kwTok.Span, line.FilePath, line.RawLineText, ["REF"], "diag.erh.ERA1509");
+                    return null;
+                }
+
                 if (isRef) { ReportDup(kw, kwTok.Span); return null; }
                 if ((staticExplicit && !isDynamic) || isCharaData || isGlobal || isSavedata || isConst)
                 {
@@ -586,6 +593,8 @@ public sealed partial class ErhCompiler
 
         return new ResolvedVariable
         {
+            DeclaredAt = lineSpan,
+            DeclaredIn = line.FilePath,
             Name = varName,
             OwnerFunctionName = isPrivate ? ownerFunction?.Name : null,
             SlotId = -1,

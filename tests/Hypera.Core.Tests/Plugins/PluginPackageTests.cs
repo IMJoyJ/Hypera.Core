@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
@@ -26,6 +26,8 @@ public sealed class PluginPackageTests : IDisposable
     [InlineData("""{"schema":1,"id":"a","version":"1.0","engine":"6.0"}""", "HPX1006", "version")]
     [InlineData("""{"schema":1,"id":"a","version":"1.0.0","engine":"6"}""", "HPX1007", "engine")]
     [InlineData("""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","name":""}""", "HPX1008", "name")]
+    [InlineData("""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","name":"\u202eabc"}""", "HPX1008", "name")]
+    [InlineData("""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","author":"a\u200bb"}""", "HPX1008", "author")]
     [InlineData("""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","priority":1.5}""", "HPX1003", "priority")]
     [InlineData("""{"schema":1,"id":"a","id":"b","version":"1.0.0","engine":"6.0"}""", "HPX1010", "id")]
     [InlineData("""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","instructions":[{"name":"1X","handler":"H"}]}""", "HPX1011", "instructions[0].name")]
@@ -43,6 +45,68 @@ public sealed class PluginPackageTests : IDisposable
         Diagnostic problem = Assert.Single(problems, p => p.Code == code);
         Assert.Contains(field, problem.Message);
         AssertLocalized(problem);
+    }
+
+    [Theory]
+    [InlineData("name", "Safe plugin \u202Exph.0.0.1 liva")]
+    [InlineData("name", "\u200B\u200B")]
+    [InlineData("name", "two\\nlines")]
+    [InlineData("name", "\u3164")]
+    [InlineData("name", "\uFE0F")]
+    [InlineData("author", "\u2028\u2028x")]
+    [InlineData("author", "a\u2066b\u2069")]
+    public void Manifest_RefusesNamesThatHideOrTurnText(string field, string value)
+    {
+        string json = $$"""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","{{field}}":"{{value}}"}""";
+
+        Assert.False(PluginManifest.TryParse(Encoding.UTF8.GetBytes(json), "p", out _, out ImmutableArray<Diagnostic> problems));
+
+        Diagnostic problem = Assert.Single(problems);
+        Assert.Equal("HPX1008", problem.Code);
+        Assert.Contains(field, problem.Message);
+        AssertLocalized(problem);
+    }
+
+    [Fact]
+    public void Manifest_TrimsNamesAndCountsAtMostEightyCharacters()
+    {
+        static string Json(string name) => $$"""{"schema":1,"id":"a","version":"1.0.0","engine":"6.0","name":"{{name}}"}""";
+        string eighty = new('灯', 78);
+
+        Assert.True(PluginManifest.TryParse(Encoding.UTF8.GetBytes(Json($"  {eighty}葛\uDB40\uDD00  ")), null, out PluginManifest? manifest, out _));
+        Assert.Equal(eighty + "葛\U000E0100", manifest.Name);
+        Assert.False(PluginManifest.TryParse(Encoding.UTF8.GetBytes(Json(new string('W', 81))), null, out _, out var problems));
+        Assert.Equal("HPX1008", Assert.Single(problems).Code);
+    }
+
+    [Fact]
+    public void Open_AbsurdTextSizeInASource_DoesNotThrow()
+    {
+        string folder = Plugin(_dir.Root, "p", Manifest("a"), "@FADE_MAIN(ARG, ARG:1)\nLOCALS = %\"x\" * 4096 * 4096 * 64%\n");
+
+        Assert.Equal("a", PluginPackage.Open(folder).Id);
+    }
+
+    [Fact]
+    public void Open_GlobalRefBeforeTheFirstFunction_IsAProblemOnThatLine()
+    {
+        PluginLoadResult result = PluginPackage.Open(Plugin(_dir.Root, "p", Manifest("a"), Script.Replace("@FADE_MAIN", "#DIMS REF P3, ,\n@FADE_MAIN") + "P3:3 += 58\n"));
+
+        Assert.Null(result.Package);
+        Diagnostic problem = Assert.Single(result.Problems, p => p.Code == "ERA1509");
+        Assert.Equal(1, problem.Span.StartLine);
+    }
+
+    [Fact]
+    public void Open_ListsOnlySoManyProblems_AndSaysHowManyMore()
+    {
+        string script = Script + string.Concat(Enumerable.Range(0, 2000).Select(i => $"@F{i}\nX = NOSUCH{i}\n"));
+
+        ImmutableArray<Diagnostic> problems = PluginPackage.Open(Plugin(_dir.Root, "p", Manifest("a"), script)).Problems;
+
+        Assert.Equal(101, problems.Length);
+        Assert.Equal("HPX1106", problems[^1].Code);
+        AssertLocalized(problems[^1]);
     }
 
     [Fact]

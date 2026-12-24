@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
@@ -546,7 +547,7 @@ public sealed partial class CharacterStore
             return s;
         }
 
-        throw new KeyNotFoundException($"Slot ID {slotId} is not a registered character variable.");
+        throw new KeyNotFoundException(EngineText.Of("diag.runtime.not_character_slot", slotId));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -555,7 +556,7 @@ public sealed partial class CharacterStore
         CharacterSlotSchema s = GetSchemaOrThrow(slotId);
         if (s.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Character variable '{s.Name}' is not a numeric variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_numeric_variable", s.Name));
         }
 
         return s;
@@ -567,7 +568,7 @@ public sealed partial class CharacterStore
         CharacterSlotSchema s = GetSchemaOrThrow(slotId);
         if (s.ValueKind != VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Character variable '{s.Name}' is not a string variable.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.not_string_variable", s.Name));
         }
 
         return s;
@@ -578,10 +579,7 @@ public sealed partial class CharacterStore
     {
         if ((uint)characterIndex >= (uint)_characters.Count)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(characterIndex),
-                characterIndex,
-                $"Character index {characterIndex} is out of bounds [0..{_characters.Count}).");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.character_index", characterIndex, _characters.Count));
         }
     }
 
@@ -589,12 +587,12 @@ public sealed partial class CharacterStore
     {
         if (start < 0 || end < 0 || start > _characters.Count || end > _characters.Count || (start >= _characters.Count && _characters.Count > 0 && start != end))
         {
-            throw new ArgumentOutOfRangeException(nameof(start), $"Character range [{start}..{end}) is outside [0..{_characters.Count}).");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.character_range", start, end, _characters.Count));
         }
     }
 
     private static void ThrowSubIndexOutOfRange(CharacterSlotSchema schema, long badIndex) =>
-        throw new IndexOutOfRangeException($"Sub-index {badIndex} is out of bounds for character variable '{schema.Name}'.");
+        throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.character_sub_index", badIndex, schema.Name));
 
     private void EnsureSlotLookupCapacity(int slotId)
     {

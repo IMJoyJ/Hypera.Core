@@ -70,15 +70,55 @@ internal static class BindingProblems
                 [name, owner, written, offered, writer],
                 "diag.HPX2006.Plugin");
 
-    public static Diagnostic DecidedEarlier(DiagnosticSeverity severity, string name, string plugin, string owner) =>
+    /// <param name="off">What has to be switched off: the owner, then those that would get the instruction next.</param>
+    public static Diagnostic DecidedEarlier(DiagnosticSeverity severity, string name, string plugin, string[] off) =>
+        off.Length == 1
+            ? PluginProblems.Create(
+                "HPX2007",
+                severity,
+                "'{1}' also offers '{0}', but '{2}' got it together with another of its instructions. To use '{1}', switch '{2}' off.",
+                [name, plugin, off[0]])
+            : PluginProblems.Create(
+                "HPX2007",
+                severity,
+                "'{1}' also offers '{0}', but '{2}' got it together with another of its instructions. With '{2}' switched off, '{3}' would get it. To use '{1}', switch off {4}.",
+                [name, plugin, off[0], off[1], string.Join(", ", off.Select(static id => "'" + id + "'"))],
+                "diag.HPX2007.Next");
+
+    public static Diagnostic DecidedForGood(
+        DiagnosticSeverity severity, string name, string plugin, string owner, bool movingHelps) =>
+        movingHelps
+            ? PluginProblems.Create(
+                "HPX2007",
+                severity,
+                "'{1}' also offers '{0}', but '{2}' got it together with another of its instructions. To use '{1}', move it before '{2}'.",
+                [name, plugin, owner],
+                "diag.HPX2007.Move")
+            : PluginProblems.Create(
+                "HPX2007",
+                severity,
+                "'{1}' also offers '{0}', but '{2}' got it together with another of its instructions. Switching '{2}' off does not give it to '{1}'.",
+                [name, plugin, owner],
+                "diag.HPX2007.Stays");
+
+    /// <summary>For a report with so many of these that the advice was not worked out.</summary>
+    public static Diagnostic DecidedUnexplored(DiagnosticSeverity severity, string name, string plugin, string owner) =>
         PluginProblems.Create(
             "HPX2007",
             severity,
-            "'{1}' also offers '{0}', but '{2}' got it together with another of its instructions. To use '{1}', switch '{2}' off.",
-            [name, plugin, owner]);
+            "'{1}' also offers '{0}', but '{2}' got it together with another of its instructions.",
+            [name, plugin, owner],
+            "diag.HPX2007.Short");
 
     public static Diagnostic CannotRunHere(DiagnosticSeverity severity, string name, string plugin) =>
         PluginProblems.Create("HPX2008", severity, "'{1}' offers '{0}', but it cannot be used with this game.", [name, plugin]);
+
+    public static Diagnostic AlreadyServed(DiagnosticSeverity severity, string name, string plugin, string owner) =>
+        PluginProblems.Create(
+            "HPX2010",
+            severity,
+            "'{1}' is not used for '{0}', because '{2}' comes earlier and already serves it. Move '{1}' before '{2}' or switch '{2}' off to change that.",
+            [name, plugin, owner]);
 
     public static Diagnostic Self(DiagnosticSeverity severity, string name, string plugin) =>
         PluginProblems.Create("HPX2009", severity, "'{1}' cannot run '{0}' for itself.", [name, plugin]);

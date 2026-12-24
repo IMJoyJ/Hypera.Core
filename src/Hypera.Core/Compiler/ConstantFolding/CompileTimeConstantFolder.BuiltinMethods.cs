@@ -296,6 +296,11 @@ public sealed partial class CompileTimeConstantFolder
                 case BuiltinMethodKind.TOSTR when foldedArgs.Length is 1 or 2 && foldedArgs[0] is IntLiteralExpr n:
                 {
                     string fmt = foldedArgs.Length == 2 && foldedArgs[1] is StrLiteralExpr fs ? fs.Value : string.Empty;
+                    if (IsHugeFormat(fmt))
+                    {
+                        return ConstantFoldResult.Fail(span, TextTooLong);
+                    }
+
                     string result = string.IsNullOrEmpty(fmt)
                         ? n.Value.ToString(CultureInfo.InvariantCulture)
                         : n.Value.ToString(fmt, CultureInfo.InvariantCulture);
@@ -305,6 +310,11 @@ public sealed partial class CompileTimeConstantFolder
                 case BuiltinMethodKind.TOSTR when foldedArgs.Length is 1 or 2 && foldedArgs[0] is RealLiteralExpr rn:
                 {
                     string fmt = foldedArgs.Length == 2 && foldedArgs[1] is StrLiteralExpr fs ? fs.Value : string.Empty;
+                    if (IsHugeFormat(fmt))
+                    {
+                        return ConstantFoldResult.Fail(span, TextTooLong);
+                    }
+
                     string result = string.IsNullOrEmpty(fmt)
                         ? rn.Value.ToString(CultureInfo.InvariantCulture)
                         : rn.Value.ToString(fmt, CultureInfo.InvariantCulture);
@@ -370,6 +380,13 @@ public sealed partial class CompileTimeConstantFolder
                     if (mode == 1)
                     {
                         return ConstantFoldResult.Fail(span, "REPLACE mode 1 with array argument cannot be folded without a constant array");
+                    }
+
+                    // A replacement can repeat the whole text, so both lengths count.
+                    if ((long)(src.Value.Length + 1) * (replacement.Value.Length + 1) > CompileLimits.MaxFoldedStringLength
+                        || (src.Value.Length > 256 && replacement.Value.Contains('$')))
+                    {
+                        return ConstantFoldResult.Fail(span, TextTooLong);
                     }
 
                     return ConstantFoldResult.FromLiteral(new StrLiteralExpr(
@@ -555,6 +572,22 @@ public sealed partial class CompileTimeConstantFolder
         {
             return ConstantFoldResult.Fail(span, $"compile-time evaluation of '{kind}' failed: {ex.Message}");
         }
+    }
+
+    // "D999999999" asks for a text of a gigabyte.
+    private static bool IsHugeFormat(string format)
+    {
+        int digits = 0;
+        foreach (char c in format)
+        {
+            digits = char.IsAsciiDigit(c) ? digits + 1 : 0;
+            if (digits > 4)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private ConstantFoldResult? RefuseGameMethod(BuiltinMethodKind kind, ImmutableArray<ExprNode?> args, SourceSpan span)

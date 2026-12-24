@@ -195,8 +195,46 @@ public sealed partial class ExpressionParser
             onUserFunctionReferenced,
             expectedValueKind,
             onMissingFunction ?? MissingFunctionHandler);
-        return ParseTernary(ref ctx);
+        return Nesting.IsOutermost ? ParseWholeExpression(ref ctx) : ParseTernary(ref ctx);
     }
+
+    /// <summary>Where the limits of one expression are reported, once for the whole of it.</summary>
+    private ExprNode ParseWholeExpression(ref ParseContext ctx)
+    {
+        SourceSpan start = ctx.Stream.Current.Span;
+        try
+        {
+            ExprNode expression = ParseTernary(ref ctx);
+            if (expression.Height <= CompileLimits.MaxTreeHeight)
+            {
+                return expression;
+            }
+
+            ctx.Diagnostics.ReportError("ERA1126", "This expression is too complex; split it over several lines.", start, ctx.FilePath);
+        }
+        catch (LineLimitException limit)
+        {
+            ErbLexer.ReportLineLimit(limit, ctx.Stream.Current.Span, ctx.FilePath, ctx.Diagnostics);
+            ctx.Stream.SkipToEnd();
+        }
+        finally
+        {
+            Nesting.Reset();
+        }
+
+        return ctx.ExpectedValueKind == VariableValueKind.Str
+            ? new StrLiteralExpr(string.Empty, start)
+            : new IntLiteralExpr(0, start);
+    }
+
+    internal static void ReportNestingTooDeep(DiagnosticBag diagnostics, SourceSpan span, string? filePath) =>
+        diagnostics.ReportError(
+            "ERA1125",
+            $"Parentheses, calls, operators or FORM strings are nested more than {CompileLimits.MaxNesting} deep.",
+            span,
+            filePath,
+            null,
+            [CompileLimits.MaxNesting.ToString()]);
 
     public ImmutableArray<ExprNode?> ParseArgumentList(
         TokenStream stream,
@@ -354,6 +392,7 @@ public sealed partial class ExpressionParser
         bool requireWritable = true,
         Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
     {
+        int errorsBefore = diagnostics.ErrorCount;
         ExprNode expr = ParseExpression(
             stream, activeFunction, filePath, diagnostics, stopAtComma: true, stopAtAssign: true, onUserFunctionReferenced: onUserFunctionReferenced);
         VariableAccessExpr? varExpr = expr switch
@@ -366,6 +405,12 @@ public sealed partial class ExpressionParser
         };
         if (varExpr is null)
         {
+            // An unreadable name has been reported; that it is not a variable would be said twice.
+            if (diagnostics.ErrorCount > errorsBefore)
+            {
+                return null;
+            }
+
             diagnostics.ReportError("ERA1410", "Expected a variable reference.", expr.Span, filePath);
             return null;
         }
@@ -507,7 +552,8 @@ public sealed partial class ExpressionParser
     private static SourceSpan MergeSpan(SourceSpan a, SourceSpan b) =>
         new(a.FileId, a.StartLine, a.StartColumn, b.EndLine, Math.Max(a.EndColumn, b.EndColumn));
 
-    private readonly record struct ParseContext(
+    /// <summary>A class, so that the recursive parsing functions pass one reference and their frames stay small.</summary>
+    private sealed record ParseContext(
         TokenStream Stream,
         UserFunctionSymbol? ActiveFunction,
         string? FilePath,

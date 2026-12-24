@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
@@ -139,6 +140,8 @@ public sealed partial class EmueraEngine
     /// </summary>
     public bool TryEvaluateDebugExpression(string expression, out string formattedResult)
     {
+        using var language = EngineText.Use(Language, Module);
+        using EvaluationScope evaluation = Evaluating();
         formattedResult = string.Empty;
         if (string.IsNullOrWhiteSpace(expression))
         {
@@ -169,7 +172,7 @@ public sealed partial class EmueraEngine
             }
             catch (Exception ex)
             {
-                formattedResult = $"Error: {ex.Message}";
+                formattedResult = EngineText.Of("diag.runtime.eval_error", ex.Message);
                 return false;
             }
         }
@@ -195,7 +198,7 @@ public sealed partial class EmueraEngine
             }
             catch (Exception ex)
             {
-                formattedResult = $"Error: {ex.Message}";
+                formattedResult = EngineText.Of("diag.runtime.eval_error", ex.Message);
                 return false;
             }
         }
@@ -206,7 +209,7 @@ public sealed partial class EmueraEngine
             formattedResult = intVal.ToString(CultureInfo.InvariantCulture);
             return true;
         }
-        catch (Exception intEx)
+        catch (Exception intEx) when (!EvaluationRefusedException.Is(intEx))
         {
             try
             {
@@ -216,9 +219,14 @@ public sealed partial class EmueraEngine
             }
             catch
             {
-                formattedResult = $"Error: {intEx.Message}";
+                formattedResult = EngineText.Of("diag.runtime.eval_error", intEx.Message);
                 return false;
             }
+        }
+        catch (Exception refused)
+        {
+            formattedResult = EngineText.Of("diag.runtime.eval_error", refused.Message);
+            return false;
         }
     }
 
@@ -374,7 +382,7 @@ public sealed partial class EmueraEngine
     // Method Function Lookup & Dynamic Invocation (EXISTMETH / GETMETH / GETMETHS)
     // -------------------------------------------------------------------------
 
-    internal bool TryGetMethodFunction(string name, out FunctionDescriptor? descriptor)
+    internal bool TryGetMethodFunction(string name, Plugins.PluginUnit? asker, out FunctionDescriptor? descriptor)
     {
         descriptor = null;
         if (string.IsNullOrWhiteSpace(name))
@@ -382,7 +390,7 @@ public sealed partial class EmueraEngine
             return false;
         }
 
-        if (_functionsByName.TryGetValue(name.Trim(), out int fnId) &&
+        if (TryFindFunction(asker, name.Trim(), out int fnId) &&
             (uint)fnId < (uint)Module.Functions.Length &&
             Module.Functions[fnId].IsMethodFunction)
         {

@@ -15,17 +15,18 @@ public sealed partial class VirtualConsoleBuffer
         _visualMutationVersion++;
     }
 
-    public void RemoveBackgroundImage(string spriteName)
+    public void RemoveBackgroundImage(string spriteName) => TryRemoveBackgroundImage(spriteName);
+
+    internal bool TryRemoveBackgroundImage(string spriteName)
     {
-        if (string.IsNullOrWhiteSpace(spriteName))
+        if (string.IsNullOrWhiteSpace(spriteName) ||
+            _backgroundImages.RemoveAll(bg => bg.SpriteName.Equals(spriteName.Trim(), StringComparison.OrdinalIgnoreCase)) == 0)
         {
-            return;
+            return false;
         }
 
-        if (_backgroundImages.RemoveAll(bg => bg.SpriteName.Equals(spriteName.Trim(), StringComparison.OrdinalIgnoreCase)) > 0)
-        {
-            _visualMutationVersion++;
-        }
+        _visualMutationVersion++;
+        return true;
     }
 
     public void ClearBackgroundImages()

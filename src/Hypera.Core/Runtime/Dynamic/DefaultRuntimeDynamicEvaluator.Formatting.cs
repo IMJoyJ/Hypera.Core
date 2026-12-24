@@ -219,6 +219,20 @@ public sealed partial class DefaultRuntimeDynamicEvaluator
         string varName,
         string? explicitFuncScope)
     {
+        string name = ComposeLookupName(store, activeFrame, varName, explicitFuncScope);
+
+        // A name that was composed from the running function is that function's own.
+        bool ofRunningFunction = activeFrame is not null && explicitFuncScope is null
+            && !varName.Contains('@', StringComparison.Ordinal) && name != varName;
+        return ofRunningFunction ? name : store.ScopedName(activeFrame?.Owner, name);
+    }
+
+    private static string ComposeLookupName(
+        VariableStore store,
+        CallFrame? activeFrame,
+        string varName,
+        string? explicitFuncScope)
+    {
         if (explicitFuncScope is not null)
         {
             return explicitFuncScope.Length > 0 ? $"{varName}@{explicitFuncScope}" : $"{varName}@";

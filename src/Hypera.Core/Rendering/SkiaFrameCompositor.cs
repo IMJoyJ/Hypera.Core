@@ -83,6 +83,7 @@ public sealed class SkiaFrameCompositor : IDisposable
 
     /// <summary>
     /// Renders a lightweight <see cref="DisplaySnapshot"/> (used by thin desktop hosts and CLI headless dumps).
+    /// Draws a black frame when the measurer is disposed, as that of an ended engine is.
     /// </summary>
     public void RenderSnapshot(SKCanvas canvas, int screenWidth, int screenHeight, DisplaySnapshot snapshot)
     {
@@ -102,13 +103,25 @@ public sealed class SkiaFrameCompositor : IDisposable
             return;
         }
 
-        _filterPipeline.RenderWithFilter(
-            canvas,
-            box,
-            snapshot.Viewport.LogicalWidth,
-            snapshot.Viewport.LogicalHeight,
-            elapsedAnimationMs: 0L,
-            drawLogicalScene: target => RenderSnapshotLogicalContent(target, snapshot));
+        if (!_glyphMeasurer.TryBeginFrame())
+        {
+            return;
+        }
+
+        try
+        {
+            _filterPipeline.RenderWithFilter(
+                canvas,
+                box,
+                snapshot.Viewport.LogicalWidth,
+                snapshot.Viewport.LogicalHeight,
+                elapsedAnimationMs: 0L,
+                drawLogicalScene: target => RenderSnapshotLogicalContent(target, snapshot));
+        }
+        finally
+        {
+            _glyphMeasurer.EndFrame();
+        }
     }
 
     private void RenderSnapshotLogicalContent(SKCanvas canvas, DisplaySnapshot snapshot)
@@ -175,13 +188,26 @@ public sealed class SkiaFrameCompositor : IDisposable
             return;
         }
 
-        _filterPipeline.RenderWithFilter(
-            canvas,
-            box,
-            scene.Viewport.LogicalWidth,
-            scene.Viewport.LogicalHeight,
-            scene.ElapsedAnimationMs,
-            drawLogicalScene: target => RenderSceneLogicalContent(target, scene, graphics, sprites));
+        // The engine disposes its measurer before its surfaces and sprites, which this frame reads.
+        if (!_glyphMeasurer.TryBeginFrame())
+        {
+            return;
+        }
+
+        try
+        {
+            _filterPipeline.RenderWithFilter(
+                canvas,
+                box,
+                scene.Viewport.LogicalWidth,
+                scene.Viewport.LogicalHeight,
+                scene.ElapsedAnimationMs,
+                drawLogicalScene: target => RenderSceneLogicalContent(target, scene, graphics, sprites));
+        }
+        finally
+        {
+            _glyphMeasurer.EndFrame();
+        }
     }
 
     private void RenderSceneLogicalContent(

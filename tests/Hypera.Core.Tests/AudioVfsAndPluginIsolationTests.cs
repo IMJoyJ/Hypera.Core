@@ -27,7 +27,7 @@ public sealed class AudioVfsAndPluginIsolationTests
         audio.PlaySoundEffect(9, "sound/se9.ogg", volume: -20, loop: true);
 
         AudioChannelSnapshot ch0 = audio.GetSoundEffectChannel(0);
-        Assert.True(ch0.IsPlaying);
+        Assert.False(ch0.IsPlaying);
         Assert.Equal("sound/se0.wav", ch0.VirtualPath);
         Assert.Equal(100, ch0.Volume);
         Assert.False(ch0.IsLooping);
@@ -45,7 +45,7 @@ public sealed class AudioVfsAndPluginIsolationTests
         Assert.True(bgm.IsLooping);
 
         audio.StopSoundEffect(0);
-        Assert.False(audio.GetSoundEffectChannel(0).IsPlaying);
+        Assert.Null(audio.GetSoundEffectChannel(0).VirtualPath);
         Assert.True(audio.GetSoundEffectChannel(9).IsPlaying);
 
         audio.StopAllSoundEffects();

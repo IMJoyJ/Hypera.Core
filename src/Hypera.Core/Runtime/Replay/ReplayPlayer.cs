@@ -16,6 +16,9 @@ public sealed class ReplayPlayer : IDisposable
 {
     private readonly ReplayTape _tape;
     private readonly ReplayPlaybackOptions _options;
+    private readonly Stack<(int Turn, Action Exchange)> _saveFileWrites = new();
+    private readonly Stack<(int Turn, Action Exchange)> _saveFileUndone = new();
+    private int _saveFileTurn;
     private readonly ReplayingBoundary _replayingBoundary;
     private readonly int _totalInputCount;
     private readonly bool _canSeekWithKeyframes;
@@ -23,9 +26,11 @@ public sealed class ReplayPlayer : IDisposable
     private EmueraEngine _engine;
     private INondeterministicBoundary _originalBoundary;
     private int _originalMaxUndoSteps;
+    private HyperaEnvironment _originalEnvironment;
     private int _eventCursor;
     private int _currentInputIndex;
     private bool _initialized;
+    private bool _otherPlugins;
     private bool _detached;
     private bool _disposed;
     private ReplayDivergence? _pendingBoundaryDivergence;
@@ -54,6 +59,7 @@ public sealed class ReplayPlayer : IDisposable
         _canSeekWithKeyframes = !tape.Header.UseNewRandom || tape.Header.IncludesNewRandomDraws;
 
         _originalBoundary = engine.Boundary;
+        _originalEnvironment = engine.HostEnvironment;
         _originalMaxUndoSteps = engine.MaxUndoSteps;
         _replayingBoundary = new ReplayingBoundary(this, tape.Header.InitialRandomSeed, tape.Header.IncludesNewRandomDraws);
     }
@@ -64,6 +70,12 @@ public sealed class ReplayPlayer : IDisposable
     public int CurrentInputIndex => _currentInputIndex;
     public int TotalInputCount => _totalInputCount;
     public bool IsInitialized => _initialized;
+
+    /// <summary>
+    /// False once it is known that other plugins than the recorded ones play the tape: they leave another state
+    /// behind, so no digest is compared then.
+    /// </summary>
+    public bool ComparesDigests => !_otherPlugins;
     public bool IsDetached => _detached;
     public bool IsAtEnd => _currentInputIndex >= _totalInputCount && _eventCursor >= _tape.Events.Count;
     public ReplayDivergence? LastDivergence { get; private set; }
@@ -87,33 +99,54 @@ public sealed class ReplayPlayer : IDisposable
     /// </summary>
     public ReplayStepResult Initialize(Func<long, INondeterministicBoundary, EmueraEngine>? cleanEngineFactory = null)
     {
+        using var language = EngineText.Use(_engine.Language, _engine.Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_detached)
         {
-            throw new InvalidOperationException("Cannot initialize a detached ReplayPlayer.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.replay_init_detached"));
         }
 
-        string actualFingerprint = _engine.ComputeModuleFingerprint();
-        if (!_options.AllowFingerprintMismatch &&
-            !string.IsNullOrWhiteSpace(_tape.Header.ModuleFingerprint) &&
-            !string.Equals(actualFingerprint, _tape.Header.ModuleFingerprint, StringComparison.OrdinalIgnoreCase))
+        ReplayDivergence? refused = SelectEngine(cleanEngineFactory);
+        return refused is null
+            ? Start()
+            : new ReplayStepResult(false, false, 0, _totalInputCount, 0, _engine.Status, refused);
+    }
+
+    /// <summary>
+    /// Settles which engine plays the tape and whether it may, without running or restoring anything.
+    /// </summary>
+    private ReplayDivergence? SelectEngine(Func<long, INondeterministicBoundary, EmueraEngine>? cleanEngineFactory)
+    {
+        // The engine given is checked before the factory is asked, so that a refused replay leaves the host as it was.
+        ReplayDivergence? refused = CheckEngine();
+        if (refused is null && _tape.InitialSnapshotBytes.Length == 0 && cleanEngineFactory is not null)
         {
-            var div = new ReplayDivergence(
-                ReplayDivergenceKind.FingerprintMismatch,
-                EventIndex: 0,
-                InputIndex: 0,
-                Message: $"Replay module fingerprint mismatch: tape expects '{_tape.Header.ModuleFingerprint}', loaded engine has '{actualFingerprint}'.",
-                Expected: _tape.Header.ModuleFingerprint,
-                Actual: actualFingerprint);
-            LastDivergence = div;
-            return new ReplayStepResult(false, false, 0, _totalInputCount, 0, _engine.Status, div);
+            RestoreOriginalEngineSettings();
+            _engine = cleanEngineFactory(_tape.Header.InitialRandomSeed, _replayingBoundary);
+            _originalBoundary = SystemNondeterministicBoundary.Default;
+            _originalEnvironment = _engine.HostEnvironment;
+            _originalMaxUndoSteps = _engine.MaxUndoSteps;
+            refused = CheckEngine();
         }
 
+        if (refused is not null)
+        {
+            LastDivergence = refused;
+        }
+
+        return refused;
+    }
+
+    /// <summary>Puts the engine that <see cref="SelectEngine"/> settled on at the start of the tape.</summary>
+    private ReplayStepResult Start()
+    {
         _eventCursor = 0;
         _currentInputIndex = 0;
         _pendingBoundaryDivergence = null;
         LastDivergence = null;
 
+        SeekSaveFiles(int.MinValue);
+        BeginSaveFileTurn(-1);
         AttachBoundaryToEngine(_engine);
 
         if (_tape.InitialSnapshotBytes.Length > 0)
@@ -133,18 +166,6 @@ public sealed class ReplayPlayer : IDisposable
                     DescribeInitialSnapshotFailure(restore));
                 LastDivergence = div;
                 return new ReplayStepResult(false, false, 0, _totalInputCount, 0, _engine.Status, div);
-            }
-        }
-        else if (cleanEngineFactory is not null)
-        {
-            RestoreOriginalEngineSettings();
-            _engine = cleanEngineFactory(_tape.Header.InitialRandomSeed, _replayingBoundary);
-            _originalBoundary = SystemNondeterministicBoundary.Default;
-            _originalMaxUndoSteps = _engine.MaxUndoSteps;
-            AttachBoundaryToEngine(_engine);
-            if (_engine.IsAtCleanInitialState)
-            {
-                _engine.StartSystemFlow();
             }
         }
         else if (_engine.IsAtCleanInitialState)
@@ -180,6 +201,44 @@ public sealed class ReplayPlayer : IDisposable
         return AdvanceUntilInputOrStop();
     }
 
+    /// <summary>Why the current engine cannot play the tape: it runs another game or other plugins.</summary>
+    private ReplayDivergence? CheckEngine()
+    {
+        string actualFingerprint = _engine.ComputeModuleFingerprint();
+        // A tape of the format before has the fingerprint of an older bytecode format: its digests tell instead.
+        if (!_options.AllowFingerprintMismatch &&
+            _tape.Header.FormatVersion >= ReplayHeader.CurrentFormatVersion &&
+            !string.IsNullOrWhiteSpace(_tape.Header.ModuleFingerprint) &&
+            !string.Equals(actualFingerprint, _tape.Header.ModuleFingerprint, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ReplayDivergence(
+                ReplayDivergenceKind.FingerprintMismatch,
+                EventIndex: 0,
+                InputIndex: 0,
+                Message: EngineText.Of("diag.replay_other_game"),
+                Expected: _tape.Header.ModuleFingerprint,
+                Actual: actualFingerprint);
+        }
+
+        string? difference = _tape.Header.Plugins is { } recorded
+            ? PluginStamp.DescribeDifference(recorded, PluginStamp.Of(_engine.Module))
+            : null;
+        _otherPlugins = difference is not null && _options.AllowPluginMismatch;
+        if (difference is not null && !_options.AllowPluginMismatch)
+        {
+            return new ReplayDivergence(
+                ReplayDivergenceKind.PluginMismatch,
+                EventIndex: 0,
+                InputIndex: 0,
+                Message: EngineText.Of("diag.replay_plugin_mismatch", difference));
+        }
+
+        return null;
+    }
+
+    private string DescribeBehaviourChange() =>
+        EngineText.Of("diag.replay_behaves_differently", _tape.Header.EngineProtocolVersion, _currentInputIndex);
+
     private string DescribeInitialSnapshotFailure(SaveStateRestoreResult restore)
     {
         // The .hss header is the magic followed by the format version.
@@ -187,10 +246,7 @@ public sealed class ReplayPlayer : IDisposable
         bool older = restore.FailureReason == SaveStateRestoreFailureReason.UnsupportedFormatVersion &&
             BinaryPrimitives.ReadUInt16LittleEndian(snapshot[4..]) < SaveStateMetadata.CurrentFormatVersion;
         return older
-            ? HyperaLocalizer.Default.Format(
-                "diag.replay_older_start_state",
-                cultureCode: null,
-                "This replay starts from a saved state made by an older Hypera, so it cannot be played.")
+            ? EngineText.Of("diag.replay_older_start_state")
             : $"Failed to restore replay initial snapshot: {restore.ErrorMessage}";
     }
 
@@ -200,10 +256,11 @@ public sealed class ReplayPlayer : IDisposable
     /// </summary>
     public ReplayStepResult StepNextInput()
     {
+        using var language = EngineText.Use(_engine.Language, _engine.Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_detached)
         {
-            throw new InvalidOperationException("ReplayPlayer has been detached for live play.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.replay_detached"));
         }
 
         if (!_initialized)
@@ -282,6 +339,7 @@ public sealed class ReplayPlayer : IDisposable
         _eventCursor++;
         InputResponse response = nextEv.ToInputResponse(liveReq.GenerationId);
         _engine.SubmitInput(response);
+        BeginSaveFileTurn(_currentInputIndex);
         _currentInputIndex++;
 
         return AdvanceUntilInputOrStop();
@@ -294,6 +352,7 @@ public sealed class ReplayPlayer : IDisposable
         Func<long, INondeterministicBoundary, EmueraEngine>? cleanEngineFactory = null,
         CancellationToken cancellationToken = default)
     {
+        using var language = EngineText.Use(_engine.Language, _engine.Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         if (!_initialized)
@@ -330,13 +389,13 @@ public sealed class ReplayPlayer : IDisposable
         bool finalDigestMatched = string.IsNullOrWhiteSpace(_tape.Header.FinalStateDigest) ||
             string.Equals(actualFinalDigest, _tape.Header.FinalStateDigest, StringComparison.OrdinalIgnoreCase);
 
-        if (_options.VerifyFinalStateDigest && !finalDigestMatched && !faultReproduced)
+        if (_options.VerifyFinalStateDigest && ComparesDigests && !finalDigestMatched && !faultReproduced)
         {
             var div = new ReplayDivergence(
                 ReplayDivergenceKind.FinalDigestMismatch,
                 _eventCursor,
                 _currentInputIndex,
-                $"Final state digest mismatch: tape expected '{_tape.Header.FinalStateDigest}', actual '{actualFinalDigest}'.",
+                DescribeBehaviourChange(),
                 Expected: _tape.Header.FinalStateDigest,
                 Actual: actualFinalDigest);
             LastDivergence = div;
@@ -355,10 +414,11 @@ public sealed class ReplayPlayer : IDisposable
         Func<long, INondeterministicBoundary, EmueraEngine>? cleanEngineFactory = null,
         CancellationToken cancellationToken = default)
     {
+        using var language = EngineText.Use(_engine.Language, _engine.Module);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_detached)
         {
-            throw new InvalidOperationException("Cannot seek a detached ReplayPlayer.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.replay_seek_detached"));
         }
 
         int clampedTarget = Math.Clamp(targetInputIndex, 0, _totalInputCount);
@@ -368,10 +428,17 @@ public sealed class ReplayPlayer : IDisposable
         // 1. Check whether an embedded keyframe gets us closer (or is needed to move backwards).
         // A keyframe that cannot be restored (one of an older .hss format, say) is passed over: the turns
         // are replayed instead, from the start when moving backwards.
-        bool needRewind = !_initialized || clampedTarget < _currentInputIndex;
+        bool needRewind = clampedTarget < _currentInputIndex;
+        // Keyframes skip the start of the tape, so the plugins and the fingerprint are checked before any of them.
+        // The start itself runs only when no keyframe can be used.
+        if (!_initialized && SelectEngine(cleanEngineFactory) is { } refused)
+        {
+            return new ReplaySeekResult(false, clampedTarget, _currentInputIndex, false, null, _engine.Status, refused);
+        }
+
         int keyframeLimit = clampedTarget;
         while (_canSeekWithKeyframes && FindNearestKeyframeAtOrBefore(keyframeLimit) is { } keyframe &&
-               (needRewind || keyframe.InputIndex > _currentInputIndex))
+               (needRewind || !_initialized || keyframe.InputIndex > _currentInputIndex))
         {
             AttachBoundaryToEngine(_engine);
             SaveStateRestoreResult restore = _engine.ImportSaveState(
@@ -386,6 +453,7 @@ public sealed class ReplayPlayer : IDisposable
                 continue;
             }
 
+            SeekSaveFiles(keyframe.InputIndex);
             _eventCursor = keyframe.EventCursor;
             _currentInputIndex = keyframe.InputIndex;
             _pendingBoundaryDivergence = null;
@@ -397,9 +465,9 @@ public sealed class ReplayPlayer : IDisposable
             break;
         }
 
-        if (needRewind)
+        if (needRewind || !_initialized)
         {
-            ReplayStepResult reset = Initialize(cleanEngineFactory);
+            ReplayStepResult reset = _initialized ? Initialize(cleanEngineFactory) : Start();
             if (!reset.Succeeded)
             {
                 return new ReplaySeekResult(false, clampedTarget, _currentInputIndex, false, null, _engine.Status, reset.Divergence);
@@ -431,6 +499,7 @@ public sealed class ReplayPlayer : IDisposable
     /// </summary>
     public void DetachAndResumeLive()
     {
+        using var language = EngineText.Use(_engine.Language, _engine.Module);
         if (_detached)
         {
             return;
@@ -451,10 +520,41 @@ public sealed class ReplayPlayer : IDisposable
         DetachAndResumeLive();
     }
 
+    /// <summary>
+    /// Makes the save files what they were at <paramref name="inputIndex"/>, as far as the replay has been
+    /// there: it takes back later writes and redoes earlier ones that an earlier seek took back.
+    /// </summary>
+    private void SeekSaveFiles(int inputIndex)
+    {
+        while (_saveFileWrites.TryPeek(out (int Turn, Action Exchange) write) && write.Turn >= inputIndex)
+        {
+            write.Exchange();
+            _saveFileUndone.Push(_saveFileWrites.Pop());
+        }
+
+        while (_saveFileUndone.TryPeek(out (int Turn, Action Exchange) write) && write.Turn < inputIndex)
+        {
+            write.Exchange();
+            _saveFileWrites.Push(_saveFileUndone.Pop());
+        }
+    }
+
+    /// <summary>A turn that is played again writes its files itself.</summary>
+    private void BeginSaveFileTurn(int turn)
+    {
+        _saveFileTurn = turn;
+        while (_saveFileUndone.TryPeek(out (int Turn, Action Exchange) write) && write.Turn <= turn)
+        {
+            _saveFileUndone.Pop();
+        }
+    }
+
     private void AttachBoundaryToEngine(EmueraEngine engine)
     {
+        engine.SaveFileJournal = exchange => _saveFileWrites.Push((_saveFileTurn, exchange));
         engine.MaxUndoSteps = 0;
         engine.Boundary = _replayingBoundary;
+        engine.HostEnvironment = _tape.Header.Environment ?? engine.HostEnvironment;
     }
 
     private void RestoreOriginalEngineSettings()
@@ -465,6 +565,8 @@ public sealed class ReplayPlayer : IDisposable
         }
 
         _engine.MaxUndoSteps = _originalMaxUndoSteps;
+        _engine.HostEnvironment = _originalEnvironment;
+        _engine.SaveFileJournal = null;
     }
 
     private ReplayStepResult AdvanceUntilInputOrStop()
@@ -537,7 +639,7 @@ public sealed class ReplayPlayer : IDisposable
         while (_eventCursor < _tape.Events.Count && _tape.Events[_eventCursor].Kind == ReplayEventKind.StateCheckpointDigest)
         {
             ReplayEvent ev = _tape.Events[_eventCursor++];
-            if (!_options.VerifyStateDigests)
+            if (!_options.VerifyStateDigests || !ComparesDigests)
             {
                 continue;
             }
@@ -550,7 +652,7 @@ public sealed class ReplayPlayer : IDisposable
                     ReplayDivergenceKind.StateDigestMismatch,
                     _eventCursor - 1,
                     _currentInputIndex,
-                    $"Deterministic state digest mismatch at input #{_currentInputIndex}: expected 0x{expected:x16}, actual 0x{actual:x16}.",
+                    DescribeBehaviourChange(),
                     Expected: expected.ToString("x16", CultureInfo.InvariantCulture),
                     Actual: actual.ToString("x16", CultureInfo.InvariantCulture));
             }
@@ -687,6 +789,10 @@ public sealed class ReplayPlayer : IDisposable
             _owner.TryConsumeBoundaryEvent(ReplayEventKind.LocalTime, out ReplayEvent ev)
                 ? new DateTime(ev.Int64Value, DateTimeKind.Unspecified)
                 : DateTime.UnixEpoch;
+
+        // A tape of format 1 holds no time for this, its recorder read the clock directly.
+        public DateTime ReadSaveTime() =>
+            _owner._tape.Header.FormatVersion < 2 ? SystemTimeProvider.Instance.GetLocalNow() : ReadLocalNow();
 
         public long ReadUnixTimeMilliseconds() =>
             _owner.TryConsumeBoundaryEvent(ReplayEventKind.UnixTimeMs, out ReplayEvent ev)

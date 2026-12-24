@@ -32,12 +32,7 @@ internal static partial class VmBuiltinExecutor
                     int position = (int)w.GetInt(1);
                     return vars.TryResolveSubscriptName(varName, position, key, out long found)
                         ? found
-                        : throw new KeyNotFoundException(HyperaLocalizer.Default.Format(
-                            "diag.runtime.unknown_index_name",
-                            null,
-                            "Variable '{0}' has no index named '{1}' in this game.",
-                            varName,
-                            key));
+                        : throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_index_name", varName, key));
                 }
 
                 if (vars.TryResolveKeywordIndex(varName, dim, key, out long resolved))
@@ -45,7 +40,7 @@ internal static partial class VmBuiltinExecutor
                     return resolved;
                 }
 
-                throw new KeyNotFoundException($"Unknown CSV/ERD keyword '{key}' for variable '{varName}'.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_csv_keyword", key, varName));
             }
 
             // Math & RNG (two distinct compile-time instructions: RAND=SFMT rollbackable, RandNew=System.Random live)
@@ -556,7 +551,7 @@ internal static partial class VmBuiltinExecutor
                 long b = w.GetInt(2);
                 if ((ulong)r > 255 || (ulong)g > 255 || (ulong)b > 255)
                 {
-                    throw new ArgumentOutOfRangeException(nameof(r), "COLOR_FROMRGB channels must be in 0..255.");
+                    throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.color_channel_range"));
                 }
 
                 return (r << 16) | (g << 8) | b;
@@ -599,11 +594,11 @@ internal static partial class VmBuiltinExecutor
                 return engine.CheckSoundExists(w.GetStr(0)) ? 1L : 0L;
 
             case BuiltinMethodKind.EXISTFUNCTION:
-                return engine.FunctionExists(w.GetStr(0)) ? 1L : 0L;
+                return engine.FunctionExists(w.GetStr(0), frame.Owner) ? 1L : 0L;
 
             case BuiltinMethodKind.HTML_STRINGLEN:
                 return HtmlPrintEngine.GetStringLen(
-                    w.GetStr(0),
+                    engine.ShownHtml(w.GetStr(0)),
                     returnPixels: w.GetInt(1, 0L) != 0,
                     measurer: engine.Glyphs,
                     fontSize: engine.Options.FontSize,

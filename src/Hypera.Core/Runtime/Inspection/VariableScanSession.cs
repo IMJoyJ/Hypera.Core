@@ -208,11 +208,11 @@ public sealed class VariableScanSession
         int maxResults,
         ref bool truncated)
     {
-        int maxSlot = vars.SlotCount;
-        for (int slotId = 0; slotId < maxSlot; slotId++)
+        // The slots that exist, in slot order: the numbers have a wide gap between the game's and the plugins'.
+        foreach (VariableSlotStorage slot in vars.EnumerateMaterializedSlots().OrderBy(static s => s.SlotId).ToList())
         {
-            VariableSlotStorage? slot = vars.TryGetMaterializedSlot(slotId);
-            if (slot is null || slot.IsCharaData || slot.IsConst || slot.IsReadOnly || slot.CalcKind != BuiltinCalcKind.None)
+            int slotId = slot.SlotId;
+            if (slot.IsCharaData || slot.IsConst || slot.IsReadOnly || slot.CalcKind != BuiltinCalcKind.None)
             {
                 continue;
             }

@@ -6,6 +6,8 @@ namespace Hypera.Compiler;
 
 public sealed partial class ExpressionParser
 {
+    internal const string TooManyArgumentsKey = "diag.ERA1922.TooMany";
+
     private ExprNode BindExtensionFunctionCall(
         ExtensionDeclaration declaration,
         ImmutableArray<ExprNode?> rawArgs,
@@ -56,6 +58,25 @@ public sealed partial class ExpressionParser
                 null,
                 [declaration.Name, count.ToString(), declaration.DeclaredForm]);
             return [];
+        }
+
+        if (signature.IsVariadic)
+        {
+            // A handler without parameters reads argument i from ARG:i or ARGS:i, and those arrays end.
+            bool texts = signature.Parameters[^1].Kind == ExtensionValueKind.Str;
+            int readable = texts ? SymbolTable.HandlerArgsSize : SymbolTable.HandlerArgSize;
+            if (count > readable)
+            {
+                diagnostics.ReportError(
+                    "ERA1922",
+                    $"Too many arguments ({count}) for '{declaration.Name}': a plugin can read at most {readable}. {declaration.DeclaredForm}",
+                    callSpan,
+                    filePath,
+                    null,
+                    [declaration.Name, count.ToString(), declaration.DeclaredForm, readable.ToString()],
+                    TooManyArgumentsKey);
+                return [];
+            }
         }
 
         var bound = new ExprNode?[count];
@@ -119,14 +140,50 @@ public sealed partial class ExpressionParser
                 continue;
             }
 
-            if (isRef && arg is VariableAccessExpr { Variable.Scope: VariableScopeKind.FunctionDynamic } local)
+            if (isRef && arg is VariableAccessExpr reference)
             {
-                local.Variable.IsRegisterPromoted = false;
+                if (reference.Variable.Scope == VariableScopeKind.FunctionDynamic)
+                {
+                    reference.Variable.IsRegisterPromoted = false;
+                }
+
+                if (HasIgnoredIndex(reference))
+                {
+                    diagnostics.ReportWarning(
+                        "ERA1938",
+                        $"Argument {number} of '{declaration.Name}' is passed by reference: the whole of '{reference.Variable.Name}' is passed and the index written here is ignored. To choose an element, pass its number in an INT argument of its own.",
+                        reference.Span,
+                        filePath,
+                        null,
+                        [number, declaration.Name, reference.Variable.Name]);
+                }
             }
 
             bound[i] = arg;
         }
 
         return [.. bound];
+    }
+
+    /// <summary>
+    /// Whether an element index was written that a by-reference argument does not use. The character of a
+    /// character variable counts, and <c>:0</c> is where the whole array starts anyway.
+    /// </summary>
+    private static bool HasIgnoredIndex(VariableAccessExpr reference)
+    {
+        if (reference.IsBareArrayReference)
+        {
+            return false;
+        }
+
+        for (int i = reference.Variable.IsCharaData ? 1 : 0; i < reference.Subscripts.Length; i++)
+        {
+            if (reference.Subscripts[i] is not IntLiteralExpr { Value: 0 })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -58,6 +58,37 @@ public sealed class BytecodeCompatibilityException : Exception
         return HyperaLocalizer.FormatTemplateSafe(template, [argument]);
     }
 
+    /// <summary>
+    /// The one message every host shows for bytecode that cannot be read: too old with no source left to compile,
+    /// written by a newer engine, or in need of a named feature or section.
+    /// </summary>
+    /// <param name="error">What loading threw; inner exceptions are searched, also those of an aggregate.</param>
+    /// <param name="localizer">Where the templates come from.</param>
+    /// <param name="cultureCode">Language of the message; <see langword="null"/> takes the localizer's own.</param>
+    /// <param name="message">The localized text, without the path of the file.</param>
+    /// <returns><see langword="false"/> when the failure has another cause.</returns>
+    public static bool TryDescribe(Exception? error, HyperaLocalizer localizer, string? cultureCode, out string message)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        if (Find(error) is { } found)
+        {
+            message = found.FormatMessage(localizer, cultureCode);
+            return true;
+        }
+
+        message = string.Empty;
+        return false;
+    }
+
+    /// <summary>The compatibility failure behind <paramref name="error"/>, if that is what it is.</summary>
+    public static BytecodeCompatibilityException? Find(Exception? error) => error switch
+    {
+        null => null,
+        BytecodeCompatibilityException found => found,
+        AggregateException aggregate => aggregate.InnerExceptions.Select(Find).FirstOrDefault(static e => e is not null),
+        _ => Find(error.InnerException),
+    };
+
     // The outer hosts recognise an old file by the "Unsupported .heb bytecode format version N" prefix and then ask
     // for repackaging, so a newer file must not start that way.
     internal static InvalidDataException ForVersion(ushort found)

@@ -70,9 +70,9 @@ public sealed partial class ErhCompiler
             string number = (error.ParameterIndex + 1).ToString();
             Error(
                 "ERA1913",
-                $"Parameter {number} of '{name}' is wrong ({error.Reason}).",
+                $"Parameter {number} of '{name}' is wrong: {error.Describe()}.",
                 open + 1 + error.Position,
-                [name, number],
+                [name, number, error.Suggestion ?? string.Empty],
                 $"diag.ERA1913.{error.Reason}");
             return;
         }

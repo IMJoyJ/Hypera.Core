@@ -4,9 +4,21 @@ namespace Hypera.Compiler;
 
 public sealed partial class ErbProjectCompiler
 {
-    private HashSet<UserFunctionSymbol>? ComputeReachableFunctions(
+    /// <summary>
+    /// The functions that the game calls, and those that it may yet call: named in quotes or in a macro, or anything
+    /// at all once a string can be read as script. A call of the first kind makes the errors of its target errors of
+    /// the game. One of the second kind keeps a body that compiles and never adds an error.
+    /// </summary>
+    private sealed record Reachability(HashSet<UserFunctionSymbol> Called, HashSet<UserFunctionSymbol> Named);
+
+    /// <param name="units">The function bodies of the game.</param>
+    /// <param name="symbols">The names of the game.</param>
+    /// <param name="emittedTargets">The functions that the code of a body calls, as the compiler reads it.</param>
+    /// <returns>Null when no function may be called uncalled.</returns>
+    private Reachability? ComputeReachableFunctions(
         List<ParsedFunctionUnit> units,
-        SymbolTable symbols)
+        SymbolTable symbols,
+        Func<ParsedFunctionUnit, HashSet<int>> emittedTargets)
     {
         // Every function of a plugin can be entered from outside it, so none is uncalled.
         if (symbols.External.IsPluginUnit
@@ -16,9 +28,9 @@ public sealed partial class ErbProjectCompiler
             return null;
         }
 
-        var roots = new Queue<UserFunctionSymbol>();
-        var reachable = new HashSet<UserFunctionSymbol>();
+        var roots = new List<UserFunctionSymbol>();
         var unitsBySymbol = new Dictionary<UserFunctionSymbol, List<ParsedFunctionUnit>>();
+        bool readsRunTimeText = false;
 
         foreach (ParsedFunctionUnit unit in units)
         {
@@ -32,17 +44,14 @@ public sealed partial class ErbProjectCompiler
 
             if (unit.Symbol.IsEvent || unit.Symbol.IsSystem || unit.Symbol.IsExported)
             {
-                if (reachable.Add(unit.Symbol))
-                {
-                    roots.Enqueue(unit.Symbol);
-                }
+                roots.Add(unit.Symbol);
             }
 
             foreach (PreprocessedLine line in unit.BodyLines)
             {
                 ReadOnlySpan<char> trimmed = TrimLeadingSpaces(line.Text.AsSpan());
                 if (trimmed.IsEmpty || trimmed[0] == '$') continue;
-                if (NamesRunTimeText(trimmed)) return null;
+                readsRunTimeText = readsRunTimeText || NamesRunTimeText(trimmed);
                 ReadFirstKeyword(trimmed, out ReadOnlySpan<char> kw, out _);
                 if (!kw.IsEmpty
                     && BuiltinInstructionCatalog.TryGet(kw.ToString(), _options.IgnoreCase, _options.UseScopedVariableInstruction, out BuiltinInstructionSpec? spec)
@@ -65,56 +74,99 @@ public sealed partial class ErbProjectCompiler
             }
         }
 
-        foreach (DefineMacroSymbol macro in symbols.Macros.Values)
-        {
-            if (NamesRunTimeText(macro.Body))
-            {
-                return null;
-            }
-
-            ScanStaticFunctionReferencesInLine(macro.Body, symbols, target =>
-            {
-                if (reachable.Add(target))
-                {
-                    roots.Enqueue(target);
-                }
-            });
-        }
-
         if (roots.Count == 0)
         {
             return null;
         }
 
-        while (roots.Count > 0)
+        var called = new HashSet<UserFunctionSymbol>();
+        var pending = new Queue<UserFunctionSymbol>();
+        void Call(UserFunctionSymbol target)
         {
-            UserFunctionSymbol fn = roots.Dequeue();
-            if (!unitsBySymbol.TryGetValue(fn, out List<ParsedFunctionUnit>? fnUnits))
+            if (called.Add(target))
+            {
+                pending.Enqueue(target);
+            }
+        }
+
+        roots.ForEach(Call);
+        while (pending.Count > 0)
+        {
+            if (!unitsBySymbol.TryGetValue(pending.Dequeue(), out List<ParsedFunctionUnit>? fnUnits))
             {
                 continue;
             }
 
-            foreach (ParsedFunctionUnit u in fnUnits)
+            foreach (ParsedFunctionUnit unit in fnUnits)
             {
-                foreach (PreprocessedLine line in u.BodyLines)
+                var quoted = new List<UserFunctionSymbol>();
+                foreach (PreprocessedLine line in unit.BodyLines)
                 {
-                    ScanStaticFunctionReferencesInLine(line.Text, symbols, target =>
+                    ScanNames(line.Text, symbols, includeQuoted: false, Call);
+                    if (line.Text.Contains('"'))
                     {
-                        if (reachable.Add(target))
-                        {
-                            roots.Enqueue(target);
-                        }
-                    });
+                        ScanNames(line.Text, symbols, includeQuoted: true, quoted.Add);
+                    }
+                }
+
+                // Quotes hide a call in @"..." or in the placeholders of FORM text, which only the compiler can tell.
+                if (quoted.Exists(f => !called.Contains(f)))
+                {
+                    HashSet<int> targets = emittedTargets(unit);
+                    foreach (UserFunctionSymbol target in quoted.Where(f => targets.Contains(f.FunctionId)))
+                    {
+                        Call(target);
+                    }
                 }
             }
         }
 
-        return reachable;
+        if (readsRunTimeText || symbols.Macros.Values.Any(m => NamesRunTimeText(m.Body)))
+        {
+            return new(called, [.. unitsBySymbol.Keys]);
+        }
+
+        var named = new HashSet<UserFunctionSymbol>();
+        void Name(UserFunctionSymbol target)
+        {
+            if (named.Add(target))
+            {
+                pending.Enqueue(target);
+            }
+        }
+
+        foreach (UserFunctionSymbol fn in called)
+        {
+            Name(fn);
+        }
+
+        // Here the names of the functions are looked for as they are, however a name may look: 3P_CHECK, A-B. What
+        // only this finds stays on the harmless side, for a word search never saw it and no error of it counted.
+        var finder = new FunctionNameFinder(unitsBySymbol.Keys, symbols);
+        foreach (DefineMacroSymbol macro in symbols.Macros.Values)
+        {
+            finder.Find(macro.Body, Name);
+        }
+
+        while (pending.Count > 0)
+        {
+            if (!unitsBySymbol.TryGetValue(pending.Dequeue(), out List<ParsedFunctionUnit>? fnUnits))
+            {
+                continue;
+            }
+
+            foreach (PreprocessedLine line in fnUnits.SelectMany(u => u.BodyLines))
+            {
+                finder.Find(line.Text, Name);
+            }
+        }
+
+        return new(called, named);
     }
 
     /// <summary>
     /// Whether the text names something that reads a string as script while the game runs. Such a string can call any
-    /// function, so no body may be left out. The text is raw source, and a mention inside quotes counts.
+    /// function. The text is raw source, and a mention inside quotes counts.
     /// </summary>
     private static bool NamesRunTimeText(ReadOnlySpan<char> text)
     {
@@ -154,36 +206,125 @@ public sealed partial class ErbProjectCompiler
     private static readonly string[] RunTimeTextNames =
         ["STRFORM", "GETVAR", "GETVARS", "SETVAR", "EXISTVAR", "GETMETH", "GETMETHS", "VARSETEX", "RETURNFORM"];
 
-    private static void ScanStaticFunctionReferencesInLine(
-        string text,
-        SymbolTable symbols,
-        Action<UserFunctionSymbol> onTarget) =>
-        ScanCodeForReferences(text, 0, stop: '\0', symbols, onTarget);
-
     /// <summary>
-    /// Reports the functions named in code, up to <paramref name="stop"/> outside brackets; a stop of '@' stands
-    /// for <c>\@</c>. Returns where it stopped.
+    /// Finds the names of given functions where they stand in a text on their own: a name that begins or ends like a
+    /// word is not found inside a longer word, and none begins in the letters of a quoted string outside its FORM
+    /// placeholders.
     /// </summary>
-    private static int ScanCodeForReferences(
+    private sealed class FunctionNameFinder
+    {
+        private readonly Dictionary<string, List<UserFunctionSymbol>> _functions;
+        private readonly Dictionary<string, List<UserFunctionSymbol>>.AlternateLookup<ReadOnlySpan<char>> _lookup;
+        private readonly Dictionary<char, SortedSet<int>> _lengthsByFirstChar = [];
+
+        public FunctionNameFinder(IEnumerable<UserFunctionSymbol> functions, SymbolTable symbols)
+        {
+            _functions = new(symbols.FunctionComparer);
+            foreach (UserFunctionSymbol fn in functions)
+            {
+                if (!_functions.TryGetValue(fn.Name, out List<UserFunctionSymbol>? list))
+                {
+                    _functions[fn.Name] = list = [];
+                }
+
+                list.Add(fn);
+                char first = char.ToUpperInvariant(fn.Name[0]);
+                if (!_lengthsByFirstChar.TryGetValue(first, out SortedSet<int>? lengths))
+                {
+                    _lengthsByFirstChar[first] = lengths = [];
+                }
+
+                lengths.Add(fn.Name.Length);
+            }
+
+            _lookup = _functions.GetAlternateLookup<ReadOnlySpan<char>>();
+        }
+
+        public void Find(string text, Action<UserFunctionSymbol> onTarget)
+        {
+            bool quoted = false;
+            char placeholder = '\0'; // What ends the placeholder that the position is in; '@' stands for \@.
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                bool letter = quoted && placeholder == '\0';
+                if (quoted)
+                {
+                    if (c == '\\' && i + 1 < text.Length)
+                    {
+                        if (text[i + 1] == '@')
+                        {
+                            placeholder = placeholder == '@' ? '\0' : '@';
+                        }
+
+                        i++;
+                        continue;
+                    }
+
+                    if (placeholder == '\0')
+                    {
+                        placeholder = c == '{' ? '}' : c == '%' ? '%' : '\0';
+                        quoted = c != '"';
+                    }
+                    else if (c == placeholder)
+                    {
+                        placeholder = '\0';
+                    }
+                }
+                else
+                {
+                    quoted = c == '"';
+                }
+
+                if ((letter && c != '"')
+                    || (i > 0 && IsWordChar(text[i - 1]) && IsWordChar(text[i]))
+                    || !_lengthsByFirstChar.TryGetValue(char.ToUpperInvariant(text[i]), out SortedSet<int>? lengths))
+                {
+                    continue;
+                }
+
+                foreach (int length in lengths)
+                {
+                    int end = i + length;
+                    if (end > text.Length)
+                    {
+                        break;
+                    }
+
+                    if ((end == text.Length || !IsWordChar(text[end - 1]) || !IsWordChar(text[end]))
+                        && _lookup.TryGetValue(text.AsSpan(i, length), out List<UserFunctionSymbol>? found))
+                    {
+                        found.ForEach(onTarget);
+                    }
+                }
+            }
+        }
+
+        private static bool IsWordChar(char c) =>
+            !char.IsWhiteSpace(c) && (char.IsLetterOrDigit(c) || c == '_' || c > 0x7F);
+    }
+
+    /// <summary>Reports the functions whose names stand in the text, inside quotes only when asked to.</summary>
+    private static void ScanNames(
         string text,
-        int i,
-        char stop,
         SymbolTable symbols,
+        bool includeQuoted,
         Action<UserFunctionSymbol> onTarget)
     {
-        int depth = 0;
+        int i = 0;
         while (i < text.Length)
         {
             char c = text[i];
-            if (depth == 0
-                && (stop == '@' ? c == '\\' && i + 1 < text.Length && text[i + 1] == '@' : c == stop && stop != '\0'))
+            if (c == '"' && !includeQuoted)
             {
-                return i;
-            }
+                i++;
+                while (i < text.Length && text[i] != '"')
+                {
+                    if (text[i] == '\\') i++;
+                    i++;
+                }
 
-            if (c == '"')
-            {
-                i = ScanQuotedForReferences(text, i + 1, symbols, onTarget);
+                if (i < text.Length) i++;
                 continue;
             }
 
@@ -207,47 +348,7 @@ public sealed partial class ErbProjectCompiler
                 continue;
             }
 
-            depth += c is '(' or '[' ? 1 : c is ')' or ']' ? -1 : 0;
             i++;
         }
-
-        return i;
-    }
-
-    /// <summary>
-    /// Quoted text names no function, except inside its FORM placeholders: the quotes may belong to an
-    /// <c>@"..."</c> string or be ordinary characters of a FORM line. Returns the position after the closing quote.
-    /// </summary>
-    private static int ScanQuotedForReferences(
-        string text,
-        int i,
-        SymbolTable symbols,
-        Action<UserFunctionSymbol> onTarget)
-    {
-        while (i < text.Length)
-        {
-            char c = text[i];
-            if (c == '"')
-            {
-                return i + 1;
-            }
-
-            if (c == '\\')
-            {
-                i = i + 1 < text.Length && text[i + 1] == '@'
-                    ? ScanCodeForReferences(text, i + 2, stop: '@', symbols, onTarget) + 2
-                    : i + 2;
-            }
-            else if (c is '%' or '{')
-            {
-                i = ScanCodeForReferences(text, i + 1, c == '{' ? '}' : '%', symbols, onTarget) + 1;
-            }
-            else
-            {
-                i++;
-            }
-        }
-
-        return i;
     }
 }

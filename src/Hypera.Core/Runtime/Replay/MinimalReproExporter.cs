@@ -112,6 +112,8 @@ public static class MinimalReproExporter
             GameCode = engine.FastVariables?.GameBase.Code ?? 0L,
             ModuleFingerprint = engine.ComputeModuleFingerprint(),
             PackageFingerprint = packageFingerprint,
+            Plugins = PluginStamp.Of(engine.Module),
+            Environment = engine.HostEnvironment,
             InitialRandomSeed = engine.InitialRandomSeed,
             UseNewRandom = engine.Module.CompilerOptions.UseNewRandom,
             StartsFromSnapshot = true,

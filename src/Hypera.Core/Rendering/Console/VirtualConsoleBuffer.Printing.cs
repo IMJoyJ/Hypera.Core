@@ -102,9 +102,10 @@ public sealed partial class VirtualConsoleBuffer
     {
         FlushPendingRunsToHtml();
         string html = _pendingHtmlBuffer.ToString();
-        _pendingHtmlBuffer.Clear();
+        HtmlEffectSpan[] effects = [.. _pendingEffects];
+        ClearPendingHtml();
         InvalidatePendingCache();
-        CommitHtmlLine(html, noWrapOverride: noWrap, isTemporary: isTemporary);
+        CommitHtmlLine(html, noWrapOverride: noWrap, isTemporary: isTemporary, effects: effects);
     }
 
     /// <summary>
@@ -133,27 +134,34 @@ public sealed partial class VirtualConsoleBuffer
         CommitHtmlLine(html ?? string.Empty, noWrap, applyTextEffects: true);
     }
 
-    // The effects in force travel beside the script's markup, in markers of their own, so that a tag the
-    // script leaves open is not closed by them. A marker never goes inside a tag that is still incomplete.
+    // The effects in force are kept as positions beside the script's markup, so that a tag the script leaves
+    // open is not closed by them and no text of the game can be taken for them.
     private void AppendScriptFragment(string html)
     {
-        string effects = TextEffectAttributes(TextOutlineRgba, TextOutlineWidth, TextBackgroundRgba);
-        if (effects.Length == 0)
+        int start = _pendingHtmlBuffer.Length;
+        _pendingHtmlBuffer.Append(html);
+        uint outline = TextOutlineWidth > 0 ? TextOutlineRgba : 0u;
+        uint background = (TextBackgroundRgba & 0xFFu) != 0 ? TextBackgroundRgba : 0u;
+        if (TextOutlineWidth > 0 || background != 0u)
         {
-            _pendingHtmlBuffer.Append(html);
-        }
-        else
-        {
-            _pendingHtmlBuffer.Insert(
-                HtmlPrintEngine.IncompleteTagStart(_pendingHtmlBuffer),
-                $"{HtmlPrintEngine.EffectMarkerPrefix}{effects}>");
-            _pendingHtmlBuffer.Append(html);
-            _pendingHtmlBuffer.Insert(
-                HtmlPrintEngine.IncompleteTagStart(_pendingHtmlBuffer),
-                $"{HtmlPrintEngine.EffectMarkerPrefix}>");
+            var span = new HtmlEffectSpan(start, _pendingHtmlBuffer.Length, outline, Math.Max(0, TextOutlineWidth), background);
+            if (_pendingEffects.Count > 0 && _pendingEffects[^1] is var last && last with { Start = start, End = span.End } == span && last.End == start)
+            {
+                _pendingEffects[^1] = last with { End = span.End };
+            }
+            else
+            {
+                _pendingEffects.Add(span);
+            }
         }
 
         InvalidatePendingCache();
+    }
+
+    private void ClearPendingHtml()
+    {
+        _pendingHtmlBuffer.Clear();
+        _pendingEffects.Clear();
     }
 
     /// <summary>
@@ -163,9 +171,9 @@ public sealed partial class VirtualConsoleBuffer
     {
         FlushPendingRunsToHtml();
         string pending = _pendingHtmlBuffer.ToString();
-        _pendingHtmlBuffer.Clear();
+        ClearPendingHtml();
         InvalidatePendingCache();
-        return HtmlPrintEngine.StripEffectMarkers(pending);
+        return pending;
     }
 
     /// <summary>
@@ -316,7 +324,7 @@ public sealed partial class VirtualConsoleBuffer
     public void ClearAll()
     {
         _physicalLines.Clear();
-        _pendingHtmlBuffer.Clear();
+        ClearPendingHtml();
         _pendingStyledRuns.Clear();
         InvalidatePendingCache();
         _logicalLineCount = 0;

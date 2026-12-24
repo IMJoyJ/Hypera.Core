@@ -188,6 +188,10 @@ public sealed class UserFunctionSymbol
     public Dictionary<string, int> DollarLabels { get; init; } = null!;
     public Dictionary<string, SourceSpan> DollarLabelSpans { get; init; } = null!;
     public List<PreprocessedLine> BodyLines { get; } = [];
+
+    /// <summary>Whether the body may ask <c>HPR_ARGCOUNT</c>. Also set for a function that is known only compiled.</summary>
+    public bool CountsArguments { get; set; }
+
     public List<PreprocessedLine> RawParamLines { get; } = [];
     public ImmutableArray<ErbToken> RawHeaderParamTokens { get; set; } = [];
 
@@ -249,10 +253,40 @@ public sealed partial class SymbolTable
     private int _defaultLocalSize = 1000;
     private int _defaultLocalsSize = 100;
     private int _defaultLocalfSize = 1000;
-    private int _defaultArgSize = 1000;
-    private int _defaultArgsSize = 100;
+    /// <summary>How many elements of <c>ARG</c> a function has unless the game or the function says otherwise.</summary>
+    public const int HandlerArgSize = 1000;
+
+    /// <summary>The same for <c>ARGS</c>.</summary>
+    public const int HandlerArgsSize = 100;
+
+    private int _defaultArgSize = HandlerArgSize;
+    private int _defaultArgsSize = HandlerArgsSize;
     private int _defaultArgfSize = 1000;
     private bool _dataDiagnosticsFlushed;
+
+    private long _foldedTotal;
+
+    internal TimeSpan RegexTimeSpent { get; set; }
+
+    /// <summary>
+    /// Whether a constant text of this length may be built now. Small ones are bounded by the source; large ones
+    /// are counted, because a few constants can multiply into any size.
+    /// </summary>
+    internal bool MayFold(long length)
+    {
+        if (length <= 1024)
+        {
+            return true;
+        }
+
+        if (length > CompileLimits.MaxFoldedStringLength || _foldedTotal + length > CompileLimits.MaxFoldedTotal)
+        {
+            return false;
+        }
+
+        _foldedTotal += length;
+        return true;
+    }
 
     public SymbolTable(CompilerOptions options, CompilerExternalContext? external = null)
     {
@@ -270,6 +304,22 @@ public sealed partial class SymbolTable
 
         RegisterBuiltinVariables();
     }
+
+    private SymbolTable? _outer;
+
+    /// <summary>
+    /// Turns this table into the names of one plugin on top of the game's: it keeps no variable of its own
+    /// yet, and everything it does not know is looked up in <paramref name="outer"/>.
+    /// </summary>
+    internal void LayerOver(SymbolTable outer)
+    {
+        _outer = outer;
+        _globalVariables.Clear();
+        _staticVariables.Clear();
+    }
+
+    /// <summary>Makes a registered function findable under a second name as well.</summary>
+    internal void AliasFunction(string alias, string name) => _functionsByName[alias] = _functionsByName[name];
 
     public CompilerOptions Options => _options;
     public CompilerExternalContext External => _external;
@@ -296,43 +346,28 @@ public sealed partial class SymbolTable
     [GeneratedRegex(@"^ABLUP\d+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AblUpFuncRegex();
 
-    public static bool IsEventFunctionName(string name, bool ignoreCase)
-    {
-        StringComparison cmp = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return name.Equals("EVENTFIRST", cmp)
-            || name.Equals("EVENTTRAIN", cmp)
-            || name.Equals("EVENTSHOP", cmp)
-            || name.Equals("EVENTBUY", cmp)
-            || name.Equals("EVENTCOM", cmp)
-            || name.Equals("EVENTTURNEND", cmp)
-            || name.Equals("EVENTCOMEND", cmp)
-            || name.Equals("EVENTEND", cmp)
-            || name.Equals("EVENTLOAD", cmp);
-    }
+    // Both lists are frozen for published games: the engine calls a function of such a name by itself, and a game
+    // that was compiled without the name has a function of its own there. FrozenDefaultsTests pins them.
+    private static readonly string[] EventFunctionNames =
+    [
+        "EVENTFIRST", "EVENTTRAIN", "EVENTSHOP", "EVENTBUY", "EVENTCOM", "EVENTTURNEND", "EVENTCOMEND", "EVENTEND",
+        "EVENTLOAD",
+    ];
+
+    private static readonly string[] SystemFunctionNames =
+    [
+        "SHOW_STATUS", "SHOW_USERCOM", "USERCOM", "SOURCE_CHECK", "CALLTRAINEND", "SHOW_JUEL", "SHOW_ABLUP_SELECT",
+        "USERABLUP", "SHOW_SHOP", "SAVEINFO", "USERSHOP", "TITLE_LOADGAME", "SYSTEM_AUTOSAVE", "SYSTEM_TITLE",
+        "SYSTEM_LOADEND",
+    ];
+
+    public static bool IsEventFunctionName(string name, bool ignoreCase) =>
+        EventFunctionNames.Contains(name, ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     public static bool IsSystemFunctionName(string name, bool ignoreCase)
     {
-        if (IsEventFunctionName(name, ignoreCase))
-        {
-            return true;
-        }
-
-        StringComparison cmp = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (name.Equals("SHOW_STATUS", cmp)
-            || name.Equals("SHOW_USERCOM", cmp)
-            || name.Equals("USERCOM", cmp)
-            || name.Equals("SOURCE_CHECK", cmp)
-            || name.Equals("CALLTRAINEND", cmp)
-            || name.Equals("SHOW_JUEL", cmp)
-            || name.Equals("SHOW_ABLUP_SELECT", cmp)
-            || name.Equals("USERABLUP", cmp)
-            || name.Equals("SHOW_SHOP", cmp)
-            || name.Equals("SAVEINFO", cmp)
-            || name.Equals("USERSHOP", cmp)
-            || name.Equals("TITLE_LOADGAME", cmp)
-            || name.Equals("SYSTEM_AUTOSAVE", cmp)
-            || name.Equals("SYSTEM_TITLE", cmp)
-            || name.Equals("SYSTEM_LOADEND", cmp))
+        if (IsEventFunctionName(name, ignoreCase)
+            || SystemFunctionNames.Contains(name, ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
         {
             return true;
         }
@@ -351,6 +386,31 @@ public sealed partial class SymbolTable
             : ScopedVarForbiddenKeywordsCaseInsensitive.Contains(identifier) && identifier.ToUpperInvariant() == identifier;
 
     public bool IsMacroDefined(string name) => _macros.ContainsKey(name);
+
+    private string[]? _countingMacros;
+
+    /// <summary>Whether a line of script may call <c>HPR_ARGCOUNT</c>, by name or through a macro.</summary>
+    internal bool MayCountArguments(ReadOnlySpan<char> line)
+    {
+        if (line.Contains("HPR_ARGCOUNT", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Macros are complete before any body is read, and hardly ever one of them asks.
+        _countingMacros ??= [.. _macros
+            .Where(static m => m.Value.ReplacementTokens.Any(static t => t.ToString().Contains("HPR_ARGCOUNT", StringComparison.OrdinalIgnoreCase)))
+            .Select(static m => m.Key)];
+        foreach (string name in _countingMacros)
+        {
+            if (line.Contains(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public ImmutableArray<ErbToken>? TryGetMacroTokens(string name) =>
         _macros.TryGetValue(name, out DefineMacroSymbol? sym) ? sym.ReplacementTokens : null;
@@ -400,14 +460,38 @@ public sealed partial class SymbolTable
 
         if (_globalVariables.ContainsKey(macro.Name))
         {
-            diagnostics.ReportError("ERA1203", $"Macro name '{macro.Name}' conflicts with an existing variable.", macro.DeclarationSpan, filePath, null, [macro.Name]);
+            bool engine = !_userGlobalSites.ContainsKey(macro.Name);
+            diagnostics.ReportError(
+                "ERA1203",
+                engine
+                    ? $"'{macro.Name}' belongs to the engine, it is a built-in variable. Give the macro another name."
+                    : $"Macro name '{macro.Name}' conflicts with an existing variable.",
+                macro.DeclarationSpan,
+                filePath,
+                null,
+                [macro.Name],
+                engine ? "diag.ERA1203.Engine" : null);
             return false;
         }
 
         if (BuiltinInstructionCatalog.TryGet(macro.Name, _options.IgnoreCase, _options.UseScopedVariableInstruction, out _))
         {
-            diagnostics.ReportError("ERA1204", $"Macro name '{macro.Name}' conflicts with a built-in instruction.", macro.DeclarationSpan, filePath, null, [macro.Name]);
+            diagnostics.ReportError("ERA1204", $"'{macro.Name}' belongs to the engine, it is a built-in instruction. Give the macro another name.", macro.DeclarationSpan, filePath, null, [macro.Name]);
             return false;
+        }
+
+        // Games may do this on purpose, so it stays allowed.
+        if (IsFunctionLocalBuiltinName(macro.Name)
+            || BuiltinMethodCatalog.TryGet(macro.Name, _options.IgnoreCase, _options.SkiaRealNumericProfile, out _))
+        {
+            diagnostics.ReportWarning(
+                "ERA1204",
+                $"'{macro.Name}' belongs to the engine. The macro replaces every '{macro.Name}' in the code, so the engine's one cannot be used any more.",
+                macro.DeclarationSpan,
+                filePath,
+                null,
+                [macro.Name],
+                "diag.ERA1204.Replaced");
         }
 
         _macros[macro.Name] = macro;
@@ -446,9 +530,14 @@ public sealed partial class SymbolTable
             return false;
         }
 
-        if (_globalVariables.ContainsKey(variable.Name)
-            || _macros.ContainsKey(variable.Name)
-            || IsFunctionLocalBuiltinName(variable.Name))
+        if (IsFunctionLocalBuiltinName(variable.Name)
+            || (_globalVariables.ContainsKey(variable.Name) && !_userGlobalSites.ContainsKey(variable.Name)))
+        {
+            diagnostics.ReportError("ERA1207", $"'{variable.Name}' belongs to the engine, it is a built-in variable. Give yours another name.", span, filePath, null, [variable.Name], "diag.ERA1207.Engine");
+            return false;
+        }
+
+        if (_globalVariables.ContainsKey(variable.Name) || _macros.ContainsKey(variable.Name))
         {
             diagnostics.ReportError("ERA1207", $"Global variable '{variable.Name}' is already defined.", span, filePath, null, [variable.Name]);
             return false;
@@ -457,7 +546,7 @@ public sealed partial class SymbolTable
         if (BuiltinInstructionCatalog.TryGet(variable.Name, _options.IgnoreCase, _options.UseScopedVariableInstruction, out _)
             || BuiltinMethodCatalog.TryGet(variable.Name, _options.IgnoreCase, _options.SkiaRealNumericProfile, out _))
         {
-            diagnostics.ReportError("ERA1208", $"Global variable '{variable.Name}' conflicts with a built-in instruction or method.", span, filePath, null, [variable.Name]);
+            diagnostics.ReportError("ERA1208", $"'{variable.Name}' belongs to the engine, it is a built-in instruction or function. Give yours another name.", span, filePath, null, [variable.Name]);
             return false;
         }
 
@@ -691,7 +780,8 @@ public sealed partial class SymbolTable
             }
         }
 
-        return _globalVariables.TryGetValue(name, out variable);
+        return _globalVariables.TryGetValue(name, out variable)
+            || (_outer?.TryResolveVariable(name, null, null, out variable) ?? false);
     }
 
     public UserFunctionSymbol? TryResolveCallableFunction(string name, bool allowEventIfCompati = false)
@@ -710,7 +800,10 @@ public sealed partial class SymbolTable
         return primary;
     }
 
-    public bool TryGetFunctionsByName(string name, out IReadOnlyList<UserFunctionSymbol> definitions)
+    public bool TryGetFunctionsByName(string name, out IReadOnlyList<UserFunctionSymbol> definitions) =>
+        TryGetOwnFunctions(name, out definitions) || (_outer?.TryGetFunctionsByName(name, out definitions) ?? false);
+
+    private bool TryGetOwnFunctions(string name, out IReadOnlyList<UserFunctionSymbol> definitions)
     {
         if (LazyFunctionHydrator is not null)
         {
@@ -742,7 +835,10 @@ public sealed partial class SymbolTable
         return false;
     }
 
-    private UserFunctionSymbol? TryGetOrHydratePrimaryFunction(string name)
+    private UserFunctionSymbol? TryGetOrHydratePrimaryFunction(string name) =>
+        TryGetOwnPrimaryFunction(name) ?? _outer?.TryGetOrHydratePrimaryFunction(name);
+
+    private UserFunctionSymbol? TryGetOwnPrimaryFunction(string name)
     {
         if (LazyFunctionHydrator is not null)
         {

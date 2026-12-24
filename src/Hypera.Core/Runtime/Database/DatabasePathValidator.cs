@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime.Database;
@@ -18,15 +19,14 @@ public static class DatabasePathValidator
             char c = rawPath[i];
             if (c == '\0' || char.IsControl(c))
             {
-                throw new UnauthorizedAccessException(
-                    $"Control characters or null bytes are forbidden in sandboxed database paths: '{rawPath}'.");
+                throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.database_path_control", rawPath));
             }
         }
 
         string trimmed = rawPath.Trim();
         if (trimmed.Length == 0)
         {
-            throw new ArgumentException($"Invalid relative database path: '{rawPath}'.", nameof(rawPath));
+            throw new ArgumentException(EngineText.Of("diag.runtime.database_path_invalid", rawPath));
         }
 
         if (trimmed.StartsWith('/') ||
@@ -34,8 +34,7 @@ public static class DatabasePathValidator
             Path.IsPathRooted(trimmed) ||
             trimmed.IndexOf(':') >= 0)
         {
-            throw new UnauthorizedAccessException(
-                $"Absolute paths, drive letters, and colon-prefixed paths are forbidden in sandboxed database storage: '{rawPath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.database_path_absolute", rawPath));
         }
 
         string[] rawSegments = trimmed.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -43,29 +42,26 @@ public static class DatabasePathValidator
         {
             if (segment == "..")
             {
-                throw new UnauthorizedAccessException(
-                    $"Path traversal is forbidden in sandboxed database storage: '{rawPath}'.");
+                throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.database_path_traversal", rawPath));
             }
         }
 
         string normalized = VfsPathNormalizer.Normalize(trimmed);
         if (normalized.Length == 0)
         {
-            throw new ArgumentException($"Invalid relative database path: '{rawPath}'.", nameof(rawPath));
+            throw new ArgumentException(EngineText.Of("diag.runtime.database_path_invalid", rawPath));
         }
 
         if (normalized.StartsWith('/') || normalized.IndexOf(':') >= 0)
         {
-            throw new UnauthorizedAccessException(
-                $"Normalized path is forbidden in sandboxed database storage: '{rawPath}'.");
+            throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.database_path_forbidden", rawPath));
         }
 
         foreach (string segment in normalized.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
             if (segment == "..")
             {
-                throw new UnauthorizedAccessException(
-                    $"Path traversal is forbidden in sandboxed database storage: '{rawPath}'.");
+                throw new UnauthorizedAccessException(EngineText.Of("diag.runtime.database_path_traversal", rawPath));
             }
         }
 

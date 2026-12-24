@@ -111,10 +111,13 @@ public sealed partial class GraphicsManager : IDisposable
         return false;
     }
 
+    /// <summary>An id under which no surface can be created.</summary>
+    internal int? RefusedId { get; set; }
+
     public bool Create(int id, int width, int height)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (width <= 0 || height <= 0)
+        if (width <= 0 || height <= 0 || id == RefusedId)
         {
             return false;
         }
@@ -146,6 +149,11 @@ public sealed partial class GraphicsManager : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(imageStream);
+
+        if (id == RefusedId)
+        {
+            return false;
+        }
 
         IReadOnlyList<DecodedImageFrame> frames = ImageCodecDecoder.DecodeFrames(imageStream);
         if (frames.Count == 0)
@@ -399,7 +407,7 @@ public sealed partial class GraphicsManager : IDisposable
         }
 
         RecordBeforeInPlaceMutation(id, s);
-        s.DrawText(text, x, y, _fontRegistry, samplingMode);
+        s.DrawText(text, x, y, _fontRegistry, samplingMode, _glyphMeasurer);
         return true;
     }
 
@@ -516,7 +524,12 @@ public sealed partial class GraphicsManager : IDisposable
         return true;
     }
 
-    public bool Save(int id, int saveIndex)
+    public bool Save(int id, int saveIndex) => Save(id, saveIndex, saveIndex, ImageFileName(saveIndex));
+
+    private static string ImageFileName(int saveIndex) => $"img{saveIndex:D4}.png";
+
+    /// <summary><c>GSAVE</c> under a file name of its own, remembered in memory under <paramref name="memoryKey"/>.</summary>
+    internal bool Save(int id, int saveIndex, int memoryKey, string fileName)
     {
         if (!TryGetSurface(id, out GraphicsSurface s))
         {
@@ -526,39 +539,41 @@ public sealed partial class GraphicsManager : IDisposable
         byte[] png = s.EncodeToPng();
         if (_writableStorage is not null)
         {
-            _writableStorage.WriteAllBytes($"img{saveIndex:D4}.png", png);
+            _writableStorage.WriteAllBytes(fileName, png);
         }
         else if (!string.IsNullOrWhiteSpace(_saveDirectory))
         {
             Directory.CreateDirectory(_saveDirectory);
-            string path = Path.Combine(_saveDirectory, $"img{saveIndex:D4}.png");
+            string path = Path.Combine(_saveDirectory, fileName);
             File.WriteAllBytes(path, png);
         }
 
-        _memorySavedImages[saveIndex] = png;
+        _memorySavedImages[memoryKey] = png;
         return true;
     }
 
-    public bool Load(int id, int saveIndex)
+    public bool Load(int id, int saveIndex) => Load(id, saveIndex, ImageFileName(saveIndex));
+
+    /// <summary><c>GLOAD</c> of what <see cref="Save(int, int, int, string)"/> wrote.</summary>
+    internal bool Load(int id, int memoryKey, string fileName)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_memorySavedImages.TryGetValue(saveIndex, out byte[]? memBytes))
+        if (_memorySavedImages.TryGetValue(memoryKey, out byte[]? memBytes))
         {
             return CreateFromBytes(id, memBytes);
         }
 
         if (_writableStorage is not null)
         {
-            string rel = $"img{saveIndex:D4}.png";
-            if (_writableStorage.FileExists(rel))
+            if (_writableStorage.FileExists(fileName))
             {
-                return CreateFromBytes(id, _writableStorage.ReadAllBytes(rel));
+                return CreateFromBytes(id, _writableStorage.ReadAllBytes(fileName));
             }
         }
         else if (!string.IsNullOrWhiteSpace(_saveDirectory))
         {
-            string path = Path.Combine(_saveDirectory, $"img{saveIndex:D4}.png");
+            string path = Path.Combine(_saveDirectory, fileName);
             if (File.Exists(path))
             {
                 return CreateFromBytes(id, File.ReadAllBytes(path));

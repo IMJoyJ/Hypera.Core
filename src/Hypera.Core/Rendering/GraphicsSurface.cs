@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using SkiaSharp;
 
 namespace Hypera.Rendering;
@@ -289,7 +290,7 @@ public sealed class GraphicsSurface : IDisposable
         ArgumentNullException.ThrowIfNull(matrix5x5);
         if (matrix5x5.GetLength(0) < 5 || matrix5x5.GetLength(1) < 5)
         {
-            throw new ArgumentException("Color matrix must be at least 5x5.", nameof(matrix5x5));
+            throw new ArgumentException(EngineText.Of("diag.runtime.color_matrix_size"));
         }
 
         // GDI+ ColorMatrix multiplies row vector [R G B A 1] * M:
@@ -315,7 +316,7 @@ public sealed class GraphicsSurface : IDisposable
         ArgumentNullException.ThrowIfNull(matrix5x5);
         if (matrix5x5.Length < 5)
         {
-            throw new ArgumentException("Color matrix must have 5 rows.", nameof(matrix5x5));
+            throw new ArgumentException(EngineText.Of("diag.runtime.color_matrix_rows"));
         }
 
         float[] skia = new float[20];
@@ -503,13 +504,27 @@ public sealed class GraphicsSurface : IDisposable
         float x,
         float y,
         FontRegistry fontRegistry,
-        PixelSamplingMode samplingMode = PixelSamplingMode.SmoothAntialiased)
+        PixelSamplingMode samplingMode = PixelSamplingMode.SmoothAntialiased,
+        GlyphMeasurer? glyphs = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(fontRegistry);
         if (string.IsNullOrEmpty(text))
         {
             return;
+        }
+
+        if (glyphs?.Rasterizer is not null)
+        {
+            using SKPaint? fill = BrushColor.Alpha > 0
+                ? new SKPaint { Color = BrushColor, Style = SKPaintStyle.Fill, IsAntialias = true }
+                : null;
+            using SKPaint? stroke = PenWidth > 0f && PenColor.Alpha > 0 ? CreatePenPaint(antialiased: true) : null;
+            if (glyphs.TryDrawHostText(_canvas, text, x, y, Font.Size, Font.FamilyName, Font.Style, samplingMode, fill, stroke))
+            {
+                MarkMutated();
+                return;
+            }
         }
 
         using SKFont skFont = fontRegistry.CreateFont(Font.FamilyName, Font.Size, Font.Style, samplingMode, out bool isCrisp);

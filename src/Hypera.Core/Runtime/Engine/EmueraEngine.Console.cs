@@ -307,6 +307,7 @@ public sealed partial class EmueraEngine
     {
         ConsoleBuffer.CurrentFontFamily = CurrentFontName;
         ConsoleBuffer.FontStyle = (FontStyleFlags)(CurrentFontStyle & 0xF);
+        html = ShownHtml(html);
         string plainText;
         if (isIsland)
         {

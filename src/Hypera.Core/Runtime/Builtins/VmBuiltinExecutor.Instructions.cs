@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -375,12 +376,12 @@ internal static partial class VmBuiltinExecutor
                 return null;
 
             case BuiltinInstructionKind.THROW:
-                throw new InvalidOperationException(w.HasArg(0) ? w.GetStr(0) : "Script THROW executed.");
+                throw new InvalidOperationException(w.HasArg(0) ? w.GetStr(0) : EngineText.Of("diag.runtime.script_throw"));
 
             case BuiltinInstructionKind.ASSERT:
                 if (engine.Options.UseDebugCommand && w.GetInt(0) == 0L)
                 {
-                    throw new InvalidOperationException("Script ASSERT failed.");
+                    throw new InvalidOperationException(EngineText.Of("diag.runtime.assert_failed"));
                 }
 
                 return null;

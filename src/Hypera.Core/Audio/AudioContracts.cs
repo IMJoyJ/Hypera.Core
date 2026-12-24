@@ -86,8 +86,9 @@ public sealed class NullAudioBackend : IAudioBackend
         ValidateChannelIndex(channelIndex);
         ArgumentException.ThrowIfNullOrWhiteSpace(virtualPath);
 
+        // Nobody can hear this backend, so only a looping sound, which lasts until it is stopped, reads as playing.
         _seChannels[channelIndex] = new AudioChannelSnapshot(
-            IsPlaying: true,
+            IsPlaying: loop,
             VirtualPath: virtualPath,
             Volume: ClampVolume(volume),
             IsLooping: loop);

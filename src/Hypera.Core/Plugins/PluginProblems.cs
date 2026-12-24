@@ -23,6 +23,21 @@ internal static class PluginProblems
         string code, DiagnosticSeverity severity, string format, string[] args, string? messageKey = null) =>
         Create(code, severity, null, format, args) with { MessageKey = messageKey };
 
+    public const int MaxListed = 100;
+
+    /// <summary>At most <see cref="MaxListed"/> problems, errors first, and one more that says how many are left out.</summary>
+    public static ImmutableArray<Diagnostic> Limit(ImmutableArray<Diagnostic> problems, string location)
+    {
+        if (problems.Length <= MaxListed + 1)
+        {
+            return problems;
+        }
+
+        Diagnostic[] ordered = [.. problems.OrderByDescending(static p => p.Severity == DiagnosticSeverity.Error)];
+        string left = (ordered.Length - MaxListed).ToString(CultureInfo.InvariantCulture);
+        return [.. ordered[..MaxListed], Create("HPX1106", ordered[MaxListed].Severity, location, "{0} more problems are not listed.", [left])];
+    }
+
     private static Diagnostic Create(string code, DiagnosticSeverity severity, string? path, string format, string[] args) =>
         new(
             code,

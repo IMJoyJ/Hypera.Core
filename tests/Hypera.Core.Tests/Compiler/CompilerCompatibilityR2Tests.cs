@@ -570,7 +570,7 @@ public sealed class CompilerCompatibilityR2Tests
         Assert.Contains(liveComp.Diagnostics, d => d.Code == "ERA1635" && d.Severity == DiagnosticSeverity.Warning);
 
         var vfs = new CompilerMemoryVfs().AddFile("ERB/MAIN.ERB", liveErb);
-        using var engine = new EmueraEngine(liveComp.Module, vfs);
+        using var engine = new EmueraEngine(liveComp.Module, vfs) { Language = "en" };
         engine.PushEntryFrame(liveComp.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
         EngineStepStatus status = engine.Step(10_000);
         Assert.Equal(EngineStepStatus.Faulted, status);

@@ -6,18 +6,28 @@ namespace Hypera.Rendering;
 
 public sealed partial class GlyphMeasurer
 {
-    private CachedDrawPlan BuildDrawPlanLocked(ReadOnlySpan<char> span, CachedFontEntry entry, FontStyleFlags style)
+    private CachedDrawPlan BuildDrawPlanLocked(
+        ReadOnlySpan<char> span,
+        CachedFontEntry entry,
+        FontStyleFlags style,
+        string? fontFamily)
     {
         if (entry.IsCrispTileMode)
         {
-            return BuildCrispTileDrawPlanLocked(span, entry);
+            return BuildCrispTileDrawPlanLocked(span, entry, style, fontFamily);
         }
 
-        return BuildStandardDrawPlanLocked(span, entry, style);
+        return BuildStandardDrawPlanLocked(span, entry, style, fontFamily);
     }
 
-    private static CachedDrawPlan BuildCrispTileDrawPlanLocked(ReadOnlySpan<char> span, CachedFontEntry entry)
+    private CachedDrawPlan BuildCrispTileDrawPlanLocked(
+        ReadOnlySpan<char> span,
+        CachedFontEntry entry,
+        FontStyleFlags style,
+        string? fontFamily)
     {
+        var segments = new List<DrawPlanSegment>(1);
+        var host = new HostRunBuilder(segments, entry, style, fontFamily?.Trim() ?? string.Empty);
         var glyphs = new List<ushort>(span.Length);
         var positions = new List<SKPoint>(span.Length);
 
@@ -25,17 +35,28 @@ public sealed partial class GlyphMeasurer
         int i = 0;
         while (i < span.Length)
         {
+            int cpStart = i;
             int codePoint = DecodeCodePoint(span, ref i);
             ushort gid = entry.Glyphs.GetGlyph(entry.Font, codePoint);
             float adv = GetCrispGlyphAdvance(gid, entry.Font, entry.HbData);
+            if (gid == 0 && codePoint >= 0x20 && Rasterizer is not null)
+            {
+                // The room stays that of the font's own box, as on every host.
+                host.Add(span[cpStart..i], MathF.Round(cursorX), adv);
+                cursorX += adv;
+                continue;
+            }
+
+            host.Flush();
             glyphs.Add(gid);
             positions.Add(new SKPoint(MathF.Round(cursorX), 0f));
             cursorX += adv;
         }
 
+        host.Flush();
         if (glyphs.Count == 0)
         {
-            return new CachedDrawPlan(0f, []);
+            return new CachedDrawPlan(cursorX, [.. segments]);
         }
 
         using var builder = new SKTextBlobBuilder();
@@ -43,14 +64,23 @@ public sealed partial class GlyphMeasurer
         run.SetGlyphs(CollectionsMarshal.AsSpan(glyphs));
         run.SetPositions(CollectionsMarshal.AsSpan(positions));
         SKTextBlob? blob = builder.Build();
-        return blob is not null
-            ? new CachedDrawPlan(cursorX, [new DrawPlanSegment(blob, null, 0f, null)])
-            : new CachedDrawPlan(cursorX, []);
+        if (blob is not null)
+        {
+            segments.Add(new DrawPlanSegment(blob, null, 0f, null));
+        }
+
+        return new CachedDrawPlan(cursorX, [.. segments]);
     }
 
-    private CachedDrawPlan BuildStandardDrawPlanLocked(ReadOnlySpan<char> span, CachedFontEntry entry, FontStyleFlags style)
+    private CachedDrawPlan BuildStandardDrawPlanLocked(
+        ReadOnlySpan<char> span,
+        CachedFontEntry entry,
+        FontStyleFlags style,
+        string? fontFamily)
     {
         var segments = new List<DrawPlanSegment>(4);
+        var host = new HostRunBuilder(segments, entry, style, fontFamily?.Trim() ?? string.Empty);
+        int previous = 0;
         float? fullWidthAdvance = null;
         float cursorX = 0f;
 
@@ -89,6 +119,25 @@ public sealed partial class GlyphMeasurer
         {
             int cpStart = i;
             int codePoint = DecodeCodePoint(span, ref i);
+            int before = previous;
+            previous = codePoint;
+            if (IsHostGlyphLocked(codePoint, entry, style))
+            {
+                FlushBoxBatch();
+                if (cpStart > runStart)
+                {
+                    cursorX += AppendShapedRunSegmentLocked(segments, span[runStart..cpStart], cursorX, entry, activeFallback, style);
+                }
+
+                float advance = GetHostAdvanceLocked(codePoint, before, entry);
+                host.Add(span[cpStart..i], cursorX, advance);
+                cursorX += advance;
+                activeFallback = null;
+                runStart = i;
+                continue;
+            }
+
+            host.Flush();
             if (IsBoxDrawingOrGeometricSymbol(codePoint))
             {
                 if (cpStart > runStart)
@@ -182,6 +231,7 @@ public sealed partial class GlyphMeasurer
         }
 
         FlushBoxBatch();
+        host.Flush();
         return new CachedDrawPlan(cursorX, segments.Count == 0 ? [] : [.. segments]);
     }
 

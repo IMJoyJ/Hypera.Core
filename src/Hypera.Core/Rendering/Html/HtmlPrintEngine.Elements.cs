@@ -176,6 +176,7 @@ public static partial class HtmlPrintEngine
     private static ConsoleRenderPart BuildDivPart(
         Dictionary<string, string> attrs,
         string innerHtml,
+        IReadOnlyList<HtmlEffectSpan> innerEffects,
         float cursorX,
         long logicalLineId,
         long buttonGeneration,
@@ -287,6 +288,7 @@ public static partial class HtmlPrintEngine
         IReadOnlyList<ConsoleLine> children = string.IsNullOrEmpty(innerHtml)
             ? []
             : ParseToLines(
+                innerEffects,
                 innerHtml,
                 logicalLineId,
                 (int)MathF.Floor(innerMaxW),

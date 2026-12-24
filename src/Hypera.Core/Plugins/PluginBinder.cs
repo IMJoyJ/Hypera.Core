@@ -58,6 +58,9 @@ public static class PluginBinder
         private readonly Dictionary<string, Offer> _owners = new(StringComparer.OrdinalIgnoreCase);
         private readonly bool[] _joined;
         private int _claims;
+        private Dictionary<string, List<(int Unit, ExtensionSignature Written)>>? _users;
+        private readonly Dictionary<string, Binding> _trials = new(StringComparer.Ordinal);
+        private long _adviceBudget = 50_000;
 
         // Units in the order in which they joined, waiting for their used and for their declared instructions.
         private readonly Queue<int> _used = new([Game]);
@@ -333,7 +336,66 @@ public static class PluginBinder
             misfit = group.Misfits.Find(m => m.Claims <= decided);
             return misfit is not null
                 ? MemberDoesNotFit(severity, name, misfit)
-                : BindingProblems.DecidedEarlier(severity, name, plugin, _plugins[owner!.Value.Group.Plugin].Id);
+                : DecidedEarlier(severity, name, unit, group.Plugin, owner!.Value.Group.Plugin);
+        }
+
+        /// <summary>
+        /// Advice that holds: what has to be switched off or moved so that a plugin gets an instruction is found by
+        /// binding again that way.
+        /// </summary>
+        private Diagnostic DecidedEarlier(DiagnosticSeverity severity, string name, int unit, int plugin, int owner)
+        {
+            var off = new List<int> { owner };
+            while (true)
+            {
+                if (!TryOwnerOf(name, [.. Enumerable.Range(0, _plugins.Count).Where(i => !off.Contains(i))], out int? next))
+                {
+                    return BindingProblems.DecidedUnexplored(severity, name, _plugins[plugin].Id, _plugins[owner].Id);
+                }
+
+                if (next == plugin)
+                {
+                    return BindingProblems.DecidedEarlier(severity, name, _plugins[plugin].Id, [.. off.Select(i => _plugins[i].Id)]);
+                }
+
+                if (next is not { } other || other == unit)
+                {
+                    break;
+                }
+
+                off.Add(other);
+            }
+
+            var moved = Enumerable.Range(0, _plugins.Count).Where(i => i != plugin).ToList();
+            moved.Insert(moved.IndexOf(owner), plugin);
+            return TryOwnerOf(name, moved, out int? then)
+                ? BindingProblems.DecidedForGood(severity, name, _plugins[plugin].Id, _plugins[owner].Id, movingHelps: then == plugin)
+                : BindingProblems.DecidedUnexplored(severity, name, _plugins[plugin].Id, _plugins[owner].Id);
+        }
+
+        /// <summary>Who would get an instruction if only these plugins were enabled, in this order.</summary>
+        private bool TryOwnerOf(string name, List<int> order, out int? owner)
+        {
+            // Many instructions lead to the same trial, and a trial answers for all of them.
+            string key = string.Join(',', order);
+            owner = null;
+            if (!_trials.TryGetValue(key, out Binding? trial))
+            {
+                // A report is made whenever a game is loaded, so only so much is spent on advice.
+                long cost = order.Sum(i => (long)_plugins[i].Instructions.Length + _plugins[i].Imports.Length) + _gameImports.Length;
+                if (cost > _adviceBudget)
+                {
+                    return false;
+                }
+
+                _adviceBudget -= cost;
+                trial = new Binding(_gameImports, [.. order.Select(i => _plugins[i])]);
+                trial.Run();
+                _trials.Add(key, trial);
+            }
+
+            owner = trial._owners.TryGetValue(name, out Offer offer) ? order[offer.Group.Plugin] : null;
+            return true;
         }
 
         private Diagnostic MemberDoesNotFit(DiagnosticSeverity severity, string name, Misfit misfit) =>
@@ -399,6 +461,10 @@ public static class PluginBinder
                             Written(misfit.Member))
                         : MemberDoesNotFit(DiagnosticSeverity.Info, misfit.Needed, misfit));
                 }
+                else if (ServedBefore(group) is var (name, owner))
+                {
+                    notes.Add(BindingProblems.AlreadyServed(DiagnosticSeverity.Info, name, plugin.Id, _plugins[owner].Id));
+                }
             }
 
             return new(
@@ -406,6 +472,60 @@ public static class PluginBinder
                 _joined[index] ? PluginBindingState.Linked : PluginBindingState.NotNeeded,
                 serves.ToImmutable(),
                 notes.ToImmutable());
+        }
+
+        /// <summary>
+        /// The first instruction of a group that somebody uses and that an earlier plugin serves, so that the order
+        /// of the two decides who runs it.
+        /// </summary>
+        private (string Name, int Owner)? ServedBefore(Group group)
+        {
+            foreach (PluginInstruction member in group.Members)
+            {
+                string name = member.Signature.Name;
+                if (!_owners.TryGetValue(name, out Offer owner) || owner.Group.Plugin >= group.Plugin)
+                {
+                    continue;
+                }
+
+                foreach ((int unit, ExtensionSignature written) in Users(name))
+                {
+                    if (unit != group.Plugin && written.CanBeServedBy(member.Signature))
+                    {
+                        return (name, owner.Group.Plugin);
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>How the game and the linked plugins write a name that they import.</summary>
+        private List<(int Unit, ExtensionSignature Written)> Users(string name)
+        {
+            if (_users is null)
+            {
+                _users = new(StringComparer.OrdinalIgnoreCase);
+                for (int unit = Game; unit < _plugins.Count; unit++)
+                {
+                    if (unit != Game && !_joined[unit])
+                    {
+                        continue;
+                    }
+
+                    foreach (ExtensionImport import in ImportsOf(unit))
+                    {
+                        if (!_users.TryGetValue(import.Signature.Name, out List<(int, ExtensionSignature)>? users))
+                        {
+                            _users.Add(import.Signature.Name, users = []);
+                        }
+
+                        users.Add((unit, import.Signature));
+                    }
+                }
+            }
+
+            return _users.GetValueOrDefault(name) ?? [];
         }
 
         private static bool Same(string first, string second) =>

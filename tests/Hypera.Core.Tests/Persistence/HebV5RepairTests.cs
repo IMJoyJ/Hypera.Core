@@ -4,6 +4,7 @@ using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
+using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Runtime;
 using Hypera.Tests.Compiler;
@@ -390,9 +391,12 @@ public sealed class HebV5RepairTests : IDisposable
         heb[4] = 4;
         File.WriteAllBytes(Path.Combine(game, "game.heb"), heb);
 
-        using HyperaGameHost host = HyperaGameHost.LoadFromDirectory(game, new HyperaGameLoadOptions { AutoStartSystemFlow = false });
+        using HyperaGameHost host = HyperaGameHost.LoadFromDirectory(game, new HyperaGameLoadOptions { AutoStartSystemFlow = false, Language = "en" });
         Assert.Equal((ushort)4, host.PrebuiltBytecodeFallback?.FoundVersion);
-        Assert.Contains(host.Engine.ConsoleBuffer.GetAllPlainTextLines(), static line => line.Contains("game.heb", StringComparison.Ordinal));
+        // In the player's language, not in the program's.
+        Assert.Contains(
+            host.Engine.ConsoleBuffer.GetAllPlainTextLines(),
+            static line => line == HyperaLocalizer.Default.Format("diag.heb.fallback_to_source", "en", null, "4"));
         using var shared = HyperaGameHost.LoadFromDirectory(game, new HyperaGameLoadOptions { SharedPackage = host.CreateSharedPackage() });
         Assert.NotNull(shared.PrebuiltBytecodeFallback);
     }

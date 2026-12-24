@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Runtime;
@@ -251,7 +252,7 @@ public sealed partial class RuntimeDynamicCompiler
     {
         if (v.Scope != VariableScopeKind.FunctionStatic || string.IsNullOrEmpty(v.OwnerFunctionName))
         {
-            throw new KeyNotFoundException($"Unknown variable '{v.Name}'.");
+            throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", v.Name));
         }
 
         string qualifiedName = $"{v.Name}@{v.OwnerFunctionName}";
@@ -272,7 +273,7 @@ public sealed partial class RuntimeDynamicCompiler
             return true;
         }
 
-        throw new KeyNotFoundException($"Unknown variable '{qualifiedName}'.");
+        throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", qualifiedName));
     }
 
     private static int ResolveVirtualFuncStaticForWrite(
@@ -282,7 +283,7 @@ public sealed partial class RuntimeDynamicCompiler
     {
         if (v.Scope != VariableScopeKind.FunctionStatic || string.IsNullOrEmpty(v.OwnerFunctionName))
         {
-            throw new KeyNotFoundException($"Unknown variable '{v.Name}'.");
+            throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", v.Name));
         }
 
         string qualifiedName = $"{v.Name}@{v.OwnerFunctionName}";
@@ -304,7 +305,7 @@ public sealed partial class RuntimeDynamicCompiler
             return ifaceSlotId;
         }
 
-        throw new KeyNotFoundException($"Unknown variable '{qualifiedName}'.");
+        throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_variable", qualifiedName));
     }
 
     private static void ValidateVirtualFuncStaticBounds(ResolvedVariable v, string qualifiedName, ReadOnlySpan<long> subs)
@@ -312,18 +313,18 @@ public sealed partial class RuntimeDynamicCompiler
         int dim0 = v.Dimensions.IsDefaultOrEmpty ? 0 : v.Dimensions[0];
         if (dim0 <= 0)
         {
-            throw new IndexOutOfRangeException($"Variable '{qualifiedName}' has zero capacity.");
+            throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.zero_capacity", qualifiedName));
         }
 
         if (subs.Length > 1)
         {
-            throw new ArgumentException($"Variable '{qualifiedName}' expects at most 1 subscript, got {subs.Length}.");
+            throw new ArgumentException(EngineText.Of("diag.runtime.one_subscript_only", qualifiedName, subs.Length));
         }
 
         long idx0 = subs.Length == 1 ? subs[0] : 0L;
         if ((ulong)idx0 >= (ulong)dim0)
         {
-            throw new IndexOutOfRangeException($"Subscript {idx0} is out of bounds for '{qualifiedName}[0..{dim0 - 1}]'.");
+            throw new IndexOutOfRangeException(EngineText.Of("diag.runtime.subscript_out_of_range", idx0, qualifiedName, dim0 - 1));
         }
     }
 }

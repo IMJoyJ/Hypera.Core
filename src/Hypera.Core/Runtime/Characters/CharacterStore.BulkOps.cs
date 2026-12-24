@@ -1,3 +1,5 @@
+using Hypera.Localization;
+
 namespace Hypera.Runtime;
 
 public sealed partial class CharacterStore
@@ -104,7 +106,7 @@ public sealed partial class CharacterStore
         ValidateCharaRange(startChara, actualEnd);
         if (startChara >= actualEnd)
         {
-            throw new ArgumentOutOfRangeException(nameof(startChara), "Character range for MAXCARRAY/MINCARRAY cannot be empty.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.empty_character_range"));
         }
 
         CharacterSlotSchema schema = GetIntSchemaOrThrow(slotId);

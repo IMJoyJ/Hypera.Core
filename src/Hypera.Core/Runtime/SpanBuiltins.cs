@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -66,7 +67,7 @@ public static class SpanBuiltins
         int actualEnd = end < 0 ? array.Length : end;
         if (start < 0 || actualEnd > array.Length || start > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), $"FINDELEMENT range [{start}..{actualEnd}) is outside array bounds [0..{array.Length}).");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.findelement_range", start, actualEnd, array.Length));
         }
 
         if (start >= actualEnd)
@@ -92,7 +93,7 @@ public static class SpanBuiltins
         int actualEnd = end < 0 ? array.Length : end;
         if (start < 0 || actualEnd > array.Length || start > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), $"FINDELEMENT range [{start}..{actualEnd}) is outside array bounds [0..{array.Length}).");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.findelement_range", start, actualEnd, array.Length));
         }
 
         if (start >= actualEnd)
@@ -195,7 +196,7 @@ public static class SpanBuiltins
     {
         if ((uint)start >= (uint)array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), start, "ARRAYSHIFT start index out of range.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arrayshift_start"));
         }
 
         int actualCount = count < 0 ? array.Length - start : Math.Min(count, array.Length - start);
@@ -228,7 +229,7 @@ public static class SpanBuiltins
     {
         if ((uint)start >= (uint)array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), start, "ARRAYREMOVE start index out of range.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arrayremove_start"));
         }
 
         if (count <= 0 || (long)start + count >= array.Length)
@@ -246,13 +247,13 @@ public static class SpanBuiltins
     {
         if ((uint)start >= (uint)array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), start, "ARRAYSORT start index out of range.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arraysort_start"));
         }
 
         int actualCount = count <= 0 ? array.Length - start : count;
         if ((long)start + actualCount > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(count), count, "ARRAYSORT count exceeds array length.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arraysort_count"));
         }
 
         Span<long> slice = array.Slice(start, actualCount);
@@ -267,13 +268,13 @@ public static class SpanBuiltins
     {
         if ((uint)start >= (uint)array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), start, "ARRAYSORT start index out of range.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arraysort_start"));
         }
 
         int actualCount = count <= 0 ? array.Length - start : count;
         if ((long)start + actualCount > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(count), count, "ARRAYSORT count exceeds array length.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arraysort_count"));
         }
 
         Span<double> slice = MemoryMarshal.Cast<long, double>(array.Slice(start, actualCount));
@@ -288,13 +289,13 @@ public static class SpanBuiltins
     {
         if ((uint)start >= (uint)array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), start, "ARRAYSORT start index out of range.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arraysort_start"));
         }
 
         int actualCount = count <= 0 ? array.Length - start : count;
         if ((long)start + actualCount > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(count), count, "ARRAYSORT count exceeds array length.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.arraysort_count"));
         }
 
         Span<string> slice = array.Slice(start, actualCount);
@@ -518,7 +519,7 @@ public static class SpanBuiltins
         ReadOnlySpan<long> slice = SliceHalfOpen(array, start, end);
         if (slice.IsEmpty)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), "MAXARRAY range cannot be empty.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.maxarray_empty"));
         }
 
         long max = slice[0];
@@ -538,7 +539,7 @@ public static class SpanBuiltins
         ReadOnlySpan<long> slice = SliceHalfOpen(array, start, end);
         if (slice.IsEmpty)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), "MINARRAY range cannot be empty.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.minarray_empty"));
         }
 
         long min = slice[0];
@@ -721,7 +722,7 @@ public static class SpanBuiltins
         double result = Math.Pow(x, y);
         if (double.IsNaN(result) || double.IsInfinity(result) || result >= long.MaxValue || result <= long.MinValue)
         {
-            throw new OverflowException($"POWER({x}, {y}) overflowed Int64 range.");
+            throw new OverflowException(EngineText.Of("diag.runtime.power_overflow", x, y));
         }
 
         return (long)result;
@@ -731,7 +732,7 @@ public static class SpanBuiltins
     {
         if (value < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(value), value, "SQRT argument cannot be negative.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.sqrt_negative"));
         }
 
         return (long)Math.Sqrt(value);
@@ -743,7 +744,7 @@ public static class SpanBuiltins
     {
         if (value <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(value), value, "LOG argument must be positive.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.log_positive"));
         }
 
         return (long)Math.Log(value);
@@ -753,7 +754,7 @@ public static class SpanBuiltins
     {
         if (value <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(value), value, "LOG10 argument must be positive.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.log10_positive"));
         }
 
         return (long)Math.Log10(value);
@@ -764,14 +765,14 @@ public static class SpanBuiltins
         double exp = Math.Exp(value);
         if (double.IsInfinity(exp) || exp >= long.MaxValue)
         {
-            throw new OverflowException($"EXPONENT({value}) overflowed Int64.");
+            throw new OverflowException(EngineText.Of("diag.runtime.exponent_overflow", value));
         }
 
         return (long)exp;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static long Abs(long value) => value == long.MinValue ? throw new OverflowException("ABS(Int64.MinValue) overflows.") : Math.Abs(value);
+    public static long Abs(long value) => value == long.MinValue ? throw new OverflowException(EngineText.Of("diag.runtime.abs_overflow")) : Math.Abs(value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Sign(long value) => Math.Sign(value);
@@ -831,7 +832,7 @@ public static class SpanBuiltins
     {
         if ((ulong)bitIndex >= 64UL)
         {
-            throw new ArgumentOutOfRangeException(nameof(bitIndex), bitIndex, "Bit index must be in [0..63].");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.bit_index"));
         }
     }
 
@@ -841,7 +842,7 @@ public static class SpanBuiltins
         int actualEnd = end < 0 ? array.Length : end;
         if (start < 0 || actualEnd < start || actualEnd > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), $"Invalid array range [{start}..{actualEnd}) for length {array.Length}.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.array_range", start, actualEnd, array.Length));
         }
 
         return array.Slice(start, actualEnd - start);
@@ -853,7 +854,7 @@ public static class SpanBuiltins
         int actualEnd = end < 0 ? array.Length : end;
         if (start < 0 || actualEnd < start || actualEnd > array.Length)
         {
-            throw new ArgumentOutOfRangeException(nameof(start), $"Invalid array range [{start}..{actualEnd}) for length {array.Length}.");
+            throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.array_range", start, actualEnd, array.Length));
         }
 
         return array.Slice(start, actualEnd - start);

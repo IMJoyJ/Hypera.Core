@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Xml;
 using Hypera.VirtualFs;
 
@@ -32,7 +33,7 @@ public static class DatabaseXmlMapHelper
             return new MemoryStream(writableStorage.ReadAllBytes(normalizedPath), writable: false);
         }
 
-        throw new FileNotFoundException($"XML map file not found in virtual file system: '{rawXmlPath}'.", rawXmlPath);
+        throw new FileNotFoundException(EngineText.Of("diag.runtime.xml_map_missing", rawXmlPath), rawXmlPath);
     }
 
     /// <summary>

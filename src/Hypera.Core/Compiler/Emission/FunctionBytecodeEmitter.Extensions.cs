@@ -31,14 +31,7 @@ internal sealed partial class FunctionBytecodeEmitter
     /// <summary>Asking for an instruction by a constant name counts as using it.</summary>
     private void UseExtensionNamedBy(ExprNode? name)
     {
-        string? text = name switch
-        {
-            StrLiteralExpr literal => literal.Value,
-            VariableAccessExpr { Variable: { IsConst: true, IsCalc: false, DefaultStrValues: { IsDefaultOrEmpty: false } values }, Subscripts.Length: 0 } => values[0],
-            _ => null,
-        };
-
-        if (text is not null && _module.Symbols.TryGetExtension(text, out ExtensionDeclaration declaration))
+        if (SymbolTable.ConstantName(name) is { } text && _module.Symbols.TryGetExtension(text, out ExtensionDeclaration declaration))
         {
             _module.UseExtension(declaration.Index);
         }

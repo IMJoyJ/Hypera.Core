@@ -1022,6 +1022,8 @@ ReplayEventKind, AudioPlaying, 15
 ReplayEventKind, AsyncTaskCompleted, 128
 ReplayEventKind, HttpResponseChunk, 129
 ReplayEventKind, WebSocketFrame, 130
+ReplayEventKind, AsyncWaitTimedOut, 131
+ReplayEventKind, RequestSent, 132
 BoundarySkipKind, MouseSkip, 0
 BoundarySkipKind, MessageSkip, 1
 BoundarySkipKind, MessageOrMouseSkip, 2
@@ -1054,3 +1056,4 @@ BuiltinInstructionKind, HPR_LAYER_TRANSFORM, 312
 BuiltinInstructionKind, HPR_AUDIO_FADE, 313
 BuiltinMethodKind, HPR_HASINSTR, 308
 BuiltinMethodKind, HPR_AUDIO_STATE, 309
+BuiltinMethodKind, HPR_ARGCOUNT, 310

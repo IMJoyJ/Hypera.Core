@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Data;
@@ -172,7 +173,7 @@ internal static partial class VmBuiltinExecutor
             string sLookup = DefaultRuntimeDynamicEvaluator.ResolveLookupVariableName(vars, frame, srcName, null);
             if (!vars.TryResolveSlot(sLookup, out srcSlot))
             {
-                throw new KeyNotFoundException($"ARRAYCOPY source variable '{srcName}' not found.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.arraycopy_source_missing", srcName));
             }
         }
 
@@ -181,7 +182,7 @@ internal static partial class VmBuiltinExecutor
             string dLookup = DefaultRuntimeDynamicEvaluator.ResolveLookupVariableName(vars, frame, dstName, null);
             if (!vars.TryResolveSlot(dLookup, out dstSlot))
             {
-                throw new KeyNotFoundException($"ARRAYCOPY destination variable '{dstName}' not found.");
+                throw new KeyNotFoundException(EngineText.Of("diag.runtime.arraycopy_target_missing", dstName));
             }
         }
 
@@ -189,7 +190,7 @@ internal static partial class VmBuiltinExecutor
         VariableValueKind dstKind = dstIsLocal ? dstLoc!.ValueKind : vars.GetSlotOrThrow(dstSlot).ValueKind;
         if (srcKind != dstKind)
         {
-            throw new InvalidOperationException($"ARRAYCOPY type mismatch between '{srcName}' and '{dstName}'.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.arraycopy_type_mismatch", srcName, dstName));
         }
 
         if (srcKind != VariableValueKind.Str)

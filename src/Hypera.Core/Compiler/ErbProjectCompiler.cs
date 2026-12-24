@@ -231,7 +231,32 @@ public sealed partial class ErbProjectCompiler
         // ---------------------------------------------------------------------
         // Phase 4: Reachability Analysis & Flat Register Bytecode Emission
         // ---------------------------------------------------------------------
-        HashSet<UserFunctionSymbol>? reachableSet = ComputeReachableFunctions(parsedUnits, symbols);
+        // A body compiled on the side: it tells what the body calls and whether it compiles, and leaves no trace.
+        (bool Compiles, HashSet<int> Targets) Try(ParsedFunctionUnit unit)
+        {
+            var scratch = new ModuleEmitBuilder(symbols);
+            var found = new DiagnosticBag();
+            int restartPc = unit.Symbol.RestartBodyPc;
+            try
+            {
+                CompileFunctionUnit(unit, skipBody: false, external.IsDebugMode, scratch, symbols, lexer, exprParser, found, null, null);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return (false, []);
+            }
+            finally
+            {
+                unit.Symbol.RestartBodyPc = restartPc;
+            }
+
+            HashSet<int> targets = [.. scratch.ToInstructionArray()
+                .Where(static i => i.Op is OpCode.Call or OpCode.TryCall or OpCode.JumpFunc or OpCode.TryJumpFunc)
+                .Select(static i => (int)i.Immediate)];
+            return (!found.HasErrors && unit.EntryErrorTrapMessage is null, targets);
+        }
+
+        Reachability? reachable = ComputeReachableFunctions(parsedUnits, symbols, unit => Try(unit).Targets);
 
         var descriptorsById = new FunctionDescriptor[symbols.AllFunctions.Count];
         var missingFuncWarnedFiles = _options.FunctionNotFoundWarning == DisplayWarningFlag.ONCE
@@ -253,7 +278,15 @@ public sealed partial class ErbProjectCompiler
         foreach (ParsedFunctionUnit unit in parsedUnits)
         {
             UserFunctionSymbol fn = unit.Symbol;
-            bool isUncalled = reachableSet is not null && !reachableSet.Contains(fn);
+            bool isUncalled = reachable is not null && !reachable.Called.Contains(fn);
+            bool skipBody = false;
+            if (isUncalled)
+            {
+                bool named = reachable!.Named.Contains(fn);
+                skipBody = _options.IgnoreUncalledFunction && !(named && Try(unit).Compiles);
+                isUncalled = skipBody || !named;
+            }
+
             if (isUncalled
                 && !fn.IsEvent
                 && !fn.IsSystem
@@ -289,7 +322,6 @@ public sealed partial class ErbProjectCompiler
                 }
             }
 
-            bool skipBody = _options.IgnoreUncalledFunction && isUncalled && !fn.IsExported;
             descriptorsById[fn.FunctionId] = CompileFunctionUnit(
                 unit,
                 skipBody,
@@ -323,6 +355,8 @@ public sealed partial class ErbProjectCompiler
         {
             diagnostics.DowngradeErrorsFrom(0);
         }
+
+        ReportWhatNoFileHolds(parsedUnits, descriptorsById, symbols, diagnostics);
 
         if (_options.DisplayWarningLevel >= 3)
         {

@@ -227,12 +227,11 @@ internal sealed partial class FunctionBytecodeEmitter
         bool expectsStr,
         bool isMethodCall,
         bool isTry,
-        bool isJump)
+        bool isJump,
+        Action? beforeCall = null)
     {
-        if (IsOptimized)
-        {
-            args = TrimTrailingNullArgs(args);
-        }
+        // Left-out arguments at the end are no arguments, in every profile: HPR_ARGCOUNT counts what a call passes.
+        args = TrimTrailingNullArgs(args);
 
         UserFunctionSymbol? targetSym = targetFunctionId >= 0 && targetFunctionId < _module.Symbols.AllFunctions.Count
             ? _module.Symbols.AllFunctions[targetFunctionId]
@@ -252,6 +251,7 @@ internal sealed partial class FunctionBytecodeEmitter
             ? (isTry ? OpCode.TryJumpFunc : OpCode.JumpFunc)
             : (isTry ? OpCode.TryCall : OpCode.Call);
 
+        beforeCall?.Invoke();
         _module.Emit(Instruction.Reg4(op, dstReturnReg, intBase, strBase, (ushort)args.Length, targetFunctionId, aux));
         ReleaseTempRegs(mark);
     }
@@ -263,12 +263,10 @@ internal sealed partial class FunctionBytecodeEmitter
         bool expectsStr,
         bool isMethodCall,
         bool isTry,
-        bool isJump)
+        bool isJump,
+        Action? beforeCall = null)
     {
-        if (IsOptimized)
-        {
-            args = TrimTrailingNullArgs(args);
-        }
+        args = TrimTrailingNullArgs(args);
 
         var mark = MarkTempRegs();
         ushort nameStrReg = EmitExprToStrReg(funcNameExpr);
@@ -284,6 +282,7 @@ internal sealed partial class FunctionBytecodeEmitter
             | (isTry ? BytecodeAbi.DynamicCallTryBit : 0)
             | (hasRefWindow ? BytecodeAbi.DynamicCallHasRefWindowBit : 0);
         OpCode op = isJump ? OpCode.JumpFuncDynamic : OpCode.CallDynamic;
+        beforeCall?.Invoke();
         _module.Emit(Instruction.Reg4(op, dstReturnReg, intBase, strBase, (ushort)args.Length, imm, aux));
         ReleaseTempRegs(mark);
     }

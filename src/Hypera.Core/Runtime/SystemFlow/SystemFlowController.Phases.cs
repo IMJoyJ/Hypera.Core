@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -39,8 +40,8 @@ public sealed partial class SystemFlowController
         _engine.PrintButtonLine($"[0] {rep.TitleMenuString0}", 0);
         _engine.PrintButtonLine($"[1] {rep.TitleMenuString1}", 1);
 
-        RequestSystemInput(InputRequestKind.IntValue);
         State = SystemFlowState.OpeningWaitInput;
+        RequestSystemInput(InputRequestKind.IntValue);
     }
 
     private void HandleOpeningInput(long choice)
@@ -67,8 +68,8 @@ public sealed partial class SystemFlowController
         }
         else
         {
-            RequestSystemInput(InputRequestKind.IntValue);
             State = SystemFlowState.OpeningWaitInput;
+            RequestSystemInput(InputRequestKind.IntValue);
         }
     }
 
@@ -78,7 +79,7 @@ public sealed partial class SystemFlowController
         State = SystemFlowState.NormalScript;
         if (!_engine.TryPushEventGroup("EVENTFIRST"))
         {
-            throw new InvalidOperationException("Required Era event function '@EVENTFIRST' was not found.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_eventfirst"));
         }
     }
 
@@ -100,7 +101,7 @@ public sealed partial class SystemFlowController
             }
 
             VariableStore vars = _engine.RequireVariableStore();
-            vars.SaveDataText = DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss ", CultureInfo.InvariantCulture);
+            vars.SaveDataText = _engine.Boundary.ReadSaveTime().ToString("yyyy/MM/dd HH:mm:ss ", CultureInfo.InvariantCulture);
             State = SystemFlowState.AutoSaveAfterSaveInfo;
             _engine.TryPushNamedFunction("SAVEINFO");
             return;
@@ -135,8 +136,8 @@ public sealed partial class SystemFlowController
             }
 
             // Out of stock or insufficient money -> re-wait in shop
-            RequestSystemInput(InputRequestKind.IntValue);
             State = SystemFlowState.ShopWaitInput;
+            RequestSystemInput(InputRequestKind.IntValue);
             return;
         }
 
@@ -144,7 +145,7 @@ public sealed partial class SystemFlowController
         State = SystemFlowState.ShopAfterEventBuy;
         if (!_engine.TryPushNamedFunction("USERSHOP"))
         {
-            throw new InvalidOperationException("Required Era system function '@USERSHOP' was not found.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_usershop"));
         }
     }
 
@@ -257,8 +258,8 @@ public sealed partial class SystemFlowController
             return;
         }
 
-        RequestSystemInput(InputRequestKind.IntValue);
         State = SystemFlowState.TrainWaitInput;
+        RequestSystemInput(InputRequestKind.IntValue);
     }
 
     private void HandleTrainInput(long inputVal, bool isFromCallTrain = false)
@@ -294,7 +295,7 @@ public sealed partial class SystemFlowController
             State = SystemFlowState.TrainAfterEventComEnd;
             if (!_engine.TryPushNamedFunction("USERCOM"))
             {
-                throw new InvalidOperationException("Required Era system function '@USERCOM' was not found.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_usercom"));
             }
         }
     }
@@ -320,7 +321,7 @@ public sealed partial class SystemFlowController
         State = SystemFlowState.TrainAfterComXX;
         if (!_engine.TryPushNamedFunction($"COM{selectCom}"))
         {
-            throw new InvalidOperationException($"Required Era command function '@COM{selectCom}' was not found.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_command", selectCom));
         }
     }
 
@@ -337,7 +338,7 @@ public sealed partial class SystemFlowController
         State = SystemFlowState.TrainAfterSourceCheck;
         if (!_engine.TryPushNamedFunction("SOURCE_CHECK"))
         {
-            throw new InvalidOperationException("Required Era system function '@SOURCE_CHECK' was not found.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_source_check"));
         }
     }
 
@@ -365,8 +366,8 @@ public sealed partial class SystemFlowController
         if (_needWaitAfterEventComEnd && !_isCallTrainActive)
         {
             _needWaitAfterEventComEnd = false;
-            RequestSystemInput(InputRequestKind.AnyKey);
             State = SystemFlowState.TrainComEndWaitAnyKey;
+            RequestSystemInput(InputRequestKind.AnyKey);
             return;
         }
 
@@ -384,8 +385,8 @@ public sealed partial class SystemFlowController
             }
             else
             {
-                RequestSystemInput(InputRequestKind.IntValue);
                 State = SystemFlowState.AblUpWaitInput;
+                RequestSystemInput(InputRequestKind.IntValue);
             }
         }
         else
@@ -394,7 +395,7 @@ public sealed partial class SystemFlowController
             State = SystemFlowState.AblUpAfterAblUpXX;
             if (!_engine.TryPushNamedFunction("USERABLUP"))
             {
-                throw new InvalidOperationException("Required Era system function '@USERABLUP' was not found.");
+                throw new InvalidOperationException(EngineText.Of("diag.runtime.missing_userablup"));
             }
         }
     }

@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
@@ -286,14 +287,14 @@ public sealed partial class DefaultRuntimeDynamicEvaluator
                 {
                     _pos++;
                     long div = ParseUnary();
-                    if (div == 0) throw new DivideByZeroException("Division by zero in dynamic expression.");
+                    if (div == 0) throw new DivideByZeroException(EngineText.Of("diag.runtime.division_by_zero"));
                     left /= div;
                 }
                 else if (_pos < _src.Length && _src[_pos] == '%')
                 {
                     _pos++;
                     long mod = ParseUnary();
-                    if (mod == 0) throw new DivideByZeroException("Modulo by zero in dynamic expression.");
+                    if (mod == 0) throw new DivideByZeroException(EngineText.Of("diag.runtime.modulo_by_zero"));
                     left %= mod;
                 }
                 else

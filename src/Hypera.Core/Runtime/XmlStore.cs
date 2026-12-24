@@ -30,6 +30,8 @@ public sealed class XmlStore
         _documents[docKey] = ParseXml(xml);
     }
 
+    internal void SetDocument(string key, XmlDocument document) => _documents[key ?? string.Empty] = document;
+
     public static string KeyFromInt(long id) => id.ToString(CultureInfo.InvariantCulture);
 
     public void RegisterVarExt(string name, bool isSavedata, bool isGlobal, string? initialXml = null, bool isStatic = false)
@@ -520,7 +522,7 @@ public sealed class XmlStore
         return true;
     }
 
-    private static XmlDocument ParseXml(string xml)
+    internal static XmlDocument ParseXml(string xml)
     {
         var doc = new XmlDocument { XmlResolver = null };
         doc.LoadXml(xml ?? string.Empty);

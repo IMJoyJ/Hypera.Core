@@ -70,7 +70,6 @@ public static class PluginSelection
 
         var plugins = ImmutableArray.CreateBuilder<PluginCandidate>();
         var leftOut = ImmutableArray.CreateBuilder<LeftOutPlugin>();
-        Version offered = Version.Parse(PluginInterface.Version);
         foreach (PluginSettingsEntry entry in entries)
         {
             if (!entry.Enabled || !byId.TryGetValue(entry.Id, out PluginCandidate? candidate))
@@ -78,15 +77,9 @@ public static class PluginSelection
                 continue;
             }
 
-            if (candidate.Package.Manifest.Engine > offered)
+            if (CheckEngine(candidate.Package) is { } tooNew)
             {
-                leftOut.Add(new(candidate, PluginProblems.Warning(
-                    "HPX1201",
-                    candidate.Package.Location,
-                    "Plugin '{0}' needs plugin interface {1}; this engine offers {2}.",
-                    candidate.Package.Id,
-                    candidate.Package.Manifest.Engine.ToString(),
-                    PluginInterface.Version)));
+                leftOut.Add(new(candidate, tooNew));
                 continue;
             }
 
@@ -96,7 +89,22 @@ public static class PluginSelection
         return new(
             [.. plugins.OrderBy(static c => c.IsShipped)],
             leftOut.ToImmutable(),
-            new PluginSettings([.. entries]));
+            settings with { Entries = [.. entries] });
+    }
+
+    /// <summary>Why this engine cannot run a plugin at all, or null when it can.</summary>
+    public static Diagnostic? CheckEngine(PluginPackage package)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        return package.Manifest.Engine > Version.Parse(PluginInterface.Version)
+            ? PluginProblems.Warning(
+                "HPX1201",
+                package.Location,
+                "Plugin '{0}' needs plugin interface {1}; this engine offers {2}.",
+                package.Id,
+                package.Manifest.Engine.ToString(),
+                PluginInterface.Version)
+            : null;
     }
 
     private static bool ComesBefore(PluginPackage first, PluginPackage second) =>

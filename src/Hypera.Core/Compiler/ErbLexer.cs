@@ -77,6 +77,103 @@ public sealed partial class ErbLexer
         LexModeFlags flags,
         char stopChar)
     {
+        if (!Nesting.IsOutermost)
+        {
+            return ScanTokens(text, ref pos, fileId, filePath, lineNo, baseColumn, diagnostics, flags, stopChar);
+        }
+
+        int start = pos;
+        try
+        {
+            BeginLine();
+            Nesting.Enter(Nesting.Operator);
+            return ScanTokens(text, ref pos, fileId, filePath, lineNo, baseColumn, diagnostics, flags, stopChar);
+        }
+        catch (LineLimitException limit)
+        {
+            ReportLineLimit(limit, MakeSpan(fileId, lineNo, baseColumn, start, 1), filePath, diagnostics);
+            pos = text.Length;
+            return [];
+        }
+        finally
+        {
+            Nesting.Reset();
+        }
+    }
+
+    private int _lineTokens;
+    private int _macroTokens;
+
+    /// <summary>Off for the lexer of a running game, which reads text for as long as the game runs.</summary>
+    internal bool LimitsMacroTotal { get; init; } = true;
+
+    private int _lineMacroTokens;
+
+    internal void BeginLine() => _lineTokens = _lineMacroTokens = 0;
+
+    internal void CountMacroTokens(int added)
+    {
+        CountLineToken(added);
+
+        // Only what is far above the use of macros in a game counts, so that no game reaches the total by its size.
+        int before = _lineMacroTokens;
+        _lineMacroTokens += added;
+        int heavy = Math.Max(0, _lineMacroTokens - CompileLimits.FreeMacroTokensPerLine)
+            - Math.Max(0, before - CompileLimits.FreeMacroTokensPerLine);
+        if (LimitsMacroTotal && (_macroTokens += heavy) > CompileLimits.MaxMacroTokens)
+        {
+            throw new TooManyMacroTokensException();
+        }
+    }
+
+    private void CountLineToken(int added = 1)
+    {
+        _lineTokens += added;
+        if (_lineTokens > CompileLimits.MaxLineTokens)
+        {
+            throw new TooManyTokensException();
+        }
+    }
+
+    internal static void ReportLineLimit(LineLimitException limit, SourceSpan span, string? filePath, DiagnosticBag diagnostics)
+    {
+        switch (limit)
+        {
+            case NestingTooDeepException:
+                ExpressionParser.ReportNestingTooDeep(diagnostics, span, filePath);
+                break;
+            case TooManyMacroTokensException:
+                diagnostics.ReportError(
+                    "ERA1127",
+                    $"#DEFINE macros add more than {CompileLimits.MaxMacroTokens} tokens to this compilation.",
+                    span,
+                    filePath,
+                    null,
+                    [CompileLimits.MaxMacroTokens.ToString()]);
+                break;
+            default:
+                diagnostics.ReportError(
+                    "ERA1124",
+                    $"This line has more than {CompileLimits.MaxLineTokens} tokens, macros expanded.",
+                    span,
+                    filePath,
+                    null,
+                    [CompileLimits.MaxLineTokens.ToString()]);
+                break;
+        }
+    }
+
+    private ImmutableArray<ErbToken> ScanTokens(
+        string text,
+        ref int pos,
+        int fileId,
+        string? filePath,
+        int lineNo,
+        int baseColumn,
+        DiagnosticBag diagnostics,
+        LexModeFlags flags,
+        char stopChar)
+    {
         var tokens = new List<ErbToken>(16);
         int parenDepth = 0;
         int bracketDepth = 0;
@@ -345,7 +442,9 @@ public sealed partial class ErbLexer
                 {
                     int start = pos;
                     pos += 2;
+                    Nesting.Enter(Nesting.Call);
                     RawFormPart yenAt = ScanYenAtPart(text, ref pos, start, fileId, filePath, lineNo, baseColumn, diagnostics);
+                    Nesting.Exit(Nesting.Call);
                     tokens.Add(new ErbToken(
                         ErbTokenKind.InlineYenAtForm,
                         MakeSpan(fileId, lineNo, baseColumn, start, pos - start),
@@ -423,6 +522,7 @@ public sealed partial class ErbLexer
                 bracketDepth > 0 ? "diag.ERA1110.open" : "diag.ERA1110.close");
         }
 
+        CountLineToken(tokens.Count);
         ImmutableArray<ErbToken> result = [.. tokens];
         if ((flags & LexModeFlags.DisableMacroExpansion) == 0 && _macroResolver is not null && result.Length > 0)
         {
@@ -439,23 +539,22 @@ public sealed partial class ErbLexer
         int lineNo,
         DiagnosticBag diagnostics)
     {
-        var list = new List<ErbToken>(tokens);
-        int expansions = 0;
-        int i = 0;
-
-        while (i < list.Count)
+        // Tokens still to read, the next one on top: a replacement is read again for macros of its own.
+        var pending = new Stack<ErbToken>(tokens.Length);
+        for (int k = tokens.Length - 1; k >= 0; k--)
         {
-            ErbToken tok = list[i];
-            if (tok.Kind != ErbTokenKind.Identifier || string.IsNullOrEmpty(tok.Text))
-            {
-                i++;
-                continue;
-            }
+            pending.Push(tokens[k]);
+        }
 
-            ImmutableArray<ErbToken>? replacement = _macroResolver!(tok.Text);
-            if (replacement is null)
+        var output = new List<ErbToken>(tokens.Length);
+        int expansions = 0;
+
+        while (pending.TryPop(out ErbToken tok))
+        {
+            if (tok.Kind != ErbTokenKind.Identifier || string.IsNullOrEmpty(tok.Text)
+                || _macroResolver!(tok.Text) is not { } replacement)
             {
-                i++;
+                output.Add(tok);
                 continue;
             }
 
@@ -469,19 +568,24 @@ public sealed partial class ErbLexer
                     filePath,
                     null,
                     [MaxMacroExpansions.ToString(), tok.Text ?? string.Empty]);
+                output.Add(tok);
+                output.AddRange(pending);
                 break;
             }
 
-            list.RemoveAt(i);
-            ImmutableArray<ErbToken> repTokens = replacement.Value;
-            for (int k = 0; k < repTokens.Length; k++)
+            if (replacement.Length > 1)
+            {
+                CountMacroTokens(replacement.Length - 1);
+            }
+
+            for (int k = replacement.Length - 1; k >= 0; k--)
             {
                 // Preserve call-site span for accurate error attribution
-                list.Insert(i + k, repTokens[k] with { Span = tok.Span });
+                pending.Push(replacement[k] with { Span = tok.Span });
             }
         }
 
-        return [.. list];
+        return [.. output];
     }
 
     public static string ReadIdentifierSlice(string text, ref int pos)

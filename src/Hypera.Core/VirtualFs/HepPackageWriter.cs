@@ -76,7 +76,8 @@ public static partial class HepPackageWriter
         ReadOnlyMemory<byte>? prebuiltBytecode = null,
         string prebuiltBytecodeVirtualPath = DefaultPrebuiltBytecodePath,
         Func<string, bool>? includeFileFilter = null,
-        bool includeDotDirectories = false)
+        bool includeDotDirectories = false,
+        IReadOnlyList<(string VirtualPath, byte[] Data)>? extraEntries = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputHepPath);
@@ -89,6 +90,12 @@ public static partial class HepPackageWriter
             prebuiltBytecodeVirtualPath,
             includeFileFilter,
             includeDotDirectories);
+        foreach ((string path, byte[] data) in extraEntries ?? [])
+        {
+            string added = VfsPathNormalizer.Normalize(path);
+            entries.RemoveAll(e => VfsPathNormalizer.Comparer.Equals(e.VirtualPath, added));
+            entries.Add((added, data));
+        }
 
         return WriteAtomicallyToFile(
             outputHepPath,
@@ -336,8 +343,44 @@ public static partial class HepPackageWriter
     }
 
     /// <summary>
+    /// The one answer to "did the author exclude this path?": the predicate is <see langword="false"/> for exactly
+    /// what <paramref name="excludes"/> names, whatever the path looks like. A name stands for the file or the folder
+    /// of that name and everything in it; with a trailing slash it stands for the folder only.
+    /// </summary>
+    public static Func<string, bool> CreateExclusionFilter(IEnumerable<string>? excludes)
+    {
+        var excludedPrefixes = new List<string>();
+        var excludedExact = new HashSet<string>(VfsPathNormalizer.Comparer);
+        foreach (string raw in excludes ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            bool dirPrefix = raw.EndsWith('/') || raw.EndsWith('\\');
+            string norm = VfsPathNormalizer.Normalize(raw);
+            if (norm.Length == 0)
+            {
+                continue;
+            }
+
+            if (!dirPrefix)
+            {
+                excludedExact.Add(norm);
+            }
+
+            excludedPrefixes.Add(norm + "/");
+        }
+
+        return normalizedPath => !excludedExact.Contains(normalizedPath)
+            && !excludedPrefixes.Exists(p => normalizedPath.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Creates an inclusion predicate for compiled standalone <c>.hep</c> distributions:
-    /// strips raw <c>ERB/</c> / <c>ERH/</c> script sources (already compiled into <c>game.heb</c>),
+    /// strips raw <c>ERB/</c> / <c>ERH/</c> script sources (already compiled into <c>game.heb</c>) and everything
+    /// else in those folders but the <see cref="SourceFolderFiles.DataExtensions"/>,
     /// runtime save folders (<c>sav/</c>, <c>*.sav</c>), host binaries (<c>*.exe</c>, <c>*.dll</c>, <c>*.pdb</c>),
     /// dot-prefixed directories (<c>.git/</c>, <c>.hg/</c>, <c>.svn/</c>, <c>.vscode/</c>, etc. unless
     /// <paramref name="includeDotDirectories"/> is <see langword="true"/>), and any caller-specified excluded
@@ -347,36 +390,7 @@ public static partial class HepPackageWriter
         IEnumerable<string>? extraExcludePrefixes = null,
         bool includeDotDirectories = false)
     {
-        var excludedPrefixes = new List<string>();
-        var excludedExact = new HashSet<string>(VfsPathNormalizer.Comparer);
-        if (extraExcludePrefixes is not null)
-        {
-            foreach (string raw in extraExcludePrefixes)
-            {
-                if (string.IsNullOrWhiteSpace(raw))
-                {
-                    continue;
-                }
-
-                bool dirPrefix = raw.EndsWith('/') || raw.EndsWith('\\');
-                string norm = VfsPathNormalizer.Normalize(raw);
-                if (norm.Length == 0)
-                {
-                    continue;
-                }
-
-                if (dirPrefix)
-                {
-                    excludedPrefixes.Add(norm + "/");
-                }
-                else
-                {
-                    excludedExact.Add(norm);
-                    excludedPrefixes.Add(norm + "/");
-                }
-            }
-        }
-
+        Func<string, bool> kept = CreateExclusionFilter(extraExcludePrefixes);
         return normalizedPath =>
         {
             if (!includeDotDirectories && HasDotDirectorySegment(normalizedPath))
@@ -384,8 +398,7 @@ public static partial class HepPackageWriter
                 return false;
             }
 
-            if (normalizedPath.StartsWith("erb/", StringComparison.OrdinalIgnoreCase) ||
-                normalizedPath.StartsWith("erh/", StringComparison.OrdinalIgnoreCase) ||
+            if ((SourceFolderFiles.IsInSourceFolder(normalizedPath) && !SourceFolderFiles.IsDataFile(normalizedPath)) ||
                 normalizedPath.StartsWith("sav/", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
@@ -405,20 +418,7 @@ public static partial class HepPackageWriter
                 return false;
             }
 
-            if (excludedExact.Contains(normalizedPath))
-            {
-                return false;
-            }
-
-            foreach (string prefix in excludedPrefixes)
-            {
-                if (normalizedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            return kept(normalizedPath);
         };
     }
 
@@ -532,7 +532,7 @@ public static partial class HepPackageWriter
                 continue;
             }
 
-            if (!includeDotDirectories && HasDotDirectorySegment(normalized))
+            if ((!includeDotDirectories && HasDotDirectorySegment(normalized)) || PhysicalDirectoryVfs.IsHostDataPath(normalized))
             {
                 continue;
             }
@@ -563,7 +563,7 @@ public static partial class HepPackageWriter
                     continue;
                 }
 
-                if (!includeDotDirectories && IsDotDirectoryPath(normDir))
+                if ((!includeDotDirectories && IsDotDirectoryPath(normDir)) || PhysicalDirectoryVfs.IsHostDataPath(normDir))
                 {
                     continue;
                 }

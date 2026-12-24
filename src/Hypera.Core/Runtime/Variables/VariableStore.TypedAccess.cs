@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Runtime.CompilerServices;
 using Hypera.Bytecode;
 
@@ -397,7 +398,7 @@ public sealed partial class VariableStore
         VariableSlotStorage slot = GetSlotOrThrow(slotId);
         if (slot.ValueKind == VariableValueKind.Str || slot.IsCharaData || slot.CalcKind != BuiltinCalcKind.None)
         {
-            throw new InvalidOperationException($"Slot '{slot.Name}' does not have a contiguous global numeric backing array.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.no_numeric_backing", slot.Name));
         }
 
         return slot.EnsureContiguousIntArray().AsSpan();
@@ -408,7 +409,7 @@ public sealed partial class VariableStore
         VariableSlotStorage slot = GetSlotOrThrow(slotId);
         if (slot.ValueKind != VariableValueKind.Str || slot.IsCharaData || slot.CalcKind != BuiltinCalcKind.None)
         {
-            throw new InvalidOperationException($"Slot '{slot.Name}' does not have a contiguous global String backing array.");
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.no_string_backing", slot.Name));
         }
 
         return slot.EnsureContiguousStrArray().AsSpan();

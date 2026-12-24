@@ -63,7 +63,7 @@ public sealed partial class ExpressionParser
         // String concatenation: Str + Str -> Str
         if (op == OperatorKind.Plus && left.ValueKind == VariableValueKind.Str && right.ValueKind == VariableValueKind.Str)
         {
-            if (left is StrLiteralExpr ls && right is StrLiteralExpr rs)
+            if (left is StrLiteralExpr ls && right is StrLiteralExpr rs && _symbols.MayFold((long)ls.Value.Length + rs.Value.Length))
             {
                 return new StrLiteralExpr(ls.Value + rs.Value, span);
             }
@@ -86,7 +86,7 @@ public sealed partial class ExpressionParser
                     return new StrLiteralExpr(string.Empty, span);
                 }
 
-                if (rc.Value <= 4096)
+                if (rc.Value <= 4096 && _symbols.MayFold(rc.Value * ls.Value.Length))
                 {
                     var sb = new StringBuilder(ls.Value.Length * (int)rc.Value);
                     for (int i = 0; i < rc.Value; i++) sb.Append(ls.Value);

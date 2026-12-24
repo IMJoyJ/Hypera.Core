@@ -161,6 +161,8 @@ public sealed class TokenStream
 
     public bool IsAtEnd => _index >= _tokens.Length;
 
+    internal void SkipToEnd() => _index = _tokens.Length;
+
     public ErbToken Current => _index < _tokens.Length ? _tokens[_index] : ErbToken.Eol(_eolSpan);
 
     public ErbToken Peek(int offset = 1)

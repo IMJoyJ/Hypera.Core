@@ -32,6 +32,11 @@ public static class SaveStateGameIdentity
     public static string ComputeModuleFingerprint(BytecodeModule module)
     {
         ArgumentNullException.ThrowIfNull(module);
+        if (module.Linked is not null)
+        {
+            throw new InvalidOperationException("A linked module has no fingerprint; take the one of the game's own module.");
+        }
+
         return module.GameFingerprint;
     }
 

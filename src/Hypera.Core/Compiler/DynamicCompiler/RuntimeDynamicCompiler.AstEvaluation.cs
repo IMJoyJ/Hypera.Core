@@ -1,3 +1,4 @@
+using Hypera.Localization;
 using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
@@ -78,9 +79,13 @@ public sealed partial class RuntimeDynamicCompiler
                 return EvalIntBinary(bin, engine, frame);
 
             case TernaryExpr tern:
-                return EvalIntNode(tern.Condition, engine, frame) != 0L
-                    ? EvalIntNode(tern.TrueExpr, engine, frame)
-                    : EvalIntNode(tern.FalseExpr, engine, frame);
+                return EvalIntNode(SelectArm(tern, engine, frame), engine, frame);
+
+            case ChainExpr chain:
+                return EvalChain(chain, engine, frame).Int;
+
+            case ChainValueExpr:
+                return _chainValue.Int;
 
             case VariableAccessExpr va:
                 return ReadVariableInt(va, engine, frame);
@@ -91,7 +96,7 @@ public sealed partial class RuntimeDynamicCompiler
                 IVariableStore vars = engine.RequireVariablesInterface();
                 if (!vars.TryResolveKeywordIndex(kw.VariableName, kw.DimensionIndex, key, out long idx))
                 {
-                    throw new KeyNotFoundException($"Keyword '{key}' was not found for '{kw.VariableName}' dimension {kw.DimensionIndex}.");
+                    throw new KeyNotFoundException(EngineText.Of("diag.runtime.unknown_keyword_dimension", key, kw.VariableName, kw.DimensionIndex));
                 }
 
                 return idx;
@@ -101,7 +106,7 @@ public sealed partial class RuntimeDynamicCompiler
                 return EvalBuiltinMethodInt(bm, engine, frame);
 
             case ExtensionCallExpr ext:
-                throw EmueraEngine.UnboundExtension(ext.Declaration.Name);
+                return CallUserMethod(engine.BoundFunction(frame?.Owner, ext.Declaration.Index), ext.Arguments, expectsStr: false, engine, frame).IntRegisters[0];
 
             case UserMethodCallExpr um:
                 return EvalUserMethodInt(um, engine, frame);
@@ -129,15 +134,19 @@ public sealed partial class RuntimeDynamicCompiler
                 string s = EvalStrNode(repeat.Left, engine, frame);
                 long count = EvalIntNode(repeat.Right, engine, frame);
                 if (count <= 0 || string.IsNullOrEmpty(s)) return string.Empty;
-                var sb = new StringBuilder(s.Length * (int)Math.Min(count, 1024));
+                var sb = new StringBuilder(ScriptStringLength.Require(s.Length, count));
                 for (long i = 0; i < count; i++) sb.Append(s);
                 return sb.ToString();
             }
 
             case TernaryExpr tern:
-                return EvalIntNode(tern.Condition, engine, frame) != 0L
-                    ? EvalStrNode(tern.TrueExpr, engine, frame)
-                    : EvalStrNode(tern.FalseExpr, engine, frame);
+                return EvalStrNode(SelectArm(tern, engine, frame), engine, frame);
+
+            case ChainExpr chain:
+                return EvalChain(chain, engine, frame).Str;
+
+            case ChainValueExpr:
+                return _chainValue.Str;
 
             case VariableAccessExpr va:
                 return ReadVariableStr(va, engine, frame);
@@ -146,7 +155,7 @@ public sealed partial class RuntimeDynamicCompiler
                 return EvalBuiltinMethodStr(bm, engine, frame);
 
             case ExtensionCallExpr ext:
-                throw EmueraEngine.UnboundExtension(ext.Declaration.Name);
+                return CallUserMethod(engine.BoundFunction(frame?.Owner, ext.Declaration.Index), ext.Arguments, expectsStr: true, engine, frame).StrRegisters[0] ?? string.Empty;
 
             case UserMethodCallExpr um:
                 return EvalUserMethodStr(um, engine, frame);
@@ -154,6 +163,40 @@ public sealed partial class RuntimeDynamicCompiler
             default:
                 return string.Empty;
         }
+    }
+
+    private (long Int, string Str) _chainValue;
+
+    private (long Int, string Str) EvalChain(ChainExpr chain, EmueraEngine engine, CallFrame? frame)
+    {
+        (long Int, string Str) outer = _chainValue;
+        ExprNode node = chain.First;
+        (long Int, string Str) value = default;
+        for (int i = -1; i < chain.Steps.Count; i++)
+        {
+            if (i >= 0)
+            {
+                node = chain.Steps[i];
+                _chainValue = value;
+            }
+
+            value = node.ValueKind == VariableValueKind.Str
+                ? (0L, EvalStrNode(node, engine, frame))
+                : (EvalIntNode(node, engine, frame), string.Empty);
+        }
+
+        _chainValue = outer;
+        return value;
+    }
+
+    private ExprNode SelectArm(ExprNode expr, EmueraEngine engine, CallFrame? frame)
+    {
+        while (expr is TernaryExpr arm)
+        {
+            expr = EvalIntNode(arm.Condition, engine, frame) != 0L ? arm.TrueExpr : arm.FalseExpr;
+        }
+
+        return expr;
     }
 
     private long EvalIntBinary(BinaryExpr bin, EmueraEngine engine, CallFrame? frame)
@@ -203,8 +246,8 @@ public sealed partial class RuntimeDynamicCompiler
                 OperatorKind.Plus => BitConverter.DoubleToInt64Bits(l + r),
                 OperatorKind.Minus => BitConverter.DoubleToInt64Bits(l - r),
                 OperatorKind.Multiply => BitConverter.DoubleToInt64Bits(l * r),
-                OperatorKind.Divide => r == 0.0 ? throw new DivideByZeroException("Real division by zero.") : BitConverter.DoubleToInt64Bits(l / r),
-                OperatorKind.Modulo => r == 0.0 ? throw new DivideByZeroException("Real modulo by zero.") : BitConverter.DoubleToInt64Bits(l % r),
+                OperatorKind.Divide => r == 0.0 ? throw new DivideByZeroException(EngineText.Of("diag.runtime.real_division_by_zero")) : BitConverter.DoubleToInt64Bits(l / r),
+                OperatorKind.Modulo => r == 0.0 ? throw new DivideByZeroException(EngineText.Of("diag.runtime.real_modulo_by_zero")) : BitConverter.DoubleToInt64Bits(l % r),
                 OperatorKind.Less => l < r ? 1L : 0L,
                 OperatorKind.LessEqual => l <= r ? 1L : 0L,
                 OperatorKind.Greater => l > r ? 1L : 0L,
@@ -224,8 +267,8 @@ public sealed partial class RuntimeDynamicCompiler
             OperatorKind.Plus => unchecked(lhs + rhs),
             OperatorKind.Minus => unchecked(lhs - rhs),
             OperatorKind.Multiply => unchecked(lhs * rhs),
-            OperatorKind.Divide => rhs == 0L ? throw new DivideByZeroException("Integer division by zero.") : (lhs == long.MinValue && rhs == -1L ? long.MinValue : lhs / rhs),
-            OperatorKind.Modulo => rhs == 0L ? throw new DivideByZeroException("Integer modulo by zero.") : (lhs == long.MinValue && rhs == -1L ? 0L : lhs % rhs),
+            OperatorKind.Divide => rhs == 0L ? throw new DivideByZeroException(EngineText.Of("diag.runtime.division_by_zero")) : (lhs == long.MinValue && rhs == -1L ? long.MinValue : lhs / rhs),
+            OperatorKind.Modulo => rhs == 0L ? throw new DivideByZeroException(EngineText.Of("diag.runtime.modulo_by_zero")) : (lhs == long.MinValue && rhs == -1L ? 0L : lhs % rhs),
             OperatorKind.ShiftLeft => lhs << (int)rhs,
             OperatorKind.ShiftRight => lhs >> (int)rhs,
             OperatorKind.Less => lhs < rhs ? 1L : 0L,
@@ -280,7 +323,7 @@ public sealed partial class RuntimeDynamicCompiler
                         else
                         {
                             int curWidth = EastAsianStringOps.GetStrlenS(raw, engine.Options.LanguageCodePage);
-                            int pad = (int)width - curWidth;
+                            int pad = ScriptStringLength.Require(1, width) - curWidth;
                             if (pad <= 0)
                             {
                                 sb.Append(raw);
