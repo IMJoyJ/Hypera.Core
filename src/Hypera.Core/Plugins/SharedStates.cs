@@ -16,6 +16,10 @@ internal static class SharedStates
         }),
     ];
 
+    public static HashSet<string> StoredNames(ImmutableArray<PluginPackage> linked, StringComparer names) => linked
+        .SelectMany(static p => Variables(p).Where(static v => !v.IsConst).Select(v => PluginUnit.StoredIn(p.Manifest.State, v.Name)))
+        .ToHashSet(names);
+
     public static (string Id, Diagnostic Reason)? Obstacle(ImmutableArray<PluginPackage> usable, StringComparer names)
     {
         foreach (PluginPackage plugin in usable)

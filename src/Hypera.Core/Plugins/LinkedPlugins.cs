@@ -69,7 +69,9 @@ internal sealed class PluginUnit
 
     public string LinkedName(string name) => Id + "!" + name;
 
-    public string StateName(string name) => State + "!" + name;
+    public string StateName(string name) => StoredIn(State, name);
+
+    public static string StoredIn(string state, string name) => state + "!" + name;
 
     /// <summary>The name a variable is stored under: <c>state!NAME</c>, and <c>LOCAL@id!FUNC</c> for a function's own.</summary>
     public string StoredName(string name)

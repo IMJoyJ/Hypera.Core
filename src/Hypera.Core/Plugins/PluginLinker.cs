@@ -347,6 +347,7 @@ public static class PluginLinker
                 ImmutableArray.CreateBuilder<FunctionDescriptor>(),
                 ImmutableArray.CreateBuilder<VariableSlotDescriptor>(),
                 new Dictionary<string, int>(NameComparer(shared.Module)),
+                SharedStates.StoredNames([plugin], NameComparer(shared.Module)),
                 new Dictionary<string, PluginUnit>(NameComparer(shared.Module)));
             return null;
         }
@@ -375,6 +376,7 @@ public static class PluginLinker
         var functions = game.Functions.ToBuilder();
         var variables = ImmutableArray.CreateBuilder<VariableSlotDescriptor>();
         var slotsByName = new Dictionary<string, int>(NameComparer(game));
+        HashSet<string> sharedNames = SharedStates.StoredNames(plugins, NameComparer(game));
         var functionOwners = new Dictionary<string, PluginUnit>(NameComparer(game));
         var units = ImmutableArray.CreateBuilder<PluginUnit>(plugins.Length);
 
@@ -383,7 +385,7 @@ public static class PluginLinker
             try
             {
                 int state = plugins.IndexOf(plugins.First(p => p.Manifest.State == plugin.Manifest.State));
-                units.Add(Relocate(units.Count, state, plugin, builtins, functions, variables, slotsByName, functionOwners));
+                units.Add(Relocate(units.Count, state, plugin, builtins, functions, variables, slotsByName, sharedNames, functionOwners));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !shared.Failed)
             {
@@ -489,6 +491,7 @@ public static class PluginLinker
         ImmutableArray<FunctionDescriptor>.Builder functions,
         ImmutableArray<VariableSlotDescriptor>.Builder variables,
         Dictionary<string, int> slotsByName,
+        HashSet<string> sharedNames,
         Dictionary<string, PluginUnit> functionOwners)
     {
         BytecodeModule module = plugin.Module;
@@ -538,11 +541,11 @@ public static class PluginLinker
             int slot = LinkedPlugins.FirstPluginSlot + variables.Count;
             bool isShared = !variable.IsConst && !variable.Name.Contains('@', StringComparison.Ordinal);
             string Stored(string name) => isShared || name.Contains('@', StringComparison.Ordinal) ? unit.StoredName(name) : unit.LinkedName(name);
-            string stored = Stored(variable.Name);
+            string name = !isShared && sharedNames.Contains(unit.LinkedName(variable.Name)) ? variable.Name + "~" : variable.Name;
+            string stored = Stored(name);
             if (isShared
                 && slotsByName.TryGetValue(stored, out int taken)
-                && variables[taken - LinkedPlugins.FirstPluginSlot] is { IsConst: false } above
-                && above.Owner != unit)
+                && variables[taken - LinkedPlugins.FirstPluginSlot].Owner != unit)
             {
                 slots[variable.SlotId] = taken;
                 storedNames[variable.SlotId] = stored;
@@ -557,7 +560,7 @@ public static class PluginLinker
                 string candidate;
                 do
                 {
-                    candidate = Stored(PluginUnit.Numbered(variable.Name, ++repeat));
+                    candidate = Stored(PluginUnit.Numbered(name, ++repeat));
                 }
                 while (slotsByName.ContainsKey(candidate));
 

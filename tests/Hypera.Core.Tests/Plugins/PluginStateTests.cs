@@ -70,6 +70,29 @@ public sealed class PluginStateTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void AConstantOfThePluginAbove_LeavesASharedVariableItsNameInTheFile(bool binary)
+    {
+        const string script = "@MAIN\nGO\nSAVEDATA 1, \"x\"\n";
+        PluginPackage patch = _kit.Plugin(
+            "zoe.sub", "@GO\nFOO += 5\nPRINTFORML sub {FOO}\n", ["GO()=GO"], "#DIM SAVEDATA FOO\n", fields: "\"state\":\"alice.base\"");
+        PluginPackage owner = _kit.Plugin(
+            "alice.base", "@ON_GO\nPRINTFORML base {FOO}\nHPR_CALL_BASE\n", header: "#DIM CONST FOO = 77\n", wraps: ["GO=ON_GO"], fields: "\"after\":[\"zoe.sub\"]");
+        var storage = new InMemoryWritableStorage();
+        string Played(bool loads, params PluginPackage[] plugins)
+        {
+            using HyperaGameHost host = Stored(script, storage, binary, plugins);
+            Assert.True(!loads || host.Engine.LoadFromSlot(1));
+            return Run(host);
+        }
+
+        Assert.Equal("sub 5\n", Played(loads: false, patch));
+        Assert.Equal("base 77\nsub 10\n", Played(loads: true, owner, patch));
+        Assert.Equal("sub 15\n", Played(loads: true, patch));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void AnUpdateThatMovesToAnotherState_LeavesTheOldValuesInTheFile(bool binary)
     {
         const string script = "@MAIN\nGO\nSAVEGLOBAL\nSAVEDATA 1, \"x\"\n@LOAD\nSHOW\nSAVEGLOBAL\nSAVEDATA 1, \"x\"\n";
