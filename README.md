@@ -39,6 +39,115 @@ The extension area is a `u32` section count followed, per section, by a 4-byte A
 - **Built-in variables**: the `Scope` of a stored variable, never its name, says whether it is the engine's or the game's own.
 - **Sample corpus**: every sample under `tests/Hypera.Core.Tests/Fixtures/HebCorpus` must load and print the same forever. Add one with `HYPERA_HEB_CORPUS_ADD=<game folder> dotnet test --filter AddSampleWhenAsked`; existing samples are refused.
 
+## Plugins (`.hpx`)
+
+A plugin is ERB code that runs instructions which a game declares and the engine does not have. It contains no native code, so the same file works on every host. Plugins and games keep separate variables, functions, canvases, sprites, maps, XML documents and data tables.
+
+**The game** declares what it uses in a header, for example `ERB/EXTENSIONS.ERH`:
+
+```erh
+#HPR_INSTR SCREEN_FLASH(INT color, INT ms?)
+#HPR_FUNCS MOOD_NAME(INT level)
+```
+
+It asks before it uses one, because the player decides which plugins are on. An instruction that no plugin serves stops the game with an error when it runs. `ERB/MAIN.ERB`:
+
+```erb
+@SYSTEM_TITLE
+IF HPR_HASINSTR("SCREEN_FLASH")
+    SCREEN_FLASH 0xFFD080, 300
+ENDIF
+IF HPR_HASINSTR("MOOD_NAME")
+    PRINTFORML The guest feels %MOOD_NAME(1)%.
+ENDIF
+QUIT
+```
+
+**The plugin** is a folder with a `plugin.json`:
+
+```json
+{
+  "schema": 1,
+  "id": "alice.lantern",
+  "version": "1.0.0",
+  "name": "Lantern",
+  "author": "Alice",
+  "engine": "6.0",
+  "priority": 10,
+  "instructions": [
+    { "name": "SCREEN_FLASH", "params": ["INT color", "INT ms?"], "handler": "LANTERN_FLASH" },
+    { "name": "MOOD_NAME", "params": ["INT level"], "returns": "STR", "handler": "LANTERN_MOOD" }
+  ]
+}
+```
+
+and the ERB functions it names as handlers, `ERB/LANTERN.ERB`:
+
+```erb
+@LANTERN_FLASH(ARG, ARG:1)
+IF HPR_ARGCOUNT() < 2
+    ARG:1 = 500
+ENDIF
+HPR_OVERLAY ARG, 160, 0
+HPR_OVERLAY ARG, 0, ARG:1
+
+@LANTERN_MOOD(ARG)
+#FUNCTIONS
+RETURNF ARG > 0 ? "at ease" # "gloomy"
+```
+
+| Written | Meaning |
+| --- | --- |
+| `#HPR_INSTR NAME(...)` | An instruction |
+| `#HPR_FUNC NAME(...)`, `#HPR_FUNCS NAME(...)` | An expression function that returns an integer or a string (`"returns": "INT"` or `"STR"`) |
+| `INT`, `STR` | A value |
+| `REF`, `REFS` | An integer or string variable that the handler may change |
+| `FORM` | The rest of the line as formatted text; last parameter of an instruction |
+| `name?` | An optional parameter; `HPR_ARGCOUNT()` tells the handler how many were given |
+| `INT... name`, `STR... name` | Any number of values; last parameter |
+| `"group"` | Instructions with the same group are served by the same plugin or not at all |
+| `#HPR_EXPORT` in a game function | Keeps the function in the compiled game although only plugins call it, by name with `TRYCALL` |
+
+Names that start with `HPR_` belong to the engine. When several enabled plugins offer one instruction, the first in the player's order serves it; `priority` only decides where a new plugin enters that order. A plugin that cannot be used is left out alone, and the game still starts.
+
+**The host** finds the plugins, applies the player's order, and passes them to the engine:
+
+```csharp
+PluginCatalog catalog = PluginCatalog.Scan(
+[
+    PluginSource.FromDirectory(installedPlugins),
+    PluginSource.FromPackage(vfs),
+]);
+PluginResolution resolution = PluginSelection.Resolve(catalog.Plugins, settings, PluginPolicy.Default);
+using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaGameLoadOptions
+{
+    AutoStartSystemFlow = true,
+    Plugins = [.. resolution.Plugins.Select(p => p.Package)],
+    HostEnvironment = new HyperaEnvironment("desktop", PluginsAllowed: true),
+});
+```
+
+Store `resolution.Settings` with `PluginSettings.ToUtf8Json()` when it differs from `settings`, so that the order stays fixed. `catalog.Broken`, `resolution.LeftOut` and `host.Binding` say what was not used and why. A server that must not run code from game packages sets `PluginPolicy.AllowShipped` to `false`. Authors ship a plugin inside a game as `plugins/<folder>`, which `PluginPackageWriter.PackShipped` checks and compiles.
+
+## Screen and Audio Effects (`HPR_*`)
+
+Games and plugins can use these without a plugin. Colors are `0xRRGGBB`, opacity is 0 to 255, times are milliseconds. Every argument is required, and a value out of range is an error at that line.
+
+| Instruction | Effect |
+| --- | --- |
+| `HPR_OVERLAY color, opacity, ms` | Fades a mask over the whole screen from what is visible now to this color and opacity |
+| `HPR_TEXT_OUTLINE color, width` | Outlines the text printed from now on, 0 to 16 pixels wide; 0 turns it off |
+| `HPR_TEXT_BGCOLOR color, opacity` | Paints behind the text printed from now on; opacity 0 turns it off |
+| `HPR_LAYER_TRANSFORM depth, x, y, scale, degrees, opacity` | Moves, scales (percent, 0 to 10000), turns and fades the background images at this depth |
+| `HPR_AUDIO_FADE channel, volume, ms` | Fades a channel to a volume of 0 to 100; channel 0 is the music, 1 to 10 are the sound effects |
+
+| Read | Value |
+| --- | --- |
+| `HPR_AUDIO_STATE(channel)` | 1 while the channel plays, else 0 |
+| `HPR_HASINSTR("NAME")` | 1 when the engine or an enabled plugin runs this instruction, else 0 |
+| `HPR_ENV_HOST` | `desktop`, `server`, `browser`, `libretro`, `mobile`, `cli`, `tool`, or empty |
+| `HPR_ENV_PLUGINS`, `HPR_ENV_NETWORK` | 1 when the host allows plugins or network access, else 0 |
+
 ## Compiler Optimization Profiles
 
 Compile-time lowering and wire encoding are controlled by the 3-tier `BytecodeOptimizationProfile` on `CompilerOptions`:
