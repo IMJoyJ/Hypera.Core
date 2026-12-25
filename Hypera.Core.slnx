@@ -4,9 +4,11 @@
     <Project Path="src/Hypera.Core/Hypera.Core.csproj" />
     <Project Path="src/Hypera.Database.Sqlite/Hypera.Database.Sqlite.csproj" />
     <Project Path="src/Hypera.LegacyPluginShim/Hypera.LegacyPluginShim.csproj" />
+    <Project Path="src/Hypera.Network/Hypera.Network.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Hypera.Core.Tests/Hypera.Core.Tests.csproj" />
     <Project Path="tests/Hypera.Database.Sqlite.Tests/Hypera.Database.Sqlite.Tests.csproj" />
+    <Project Path="tests/Hypera.Network.Tests/Hypera.Network.Tests.csproj" />
   </Folder>
 </Solution>
