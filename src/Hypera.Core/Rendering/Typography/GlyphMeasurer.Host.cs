@@ -142,15 +142,21 @@ public sealed partial class GlyphMeasurer
             return;
         }
 
-        // On whole device pixels, where the picture was drawn for them.
-        float left = (MathF.Round(matrix.TransX + (x * scale) - mask.OriginX) - matrix.TransX) / scale;
-        float top = (MathF.Round(matrix.TransY + (baselineY * scale) - mask.OriginY) - matrix.TransY) / scale;
+        // On whole device pixels when axis-aligned with uniform positive scale, where the picture was drawn for them.
+        bool pixelAligned = matrix.SkewX == 0f && matrix.SkewY == 0f &&
+                            matrix.ScaleX > 0f && matrix.ScaleX == matrix.ScaleY;
+        float left = pixelAligned
+            ? (MathF.Round(matrix.TransX + (x * scale) - mask.OriginX) - matrix.TransX) / scale
+            : x - (mask.OriginX / scale);
+        float top = pixelAligned
+            ? (MathF.Round(matrix.TransY + (baselineY * scale) - mask.OriginY) - matrix.TransY) / scale
+            : baselineY - (mask.OriginY / scale);
         _maskPaint.Color = paint.Color;
         canvas.DrawImage(
             mask.Image,
             SKRect.Create(left, top, mask.Image.Width / scale, mask.Image.Height / scale),
             // Pixel for pixel where the picture fits the device, which is also much faster.
-            new SKSamplingOptions(matrix.SkewY == 0f && matrix.ScaleX == matrix.ScaleY ? SKFilterMode.Nearest : SKFilterMode.Linear),
+            new SKSamplingOptions(pixelAligned ? SKFilterMode.Nearest : SKFilterMode.Linear),
             _maskPaint);
     }
 

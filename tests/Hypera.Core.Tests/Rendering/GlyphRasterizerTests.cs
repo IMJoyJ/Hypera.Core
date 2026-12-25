@@ -412,4 +412,26 @@ public sealed class GlyphRasterizerTests
 
         Assert.All(host.Runs, r => Assert.True(r.OutlineWidth == 0f && r.FontSize == 20f));
     }
+
+    [Fact]
+    public void RotatedCanvasDoesNotSnapHostGlyphAgainstOrthogonalTranslation()
+    {
+        var host = new BlockRasterizer();
+        using var fonts = new FontRegistry();
+        using var glyphs = new GlyphMeasurer(fonts) { Rasterizer = host };
+        using var bitmap = new SKBitmap(new SKImageInfo(80, 60, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Black);
+
+        // 90-degree rotation maps local X to device Y; fractional TransX must not shift local X.
+        canvas.Translate(50.5f, 10f);
+        canvas.RotateDegrees(90f);
+        glyphs.DrawText(canvas, Wide, 10f, 0f, Size, "MS Gothic", FontStyleFlags.Regular, SKColors.Red);
+
+        Assert.Single(host.Runs);
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(45, 19));
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(45, 20));
+        Assert.Equal(SKColors.Red, bitmap.GetPixel(45, 39));
+        Assert.Equal(SKColors.Black, bitmap.GetPixel(45, 40));
+    }
 }
