@@ -43,7 +43,6 @@ internal sealed class Connector(PluginNetworkOptions options) : DelegatingHandle
         {
             DisableCertificateDownloads = true,
             RevocationMode = X509RevocationMode.NoCheck,
-            VerificationTimeIgnored = true,
         };
         if (options.TrustedRoot is { } root)
         {

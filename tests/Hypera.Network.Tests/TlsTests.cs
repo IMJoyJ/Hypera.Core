@@ -53,6 +53,21 @@ public sealed class TlsTests : IDisposable
     }
 
     [Fact]
+    public async Task AnExpiredCertificate_IsUntrusted()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 certificate = TestCertificates.Server(
+            "secure.test",
+            _root,
+            notBefore: now.AddDays(-2),
+            notAfter: now.AddHours(-1));
+        await using var server = new LoopbackServer(Secure, certificate);
+        string origin = $"https://secure.test:{server.Port}";
+        string output = await Game.Run(Nets.Local with { TrustedRoot = _root }, Game.Ask(), origin, [origin]);
+        Assert.Equal($"-1 0 [] The connection to {origin} is not secure.", output.ReplaceLineEndings(""));
+    }
+
+    [Fact]
     public async Task TheAddressACertificateNamesForItsIssuer_IsNotFetched()
     {
         using X509Certificate2 between = TestCertificates.Authority("Hypera test between", _root);

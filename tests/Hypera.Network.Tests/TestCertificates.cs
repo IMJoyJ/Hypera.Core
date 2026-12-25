@@ -20,7 +20,13 @@ internal static class TestCertificates
         return signed.CopyWithPrivateKey(key);
     }
 
-    public static X509Certificate2 Server(string host, X509Certificate2 issuer, string? issuerAddress = null, string purpose = "1.3.6.1.5.5.7.3.1")
+    public static X509Certificate2 Server(
+        string host,
+        X509Certificate2 issuer,
+        string? issuerAddress = null,
+        string purpose = "1.3.6.1.5.5.7.3.1",
+        DateTimeOffset? notBefore = null,
+        DateTimeOffset? notAfter = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=" + host, key, HashAlgorithmName.SHA256);
@@ -33,7 +39,7 @@ internal static class TestCertificates
             request.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(null, [issuerAddress]));
         }
 
-        using X509Certificate2 signed = Sign(request, issuer);
+        using X509Certificate2 signed = Sign(request, issuer, notBefore, notAfter);
         using X509Certificate2 ephemeral = signed.CopyWithPrivateKey(key);
         byte[] file = ephemeral.Export(X509ContentType.Pfx);
         try
@@ -46,6 +52,14 @@ internal static class TestCertificates
         }
     }
 
-    private static X509Certificate2 Sign(CertificateRequest request, X509Certificate2 issuer) =>
-        request.Create(issuer, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(8));
+    private static X509Certificate2 Sign(
+        CertificateRequest request,
+        X509Certificate2 issuer,
+        DateTimeOffset? notBefore = null,
+        DateTimeOffset? notAfter = null) =>
+        request.Create(
+            issuer,
+            notBefore ?? DateTimeOffset.UtcNow.AddDays(-1),
+            notAfter ?? DateTimeOffset.UtcNow.AddDays(1),
+            RandomNumberGenerator.GetBytes(8));
 }

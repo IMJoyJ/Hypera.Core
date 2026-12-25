@@ -70,7 +70,14 @@ internal sealed class PluginCall(long taskId, string pluginId, TaskNode tail, st
     public void Stop(PluginTaskState state, string error)
     {
         End(state, error);
-        _ = _stop.CancelAsync();
+        try
+        {
+            _stop.Cancel(throwOnFirstException: false);
+        }
+        catch (AggregateException)
+        {
+            // Cancellation callbacks on external network/storage providers must never disrupt engine teardown or undo.
+        }
     }
 
     public void Start(Func<CancellationToken, Task> work, TimeSpan limit, TimeProvider time) =>
