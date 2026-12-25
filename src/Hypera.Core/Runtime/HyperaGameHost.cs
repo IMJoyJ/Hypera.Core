@@ -6,6 +6,7 @@ using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
+using Hypera.Diagnostics;
 using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Plugins;
@@ -168,6 +169,14 @@ public sealed class HyperaGameLoadOptions
     public bool UsePrebuiltBytecode { get; init; } = true;
 
     /// <summary>
+    /// Keeps what a game compiles to, so that a later start of the unchanged game loads it instead of compiling.
+    /// Null (the default) compiles every time. See <see cref="DirectoryCompileCache"/>.
+    /// </summary>
+    public ICompileCache? CompileCache { get; init; }
+
+    internal Guid EngineBuild { get; init; } = typeof(HyperaGameLoadOptions).Assembly.ManifestModule.ModuleVersionId;
+
+    /// <summary>
     /// When true, automatically calls <see cref="EmueraEngine.StartSystemFlow"/> (<c>BEGIN TITLE</c>) upon load.
     /// </summary>
     public bool AutoStartSystemFlow { get; init; }
@@ -285,6 +294,15 @@ public sealed class HyperaGameHost : IDisposable
     public WritableSaveDirectory? SaveDirectory { get; }
     public IWritableUserStorage? WritableStorage { get; }
     public bool LoadedFromPrebuiltBytecode { get; }
+
+    /// <summary>Whether <see cref="HyperaGameLoadOptions.CompileCache"/> supplied the game instead of the compiler.</summary>
+    public bool LoadedFromCompileCache { get; private init; }
+
+    /// <summary>
+    /// What the compiler said about the game, also when <see cref="LoadedFromCompileCache"/>; empty when this load
+    /// did not compile it from source.
+    /// </summary>
+    public ImmutableArray<Diagnostic> CompilationDiagnostics { get; private init; } = [];
 
     /// <summary>
     /// Why the package's <c>game.heb</c> was not used and the game was compiled from its source instead;
@@ -647,6 +665,34 @@ public sealed class HyperaGameHost : IDisposable
         ImmutableArray<PluginPackage> plugins = opts.Plugins.IsDefault ? [] : opts.Plugins;
         BindingReport? binding = null;
         BytecodeCompatibilityException? fallback = null;
+        bool loadedFromCache = false;
+        ImmutableArray<Diagnostic> compilationDiagnostics = [];
+        CompileCacheSession? cache = opts.CompileCache is null || opts.SharedPackage is not null || preloadedModule is not null
+            ? null
+            : new CompileCacheSession(opts.CompileCache, opts.EngineBuild, vfs, opts.BytecodeReadOptions ?? BytecodeReadOptions.Default, ct);
+
+        BytecodeModule CompileOrReadCache()
+        {
+            if (cache is not null
+                && cache.TryLoad(compilerOptions, opts.IsDebugMode, out BytecodeModule? cached, out compilationDiagnostics))
+            {
+                loadedFromCache = true;
+                return cached;
+            }
+
+            CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, compilerOptions.IgnoreCase) with
+            {
+                IsDebugMode = opts.IsDebugMode,
+            };
+            var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
+            {
+                BytecodeLimits = opts.BytecodeReadOptions ?? BytecodeReadOptions.Default,
+            };
+            compilation = compiler.CompileProject(cache?.CompilerFiles ?? vfs, throwOnError: true);
+            compilationDiagnostics = compilation.Diagnostics;
+            cache?.Store(compilation);
+            return compilation.Module;
+        }
 
         if (opts.SharedPackage is { } shared)
         {
@@ -680,14 +726,14 @@ public sealed class HyperaGameHost : IDisposable
 
             // 1. Load layered configuration: csv/_default.config -> emuera.config -> csv/_fixed.config + setting.json
             Report(progress, 2, "Loading configuration...", "emuera.config & defaults");
-            config = ConfigLoader.Default.Load(vfs);
+            config = ConfigLoader.Default.Load(cache?.DataFiles ?? vfs);
             compilerOptions = opts.CompilerOptionsOverride ?? config.CompilerOptions;
             runtimeOptions = opts.RuntimeOptionsOverride ?? config.RuntimeOptions;
             ct.ThrowIfCancellationRequested();
 
             // 2. Load all CSV, ERD, ALS, VarExt, and resources metadata
             Report(progress, 3, "Loading CSV & resource metadata...", "CSV / ERD / resources");
-            gameData = CsvGameDataLoader.Default.Load(vfs, compilerOptions);
+            gameData = CsvGameDataLoader.Default.Load(cache?.DataFiles ?? vfs, compilerOptions);
             Report(progress, 8, "Loaded CSV & resource metadata", "CSV / ERD / resources");
             ct.ThrowIfCancellationRequested();
 
@@ -730,31 +776,13 @@ public sealed class HyperaGameHost : IDisposable
                 else
                 {
                     Report(progress, 10, "Compiling ERB scripts...");
-                    CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, compilerOptions.IgnoreCase) with
-                    {
-                        IsDebugMode = opts.IsDebugMode,
-                    };
-                    var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
-                    {
-                        BytecodeLimits = opts.BytecodeReadOptions ?? BytecodeReadOptions.Default,
-                    };
-                    compilation = compiler.CompileProject(vfs, throwOnError: true);
-                    module = compilation.Module;
+                    module = CompileOrReadCache();
                 }
             }
             else
             {
                 Report(progress, 10, "Compiling ERB scripts...");
-                CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, compilerOptions.IgnoreCase) with
-                {
-                    IsDebugMode = opts.IsDebugMode,
-                };
-                var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
-                {
-                    BytecodeLimits = opts.BytecodeReadOptions ?? BytecodeReadOptions.Default,
-                };
-                compilation = compiler.CompileProject(vfs, throwOnError: true);
-                module = compilation.Module;
+                module = CompileOrReadCache();
             }
         }
 
@@ -890,6 +918,8 @@ public sealed class HyperaGameHost : IDisposable
             Plugins = plugins,
             Binding = binding,
             PrebuiltBytecodeFallback = fallback,
+            LoadedFromCompileCache = loadedFromCache,
+            CompilationDiagnostics = compilationDiagnostics,
         };
     }
 

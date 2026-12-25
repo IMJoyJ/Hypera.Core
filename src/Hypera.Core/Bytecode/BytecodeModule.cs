@@ -296,6 +296,7 @@ public sealed class BytecodeModule
     private Dictionary<string, EventFunctionGroup>? _eventGroupMap;
     private Runtime.SharedFunctionBindingPlan?[]? _sharedFunctionPlans;
     private Lazy<string>? _gameFingerprint;
+    private CompilerOptions _compilerOptions = CompilerOptions.Default;
     private Runtime.CodeSegment? _ownCode;
 
     /// <summary>Set when the module holds a game together with plugins. Such a module exists only in memory.</summary>
@@ -319,7 +320,7 @@ public sealed class BytecodeModule
 
     public required BytecodeModuleHeader Header { get; init; }
     public BytecodeModuleFlags ModuleFlags { get; init; }
-    public CompilerOptions CompilerOptions { get; init; } = CompilerOptions.Default;
+    public CompilerOptions CompilerOptions { get => _compilerOptions; init => _compilerOptions = value; }
     public ReplaceConfiguration ReplaceConfig { get; init; } = ReplaceConfiguration.Default;
     public ImmutableArray<Instruction> Instructions { get; init; } = [];
     public ImmutableArray<DenseIntJumpTable> DenseIntJumpTables { get; init; } = ImmutableArray<DenseIntJumpTable>.Empty;
@@ -352,6 +353,8 @@ public sealed class BytecodeModule
         () => new Lazy<string>(() => Persistence.SaveStateGameIdentity.HashSerialized(this))).Value;
 
     internal void SetGameFingerprint(Lazy<string> fingerprint) => GameModule._gameFingerprint = fingerprint;
+
+    internal void RestoreCompilerOptions(CompilerOptions options) => _compilerOptions = options;
 
     public static BytecodeModule Empty { get; } = new()
     {
