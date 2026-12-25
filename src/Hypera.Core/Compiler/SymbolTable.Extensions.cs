@@ -65,6 +65,8 @@ public sealed partial class SymbolTable
     private readonly HashSet<(string Code, string Name, string File)> _reportedGameLookups = [];
     private readonly HashSet<(string Name, SourceSpan Span, string? File)> _reportedMissingInstructions = [];
 
+    internal bool IsSideCompile { get; set; }
+
     internal void ReportUnknownName(string name, SourceSpan span, string? filePath, DiagnosticBag diagnostics) =>
         diagnostics.ReportError(
             "ERA1426",
@@ -84,6 +86,7 @@ public sealed partial class SymbolTable
             || TryGetExtension(name, out _)
             || BuiltinInstructionCatalog.TryGet(name, _options.IgnoreCase, _options.UseScopedVariableInstruction, out _)
             || BuiltinMethodCatalog.TryGet(name, _options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase, _options.SkiaRealNumericProfile, out _)
+            || IsSideCompile
             || !_reportedMissingInstructions.Add((name, span, filePath)))
         {
             return;
@@ -129,7 +132,7 @@ public sealed partial class SymbolTable
     }
 
     private bool IsNewGameLookup(string code, string name, string? filePath) =>
-        External.IsPluginUnit && _reportedGameLookups.Add((code, name.ToUpperInvariant(), filePath ?? string.Empty));
+        External.IsPluginUnit && !IsSideCompile && _reportedGameLookups.Add((code, name.ToUpperInvariant(), filePath ?? string.Empty));
 
     /// <summary>Where the game declares its global variables, for messages about them.</summary>
     private readonly Dictionary<string, (SourceSpan Span, string? FilePath)> _userGlobalSites = new(StringComparer.OrdinalIgnoreCase);

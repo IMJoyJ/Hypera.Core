@@ -164,12 +164,24 @@ public sealed partial class GlyphMeasurer
             return node.Value;
         }
 
-        GlyphMask? drawn = Rasterizer?.Rasterize(run with
+        GlyphMask? drawn = null;
+        float margin = 2f * key.Outline;
+        if ((double)(Math.Max(key.RunWidth, key.FontSize) + margin) * (key.FontSize + margin) <= MaxGlyphMaskBytes)
         {
-            Offsets = Array.ConvertAll(run.Offsets, offset => offset * scale),
-            FontSize = key.FontSize,
-            OutlineWidth = key.Outline,
-        });
+            try
+            {
+                drawn = Rasterizer?.Rasterize(run with
+                {
+                    Offsets = Array.ConvertAll(run.Offsets, offset => offset * scale),
+                    FontSize = key.FontSize,
+                    OutlineWidth = key.Outline,
+                });
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+            }
+        }
+
         if (drawn is not null &&
             (drawn.Width <= 0 || drawn.Height <= 0 || drawn.Alpha is null ||
              drawn.Alpha.Length < (long)drawn.Width * drawn.Height))

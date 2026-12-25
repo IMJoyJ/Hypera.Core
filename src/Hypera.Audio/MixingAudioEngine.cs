@@ -2,6 +2,12 @@ using Hypera.VirtualFs;
 
 namespace Hypera.Audio;
 
+public sealed class SoundLoadFailedEventArgs(string virtualPath, string reason) : EventArgs
+{
+    public string VirtualPath { get; } = virtualPath;
+    public string Reason { get; } = reason;
+}
+
 /// <summary>
 /// Software float32 stereo mixer engine managing 10 SE channels (with ring-buffer auto allocation)
 /// plus 1 looping BGM channel, independent 0..100 volume controls, and a pluggable <see cref="IAudioOutputSink"/>.
@@ -43,6 +49,9 @@ public sealed class MixingAudioEngine : IDisposable
     private readonly ActiveVoice[] _seVoices = new ActiveVoice[IAudioBackend.SoundEffectChannelCount];
     private readonly ActiveVoice _bgmVoice = new();
 
+    private const int MaxReportedPaths = 1024;
+    private readonly HashSet<string> _reportedPaths = new(StringComparer.OrdinalIgnoreCase);
+
     private int _masterVolume = IAudioBackend.MaxVolume;
     private int _soundEffectMasterVolume = IAudioBackend.MaxVolume;
     private long _nextSequenceId;
@@ -72,6 +81,12 @@ public sealed class MixingAudioEngine : IDisposable
             _seVoices[i] = new ActiveVoice();
         }
     }
+
+    /// <summary>
+    /// Raised on the thread that asked for the sound, once per path, when it cannot be found or decoded. The script
+    /// goes on without it.
+    /// </summary>
+    public event EventHandler<SoundLoadFailedEventArgs>? SoundLoadFailed;
 
     public int SampleRate { get; }
     public IAudioOutputSink OutputSink => _outputSink;
@@ -463,14 +478,17 @@ public sealed class MixingAudioEngine : IDisposable
         }
         else if (!SoundAssetResolver.TryResolveSoundPath(_vfs, normalized, out resolvedPath))
         {
+            ReportLoadFailure(normalized, "Audio asset not found in VFS.");
             return (normalized, null);
         }
 
         // A file that cannot be played (unknown container, no decoder, damaged data) gives no clip. It must not
         // stop the script.
         AudioContainerFormat format = NullAudioBackend.DetectFormatFromPath(resolvedPath);
+        string reason = "Unknown audio container.";
         if (format != AudioContainerFormat.Unknown)
         {
+            reason = $"No decoder accepts this {format} data.";
             try
             {
                 byte[] unlockedBytes = SoundAssetResolver.ReadUnlockedBytes(_vfs, resolvedPath);
@@ -484,10 +502,31 @@ public sealed class MixingAudioEngine : IDisposable
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                reason = ex.Message;
             }
         }
 
+        ReportLoadFailure(resolvedPath, reason);
         return (resolvedPath, null);
+    }
+
+    private void ReportLoadFailure(string path, string reason)
+    {
+        EventHandler<SoundLoadFailedEventArgs>? handler = SoundLoadFailed;
+        if (handler is null)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (_reportedPaths.Count >= MaxReportedPaths || !_reportedPaths.Add(path))
+            {
+                return;
+            }
+        }
+
+        handler(this, new SoundLoadFailedEventArgs(path, reason));
     }
 
     private static void ValidateChannel(int channelIndex)

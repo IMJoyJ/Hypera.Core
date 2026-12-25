@@ -199,10 +199,14 @@ public sealed partial class ErhCompiler
                 else if (IsUnresolvedIdentifierError(probeDiag))
                 {
                     // Defer for a later pass in case a later #DIM CONST defines the referenced constant!
-                    waiting[item] = [.. expanded
-                        .Where(token => token.Kind == ErbTokenKind.Identifier && token.Text is { } text && !IsDeclared(text))
-                        .Select(static token => token.Text!)
-                        .Distinct()];
+                    if (!expanded.Any(static token => token.Kind is ErbTokenKind.StringLiteral or ErbTokenKind.FormStringLiteral or ErbTokenKind.InlineYenAtForm))
+                    {
+                        waiting[item] = [.. expanded
+                            .Where(token => token.Kind == ErbTokenKind.Identifier && token.Text is { } text && !IsDeclared(text))
+                            .Select(static token => token.Text!)
+                            .Distinct()];
+                    }
+
                     remaining.Enqueue(item);
                 }
                 else

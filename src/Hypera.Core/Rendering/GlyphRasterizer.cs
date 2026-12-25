@@ -8,7 +8,10 @@ namespace Hypera.Rendering;
 /// </summary>
 public interface IGlyphRasterizer
 {
-    /// <summary>Draws a run of characters as alpha values; null when it cannot, which leaves the boxes.</summary>
+    /// <summary>
+    /// Draws a run of characters as alpha values; null or an exception when it cannot, which leaves the boxes.
+    /// It runs under the lock of the text measurer on the drawing thread, so it must not wait for another thread.
+    /// </summary>
     GlyphMask? Rasterize(GlyphRun run);
 }
 

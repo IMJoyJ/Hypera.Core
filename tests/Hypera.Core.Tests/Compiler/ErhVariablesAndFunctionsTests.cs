@@ -187,4 +187,19 @@ public sealed class ErhVariablesAndFunctionsTests
         Assert.Equal(9L, run.GetInt("A", 0));
         Assert.Equal(77L, run.GetInt("A", 1));
     }
+
+    [Theory]
+    [InlineData("#DIMS", "@\"%KB%\"", "@\"%KC%\"", "\"x\"")]
+    [InlineData("#DIMS", "@\"\\@ 1 ? %KB% # no \\@\"", "@\"%KC%\"", "\"x\"")]
+    [InlineData("#DIM", "VARSIZE(\"KB\")", "VARSIZE(\"KC\")", "1")]
+    public void ConstantsThatReachLaterOnesThroughTextLoad(string dim, string first, string second, string last)
+    {
+        var vfs = new CompilerMemoryVfs()
+            .AddFile("ERB/HEAD.ERH", $"{dim} CONST KA = {first}\n{dim} CONST KB = {second}\n{dim} CONST KC = {last}\n")
+            .AddFile("ERB/MAIN.ERB", "@SYSTEM_TITLE\nQUIT\n");
+
+        CompilationResult result = new ErbProjectCompiler(CompilerOptions.Default).CompileProject(vfs, throwOnError: false);
+
+        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+    }
 }

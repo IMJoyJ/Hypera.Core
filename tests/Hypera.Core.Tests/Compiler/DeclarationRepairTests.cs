@@ -47,11 +47,12 @@ public class DeclarationRepairTests
     [InlineData("PRINTFORML %@\"<%UP()%>\"%", "#FUNCTIONS")]
     [InlineData("LOCALS = @\"%UP()%\"", "#FUNCTIONS")]
     [InlineData("PRINTFORML \"\\@ 1 ? %UP()% # no \\@\"", "#FUNCTIONS")]
-    public void ABrokenFunctionThatIsCalledFromQuotedFormText_IsAnError(string statement, string directive)
+    public void ABrokenFunctionThatIsCalledFromQuotedFormText_IsLeftOut(string statement, string directive)
     {
         CompilationResult result = Compile($"@SYSTEM_TITLE\n{statement}\nQUIT\n@UP\n{directive}\nIF 1\n");
 
-        Assert.NotEmpty(Errors(result));
+        Assert.Empty(Errors(result));
+        Assert.True(Omitted(result, "UP"));
     }
 
     [Fact]

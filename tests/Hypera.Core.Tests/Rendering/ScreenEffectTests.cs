@@ -214,6 +214,34 @@ public sealed class ScreenEffectTests
     }
 
     [Fact]
+    public void Overlay_ReachesItsTargetAtOnceWhenTheHostNeverDrivesTheClock()
+    {
+        using EmueraEngine engine = Run($"""
+            {RedBackground}
+            HPR_OVERLAY 0, 255, 500
+            INPUT
+            HPR_OVERLAY 0, 0, 500
+            INPUT
+            """);
+        Assert.Equal(new SKColor(0, 0, 0), Render(engine).GetPixel(400, 300));
+
+        Continue(engine);
+
+        Assert.Equal(new SKColor(255, 0, 0), Render(engine).GetPixel(400, 300));
+        Assert.False(engine.ConsoleBuffer.CaptureScene().HasActiveTransition(0));
+    }
+
+    [Fact]
+    public void Overlay_FadesOnAClockThatStartsAtZero()
+    {
+        using EmueraEngine engine = Create("HPR_OVERLAY 0xFF0000, 200, 1000\nINPUT");
+        engine.ElapsedAnimationMs = 0;
+        Step(engine);
+
+        Assert.Equal(new SKColor(100, 0, 0), Render(engine, 500).GetPixel(400, 300));
+    }
+
+    [Fact]
     public void Undo_RestoresTheTargetStateOfEveryEffect()
     {
         using EmueraEngine engine = Create($"""

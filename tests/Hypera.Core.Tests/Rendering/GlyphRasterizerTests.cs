@@ -303,4 +303,78 @@ public sealed class GlyphRasterizerTests
         Assert.Contains(host.Runs, r => r.Cells[0] == Wide);
         Assert.DoesNotContain(host.Runs, r => r.Cells.Any(c => c.StartsWith('a')));
     }
+
+    private sealed class FailingRasterizer : IGlyphRasterizer
+    {
+        public int Calls { get; private set; }
+
+        public GlyphMask? Rasterize(GlyphRun run)
+        {
+            Calls++;
+            throw new InvalidOperationException("font not ready");
+        }
+    }
+
+    [Fact]
+    public void AHostThatThrowsLeavesTheBoxAndTheCanvasAsTheyWere()
+    {
+        var host = new FailingRasterizer();
+        using var fonts = new FontRegistry();
+        using var glyphs = new GlyphMeasurer(fonts) { Rasterizer = host };
+
+        using SKBitmap first = Draw(glyphs, Wide, SKColors.Red);
+        using SKBitmap second = Draw(glyphs, Wide, SKColors.Red);
+
+        Assert.Equal(1, host.Calls);
+        Assert.Contains(second.Pixels, p => p != SKColors.Black);
+    }
+
+    [Theory]
+    [InlineData(ScreenFilterPreset.None)]
+    [InlineData(ScreenFilterPreset.WarmPaper)]
+    public void AFrameThatFailsHalfWayLeavesTheCanvasAsItWas(ScreenFilterPreset preset)
+    {
+        using var pipeline = new ScreenFilterPipeline { Options = new ScreenFilterOptions(preset) };
+        using var bitmap = new SKBitmap(64, 64);
+        using var canvas = new SKCanvas(bitmap);
+        var box = new LetterboxRect(0f, 0f, 64f, 64f, 2f);
+        int saves = canvas.SaveCount;
+        SKCanvas? drawn = null;
+        int drawnSaves = 0;
+        SKMatrix drawnMatrix = default;
+
+        Assert.Throws<InvalidOperationException>(() => pipeline.RenderWithFilter(canvas, box, 32, 32, 0, scene =>
+        {
+            drawn = scene;
+            throw new InvalidOperationException();
+        }));
+        pipeline.RenderWithFilter(canvas, box, 32, 32, 0, scene =>
+        {
+            Assert.Same(drawn, scene);
+            drawnSaves = scene.SaveCount;
+            drawnMatrix = scene.TotalMatrix;
+        });
+
+        Assert.Equal(saves, canvas.SaveCount);
+        Assert.Equal(2, drawnSaves - saves + 1);
+        Assert.Equal(SKMatrix.CreateScale(2f, 2f), drawnMatrix);
+    }
+
+    [Theory]
+    [InlineData(100_000f, 0f)]
+    [InlineData(2e9f, 0f)]
+    [InlineData(20f, 1e6f)]
+    public void APictureTooLargeToKeepIsNotAskedFor(float size, float outline)
+    {
+        var host = new BlockRasterizer(answers: false);
+        using var fonts = new FontRegistry();
+        using var glyphs = new GlyphMeasurer(fonts) { Rasterizer = host };
+        using var bitmap = new SKBitmap(100, 40);
+        using var canvas = new SKCanvas(bitmap);
+
+        glyphs.DrawText(canvas, Wide, 0, 0, size, "MS Gothic", FontStyleFlags.Regular, SKColors.White,
+            outlineColor: SKColors.Blue, outlineWidth: outline);
+
+        Assert.All(host.Runs, r => Assert.True(r.OutlineWidth == 0f && r.FontSize == 20f));
+    }
 }

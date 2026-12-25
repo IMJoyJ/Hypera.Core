@@ -20,6 +20,11 @@ internal static partial class VmBuiltinExecutor
                     (byte)Ranged(name, w, 1, 0, 255),
                     (int)Ranged(name, w, 2, 0, int.MaxValue),
                     engine.ElapsedAnimationMs);
+                if (!engine.HostDrivesAnimationClock)
+                {
+                    console.EndOverlayMove(engine.ElapsedAnimationMs);
+                }
+
                 break;
 
             case BuiltinInstructionKind.HPR_TEXT_OUTLINE:

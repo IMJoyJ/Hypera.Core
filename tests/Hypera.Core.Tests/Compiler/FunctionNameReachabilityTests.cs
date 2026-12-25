@@ -90,6 +90,33 @@ public class FunctionNameReachabilityTests
         Assert.True(compiled);
     }
 
+    [Theory]
+    [InlineData("LOCALS '= @\"{BROKEN()}\"")]
+    [InlineData("PRINTFORML %@\"{BROKEN()}\"%")]
+    public void ABrokenFunctionThatOnlyFormTextInQuotesCalls_FailsOnlyWhenTheCallRuns(string line)
+    {
+        const string Broken = "@BROKEN\n#FUNCTION\nUNKNOWN_INSTRUCTION_XYZ 123\nRETURNF 1\n";
+
+        (_, bool loads) = Run($"@SYSTEM_TITLE\nIF FLAG\n{line}\nENDIF\nQUIT\n{Broken}", leaveOut: true);
+        (string output, bool loadsToo) = Run($"@SYSTEM_TITLE\n{line}\nQUIT\n{Broken}", leaveOut: true);
+
+        Assert.True(loads && loadsToo);
+        Assert.Contains("BROKEN", output);
+    }
+
+    [Theory]
+    [InlineData("PRINTL x")]
+    [InlineData("PRINTL \"SHOP\"")]
+    public void LookingForCallsInQuotes_KeepsTheWarningForAnInstructionThatIsNeverThere(string line)
+    {
+        CompilationResult result = new ErbProjectCompiler(CompilerOptions.Default).CompileProject(
+            new CompilerMemoryVfs().AddFile("ERB/MAIN.ERB",
+                $"@SYSTEM_TITLE\nCALL F\nQUIT\n@F\nA = HPR_HASINSTR(\"TYPO\")\n{line}\n@SHOP\nPRINTL s\n"),
+            throwOnError: true);
+
+        Assert.Single(result.Diagnostics, d => d.Code == "ERA1937");
+    }
+
     private static (string Output, bool Compiled) Run(string script, bool leaveOut)
     {
         var options = CompilerOptions.Default with { IgnoreUncalledFunction = leaveOut };

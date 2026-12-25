@@ -30,6 +30,13 @@ public sealed class CrossPlatformAudioMixer : IAudioBackend, IAudioDeviceSink
         _engine = new MixingAudioEngine(vfs, sampleRate, outputSink, extraDecoders);
     }
 
+    /// <inheritdoc cref="MixingAudioEngine.SoundLoadFailed"/>
+    public event EventHandler<SoundLoadFailedEventArgs>? SoundLoadFailed
+    {
+        add => _engine.SoundLoadFailed += value;
+        remove => _engine.SoundLoadFailed -= value;
+    }
+
     public int SampleRate => _engine.SampleRate;
     public int Channels => _engine.OutputSink.Channels;
     public IAudioOutputSink OutputSink => _engine.OutputSink;

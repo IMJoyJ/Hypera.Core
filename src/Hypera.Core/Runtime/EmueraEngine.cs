@@ -359,7 +359,18 @@ public sealed partial class EmueraEngine : IDisposable
     public string TextBoxText { get; set; } = string.Empty;
     public (int X, int Y, int Width)? TextBoxBounds { get; set; }
     public int AnimeTimerIntervalMs { get; set; } = 100;
-    public long ElapsedAnimationMs { get; set; }
+    public long ElapsedAnimationMs
+    {
+        get => _elapsedAnimationMs;
+        set
+        {
+            _elapsedAnimationMs = value;
+            HostDrivesAnimationClock = true;
+        }
+    }
+
+    private long _elapsedAnimationMs;
+    internal bool HostDrivesAnimationClock { get; private set; }
     public bool BitmapCacheEnabledForNextLine { get; set; }
     public int ForceKanaMode { get; set; }
     public bool SkipLogEnabled { get; set; }

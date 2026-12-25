@@ -13,12 +13,12 @@ public sealed partial class ErbProjectCompiler
 
     /// <param name="units">The function bodies of the game.</param>
     /// <param name="symbols">The names of the game.</param>
-    /// <param name="emittedTargets">The functions that the code of a body calls, as the compiler reads it.</param>
+    /// <param name="compile">Whether a body compiles, and the functions that its code calls, as the compiler reads it.</param>
     /// <returns>Null when no function may be called uncalled.</returns>
     private Reachability? ComputeReachableFunctions(
         List<ParsedFunctionUnit> units,
         SymbolTable symbols,
-        Func<ParsedFunctionUnit, HashSet<int>> emittedTargets)
+        Func<ParsedFunctionUnit, (bool Compiles, HashSet<int> Targets)> compile)
     {
         // Every function of a plugin can be entered from outside it, so none is uncalled.
         if (symbols.External.IsPluginUnit
@@ -89,6 +89,18 @@ public sealed partial class ErbProjectCompiler
             }
         }
 
+        var compiles = new Dictionary<UserFunctionSymbol, bool>();
+        bool Compiles(UserFunctionSymbol target)
+        {
+            if (!compiles.TryGetValue(target, out bool result))
+            {
+                compiles[target] = result = !unitsBySymbol.TryGetValue(target, out List<ParsedFunctionUnit>? bodies)
+                    || bodies.TrueForAll(body => compile(body).Compiles);
+            }
+
+            return result;
+        }
+
         roots.ForEach(Call);
         while (pending.Count > 0)
         {
@@ -112,8 +124,8 @@ public sealed partial class ErbProjectCompiler
                 // Quotes hide a call in @"..." or in the placeholders of FORM text, which only the compiler can tell.
                 if (quoted.Exists(f => !called.Contains(f)))
                 {
-                    HashSet<int> targets = emittedTargets(unit);
-                    foreach (UserFunctionSymbol target in quoted.Where(f => targets.Contains(f.FunctionId)))
+                    HashSet<int> targets = compile(unit).Targets;
+                    foreach (UserFunctionSymbol target in quoted.Where(f => targets.Contains(f.FunctionId) && !called.Contains(f) && Compiles(f)))
                     {
                         Call(target);
                     }

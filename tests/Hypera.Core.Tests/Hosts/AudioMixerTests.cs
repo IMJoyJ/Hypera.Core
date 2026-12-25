@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Hypera.Audio;
+using Hypera.Tests.Compiler;
 using Hypera.VirtualFs;
 using Xunit;
 
@@ -271,6 +272,30 @@ public sealed class AudioMixerTests
         Assert.Equal(4, clip.FrameCount); // 2 frames @ 24kHz resampled to 4 frames @ 48kHz
         Assert.InRange(clip.InterleavedStereoSamples[0], 0.49f, 0.51f);
         Assert.InRange(clip.InterleavedStereoSamples[1], 0.49f, 0.51f);
+    }
+
+    [Theory]
+    [InlineData("attak.wav", "not found")]
+    [InlineData("sound/broken.wav", "RIFF")]
+    [InlineData("sound/theme.ogg", "No decoder")]
+    [InlineData("sound/readme.txt", "Unknown audio container")]
+    public void ASoundThatCannotBePlayedIsReportedOncePerPath(string path, string reason)
+    {
+        var vfs = new CompilerMemoryVfs()
+            .AddFile("sound/broken.wav", "not a wave file, and long enough for a header to be read from it")
+            .AddFile("sound/theme.ogg", "OggS")
+            .AddFile("sound/readme.txt", "not audio");
+        using var mixer = new CrossPlatformAudioMixer(vfs);
+        var reports = new List<SoundLoadFailedEventArgs>();
+        mixer.SoundLoadFailed += (_, e) => reports.Add(e);
+
+        mixer.PlaySoundEffect(0, path);
+        mixer.PlaySoundEffectRing(path);
+        mixer.PlayBgm(path);
+
+        SoundLoadFailedEventArgs report = Assert.Single(reports);
+        Assert.Equal(path, report.VirtualPath, ignoreCase: true);
+        Assert.Contains(reason, report.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

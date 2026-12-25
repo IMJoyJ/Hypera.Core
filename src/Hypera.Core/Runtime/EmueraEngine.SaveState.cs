@@ -376,7 +376,7 @@ public sealed partial class EmueraEngine
         TextBoxText = eng.TextBoxText;
         TextBoxBounds = eng.TextBoxBounds;
         AnimeTimerIntervalMs = eng.AnimeTimerIntervalMs;
-        ElapsedAnimationMs = eng.ElapsedAnimationMs;
+        _elapsedAnimationMs = eng.ElapsedAnimationMs;
         BitmapCacheEnabledForNextLine = eng.BitmapCacheEnabledForNextLine;
         ForceKanaMode = eng.ForceKanaMode;
         SkipLogEnabled = eng.SkipLogEnabled;

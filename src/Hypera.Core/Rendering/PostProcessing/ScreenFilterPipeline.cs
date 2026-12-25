@@ -96,11 +96,12 @@ public sealed class ScreenFilterPipeline : IDisposable
 
         SKCanvas offscreen = surface.Canvas;
         offscreen.Clear(SKColors.Black);
-        offscreen.Save();
-        offscreen.Scale((float)targetW / logicalWidth, (float)targetH / logicalHeight);
-        offscreen.ClipRect(new SKRect(0, 0, logicalWidth, logicalHeight));
-        drawLogicalScene(offscreen);
-        offscreen.Restore();
+        using (new SKAutoCanvasRestore(offscreen, true))
+        {
+            offscreen.Scale((float)targetW / logicalWidth, (float)targetH / logicalHeight);
+            offscreen.ClipRect(new SKRect(0, 0, logicalWidth, logicalHeight));
+            drawLogicalScene(offscreen);
+        }
 
         using SKImage snapshot = surface.Snapshot();
         using SKShader? imageShader = snapshot.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp);
@@ -172,12 +173,11 @@ public sealed class ScreenFilterPipeline : IDisposable
         int logicalHeight,
         Action<SKCanvas> drawLogicalScene)
     {
-        targetCanvas.Save();
+        using var restore = new SKAutoCanvasRestore(targetCanvas, true);
         targetCanvas.Translate(box.OffsetX, box.OffsetY);
         targetCanvas.Scale(box.Scale, box.Scale);
         targetCanvas.ClipRect(new SKRect(0, 0, logicalWidth, logicalHeight));
         drawLogicalScene(targetCanvas);
-        targetCanvas.Restore();
     }
 
     private void EnsureEffectCompiled()

@@ -253,6 +253,7 @@ public sealed partial class ErbProjectCompiler
             var scratch = new ModuleEmitBuilder(symbols);
             var found = new DiagnosticBag();
             int restartPc = unit.Symbol.RestartBodyPc;
+            symbols.IsSideCompile = true;
             try
             {
                 CompileFunctionUnit(unit, skipBody: false, external.IsDebugMode, scratch, symbols, lexer, exprParser, found, null, null);
@@ -264,6 +265,7 @@ public sealed partial class ErbProjectCompiler
             finally
             {
                 unit.Symbol.RestartBodyPc = restartPc;
+                symbols.IsSideCompile = false;
             }
 
             HashSet<int> targets = [.. scratch.ToInstructionArray()
@@ -272,7 +274,7 @@ public sealed partial class ErbProjectCompiler
             return (!found.HasErrors && unit.EntryErrorTrapMessage is null, targets);
         }
 
-        Reachability? reachable = ComputeReachableFunctions(parsedUnits, symbols, unit => Try(unit).Targets);
+        Reachability? reachable = ComputeReachableFunctions(parsedUnits, symbols, Try);
 
         var descriptorsById = new FunctionDescriptor[symbols.AllFunctions.Count];
         var missingFuncWarnedFiles = _options.FunctionNotFoundWarning == DisplayWarningFlag.ONCE

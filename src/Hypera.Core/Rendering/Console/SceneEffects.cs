@@ -79,6 +79,14 @@ public sealed partial class VirtualConsoleBuffer
         _visualMutationVersion++;
     }
 
+    internal void EndOverlayMove(long nowMs)
+    {
+        if (_overlay is { DurationMs: > 0 } overlay)
+        {
+            _overlay = overlay with { StartMs = nowMs - overlay.DurationMs };
+        }
+    }
+
     /// <summary>
     /// Outlines the text printed from now on (<c>HPR_TEXT_OUTLINE</c>). Color emoji and the underline and
     /// strikeout lines get no outline, and the window edge and a <c>&lt;div&gt;</c> box clip it.
