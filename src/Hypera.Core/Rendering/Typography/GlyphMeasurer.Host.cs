@@ -56,7 +56,15 @@ public sealed partial class GlyphMeasurer
         codePoint >= 0x20 &&
         (TreatAsMissing?.Invoke(codePoint) == true ||
          (entry.Glyphs.GetGlyph(entry.Font, codePoint) == 0 &&
-          _fontRegistry.ResolveCharacterFallback(codePoint, style) is null));
+          HasNoFont(codePoint, style)));
+
+    private bool HasNoFont(int codePoint, FontStyleFlags style)
+    {
+        SKTypeface? fallback = _fontRegistry.ResolveCharacterFallback(codePoint, style);
+        return fallback is null || IsPlaceholderFamily(fallback.FamilyName);
+    }
+
+    internal static bool IsPlaceholderFamily(string? family) => family is "LastResort" or ".LastResort";
 
     private float GetHostAdvanceLocked(int codePoint, int previous, CachedFontEntry entry)
     {

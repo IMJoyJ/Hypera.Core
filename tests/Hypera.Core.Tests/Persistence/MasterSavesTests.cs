@@ -73,11 +73,28 @@ public sealed class MasterSavesTests
     {
         Assert.True(ReplayCodec.TryDeserialize(Fixture("tape.hrep"), out ReplayTape? tape, out _, out string? error), error);
         using HyperaGameHost host = Master(new InMemoryWritableStorage());
-        using var player = new ReplayPlayer(host.Engine, tape!);
+        using var player = new ReplayPlayer(host.Engine, tape!, HebCorpus.ReplayOptions());
 
         ReplayRunResult result = player.RunToEnd();
 
         Assert.True(result.Succeeded, result.Divergence?.Message);
         Assert.Equal(142, Int(host, "MONEY"));
+    }
+
+    [Fact]
+    public void ADifferentFontChangesOnlyWhatIsNotCompared()
+    {
+        const string windows =
+            "======================\n      cell2         \n           cell3\n" +
+            "Left: [Text A Regular '======================']\n" +
+            "Left: [Text A Regular '      cell2         ']\nLeft: [Text A Regular '           cell3']\n";
+        const string mac =
+            "================\n      cell2                    cell3\n" +
+            "Left: [Text A Regular '================']\n" +
+            "Left: [Text A Regular '      cell2                    cell3']\n";
+
+        Assert.Equal(HebCorpus.WithoutFontWidths(windows), HebCorpus.WithoutFontWidths(mac));
+        Assert.NotEqual(
+            HebCorpus.WithoutFontWidths(windows), HebCorpus.WithoutFontWidths(mac.Replace("cell3", "cell4")));
     }
 }

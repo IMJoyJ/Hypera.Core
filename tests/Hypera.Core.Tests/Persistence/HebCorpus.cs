@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
@@ -39,6 +40,30 @@ internal static class HebCorpus
     private const string ExpectedState = "expected-state.txt";
     private const string Saves = "sav";
     private const string ExpectedLoad = "expected-load.txt";
+
+    /// <summary>
+    /// Whether everything is compared with the recordings. A Mac without the font that they were made with breaks and
+    /// fills lines elsewhere, so state digests and the lengths of repeated characters are not compared there.
+    /// </summary>
+    internal static bool MeasuresAsRecorded { get; } = !OperatingSystem.IsMacOS() || MeasureRecordedFont();
+
+    private static bool MeasureRecordedFont()
+    {
+        const string font = "\uFF2D\uFF33 \u30B4\u30B7\u30C3\u30AF";
+        using var fonts = new FontRegistry();
+        using var glyphs = new GlyphMeasurer(fonts);
+        return "-= a".All(c => glyphs.MeasureTextWidth(new string(c, 40), 18f, font) == 360f) &&
+               glyphs.MeasureTextWidth("\u3042", 18f, font) == 18f;
+    }
+
+    /// <summary>Takes out what depends on the widths of the font: padded cells that wrapped, and long runs.</summary>
+    internal static string WithoutFontWidths(string output)
+    {
+        output = Regex.Replace(output, @"(?<=  )\n(?=  )", string.Empty);
+        output = Regex.Replace(
+            output, @"\[(?<look>[^'\[\]\n]+) '(?<text>[^\n]*  )'\]\n\w+: \[\k<look> '(?=  )", "[${look} '${text}");
+        return Regex.Replace(output, @"(.)\1{4,}", "$1$1$1$1$1");
+    }
 
     private sealed record Recording(string Output, byte[] Replay, byte[]? State, Dictionary<string, byte[]> Saves);
 
@@ -145,7 +170,8 @@ internal static class HebCorpus
             {
                 string expected = File.ReadAllText(Path.Combine(sample, expectedFile)).ReplaceLineEndings("\n");
                 string actual = play();
-                if (actual != expected)
+                if (actual != expected &&
+                    (MeasuresAsRecorded || WithoutFontWidths(actual) != WithoutFontWidths(expected)))
                 {
                     failures.Add($"{expectedFile}: expected\n{expected}\nbut got\n{actual}");
                 }
@@ -338,12 +364,18 @@ internal static class HebCorpus
     {
         using var archive = new HepArchiveVfs(package);
         using HyperaGameHost host = Load(archive, new InMemoryWritableStorage());
-        using var player = new ReplayPlayer(host.Engine, ReplayCodec.Deserialize(replay));
+        using var player = new ReplayPlayer(host.Engine, ReplayCodec.Deserialize(replay), ReplayOptions());
         ReplayRunResult result = player.RunToEnd();
         return result.Succeeded
             ? Printed(player.Engine)
             : throw new InvalidOperationException($"The replay diverges: {result.Divergence}");
     }
+
+    internal static ReplayPlaybackOptions ReplayOptions() => ReplayPlaybackOptions.Default with
+    {
+        VerifyStateDigests = MeasuresAsRecorded,
+        VerifyFinalStateDigest = MeasuresAsRecorded,
+    };
 
     private static string PlayState(string package, byte[] state, string[] inputs)
     {

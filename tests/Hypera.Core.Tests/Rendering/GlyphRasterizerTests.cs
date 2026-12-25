@@ -85,6 +85,15 @@ public sealed class GlyphRasterizerTests
         Assert.Null(failure);
     }
 
+    [Theory]
+    [InlineData("LastResort", true)]
+    [InlineData(".LastResort", true)]
+    [InlineData("Last Resort Sans", false)]
+    [InlineData("Menlo", false)]
+    [InlineData(null, false)]
+    public void ThePlaceholderFontOfMacIsKnownByItsName(string? family, bool placeholder) =>
+        Assert.Equal(placeholder, GlyphMeasurer.IsPlaceholderFamily(family));
+
     [Fact]
     public void RoomComesFromTheCharacterNotFromTheHost()
     {
