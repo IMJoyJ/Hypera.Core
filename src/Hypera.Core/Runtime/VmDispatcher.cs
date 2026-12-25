@@ -99,7 +99,7 @@ internal static partial class VmDispatcher
                     goto ReloadFrame;
                 }
 
-                Instruction insn = insns[pc++];
+                ref readonly Instruction insn = ref insns[pc++];
                 executed++;
 
                 switch (insn.Op)
@@ -192,15 +192,8 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.TimesFloat:
-                    {
-                        double factor = insn.Aux == 1
-                            ? BitConverter.Int64BitsToDouble(intRegs[insn.C])
-                            : (uint)insn.Immediate < (uint)intConsts.Length
-                                ? BitConverter.Int64BitsToDouble(intConsts[insn.Immediate])
-                                : BitConverter.Int64BitsToDouble(insn.WideImmediate);
-                        intRegs[insn.A] = SpanBuiltins.Times(intRegs[insn.B], factor, compilerOpts.TimesNotRigorousCalculation);
+                        OpTimesFloat(in insn, intRegs, intConsts, compilerOpts);
                         break;
-                    }
 
                     case OpCode.BitAnd:
                         intRegs[insn.A] = intRegs[insn.B] & intRegs[insn.C];
@@ -290,9 +283,7 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.ToStr:
-                        strRegs[insn.A] = insn.Aux != 0 && !string.IsNullOrEmpty(strRegs[insn.C])
-                            ? intRegs[insn.B].ToString(strRegs[insn.C], CultureInfo.InvariantCulture)
-                            : intRegs[insn.B].ToString(CultureInfo.InvariantCulture);
+                        OpToStr(in insn, intRegs, strRegs);
                         break;
 
                     case OpCode.ToInt:
@@ -304,48 +295,16 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.StrFormAppendLiteral:
-                        if (insn.Aux != 0xFFFE && (insn.Aux & BytecodeAbi.StrFormImplicitBeginBit) != 0)
-                        {
-                            frame.BeginStrForm();
-                        }
-
-                        frame.GetOrCreateStrForm().Append(
-                            (uint)insn.Immediate < (uint)strConsts.Length ? strConsts[insn.Immediate] : strRegs[insn.A]);
+                        OpStrFormAppendLiteral(frame, in insn, strRegs, strConsts);
                         break;
 
                     case OpCode.StrFormAppendInt:
-                    {
-                        if (insn.Aux != 0xFFFE && (insn.Aux & BytecodeAbi.StrFormImplicitBeginBit) != 0)
-                        {
-                            frame.BeginStrForm();
-                        }
-
-                        // Compiler emits Reg1(StrFormAppendInt, valIntReg, aux: depth) -> value is in A (fallback Aux==0xFFFE uses B)
-                        ushort srcInt = insn.Aux == 0xFFFE ? insn.B : insn.A;
-                        Span<char> numBuf = stackalloc char[24];
-                        if (intRegs[srcInt].TryFormat(numBuf, out int written, provider: CultureInfo.InvariantCulture))
-                        {
-                            frame.GetOrCreateStrForm().Append(numBuf[..written]);
-                        }
-                        else
-                        {
-                            frame.GetOrCreateStrForm().Append(intRegs[srcInt].ToString(CultureInfo.InvariantCulture));
-                        }
-
+                        OpStrFormAppendInt(frame, in insn, intRegs);
                         break;
-                    }
 
                     case OpCode.StrFormAppendStr:
-                    {
-                        if (insn.Aux != 0xFFFE && (insn.Aux & BytecodeAbi.StrFormImplicitBeginBit) != 0)
-                        {
-                            frame.BeginStrForm();
-                        }
-
-                        ushort srcStr = insn.Aux == 0xFFFE ? insn.B : insn.A;
-                        frame.GetOrCreateStrForm().Append(strRegs[srcStr]);
+                        OpStrFormAppendStr(frame, in insn, strRegs);
                         break;
-                    }
 
                     case OpCode.StrFormAppendFormatted:
                         ExecuteStrFormAppendFormatted(engine, frame, insn, intRegs, strRegs);
@@ -410,70 +369,8 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.AddStoreStaticInt1DImm:
-                    {
-                        BytecodeAbi.UnpackAddStoreAux(insn.Aux, out VariableSlotOrigin origin, out bool isPrefix, out bool discardDst);
-                        long delta = (short)insn.B;
-                        int idx0 = BytecodeAbi.UnpackInt32FromRegs(insn.C, insn.D);
-
-                        if (origin == VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference
-                                && local.ValueKind == VariableValueKind.Int
-                                && local.Rank <= 1
-                                && (uint)idx0 < (uint)local.Dim0)
-                            {
-                                long[] arr = local.IntArray!;
-                                long oldVal = arr[idx0];
-                                long newVal = unchecked(oldVal + delta);
-                                arr[idx0] = newVal;
-                                if (!discardDst)
-                                {
-                                    intRegs[insn.A] = isPrefix ? newVal : oldVal;
-                                }
-
-                                break;
-                            }
-                        }
-                        else if (origin == VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null
-                                && !slot.IsConst
-                                && !slot.IsReadOnly
-                                && !slot.IsCharaData
-                                && slot.CalcKind == BuiltinCalcKind.None
-                                && slot.ValueKind == VariableValueKind.Int
-                                && slot.Rank <= 1
-                                && (uint)idx0 < (uint)slot.Dim0)
-                            {
-                                long[]? dense = slot.FastDenseInt;
-                                if (dense is not null && (uint)idx0 < (uint)dense.Length)
-                                {
-                                    long oldVal = dense[idx0];
-                                    long newVal = unchecked(oldVal + delta);
-                                    if (newVal != oldVal)
-                                    {
-                                        slot.NotifyBeforeMutation();
-                                        dense[idx0] = newVal;
-                                    }
-
-                                    if (!discardDst)
-                                    {
-                                        intRegs[insn.A] = isPrefix ? newVal : oldVal;
-                                    }
-
-                                    break;
-                                }
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        ExecuteAddStoreStaticInt1DImmSlow(engine, fastVars, frame, insn, intRegs, origin, isPrefix, discardDst, delta, idx0);
+                        OpAddStoreStaticInt1DImm(engine, frame, in insn, pc, intRegs, fastVars, hotSlots);
                         break;
-                    }
 
                     case OpCode.StoreCharaInt1DImmVal:
                         frame.ProgramCounter = pc;
@@ -568,33 +465,11 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.LoadStaticStr:
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference)
-                            {
-                                strRegs[insn.A] = local.StrArray![0];
-                                break;
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        strRegs[insn.A] = LoadStr0D(engine, fastVars, frame, insn);
+                        OpLoadStaticStr(engine, frame, in insn, pc, strRegs, fastVars);
                         break;
 
                     case OpCode.StoreStaticStr:
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference)
-                            {
-                                local.StrArray![0] = strRegs[insn.A] ?? string.Empty;
-                                break;
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        StoreStr0D(engine, fastVars, frame, insn, strRegs[insn.A]);
+                        OpStoreStaticStr(engine, frame, in insn, pc, strRegs, fastVars);
                         break;
 
                     case OpCode.LoadStaticInt1D:
@@ -676,114 +551,11 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.LoadStaticStr1D:
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            long i0 = intRegs[insn.B];
-                            if (local.Scope != VariableScopeKind.Reference && local.Rank == 1 && (ulong)i0 < (ulong)local.Dim0)
-                            {
-                                strRegs[insn.A] = local.StrArray![(int)i0];
-                                break;
-                            }
-                        }
-                        else if (insn.Aux == (ushort)VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null
-                                && !slot.IsCharaData
-                                && slot.CalcKind == BuiltinCalcKind.None
-                                && slot.ValueKind == VariableValueKind.Str
-                                && slot.Rank == 1)
-                            {
-                                long i0 = intRegs[insn.B];
-                                if ((ulong)i0 < (ulong)slot.Dim0)
-                                {
-                                    if (slot.BackingInitialized)
-                                    {
-                                        string?[]? dense = slot.RawDenseStr;
-                                        if (dense is not null)
-                                        {
-                                            strRegs[insn.A] = (uint)i0 < (uint)dense.Length ? (dense[(int)i0] ?? string.Empty) : string.Empty;
-                                            break;
-                                        }
-
-                                        string?[]?[]? pages = slot.RawStrPages;
-                                        if (pages is not null)
-                                        {
-                                            int flat = (int)i0;
-                                            string?[]? page = pages[flat >> 8];
-                                            strRegs[insn.A] = page is not null ? (page[flat & 255] ?? string.Empty) : string.Empty;
-                                            break;
-                                        }
-
-                                        strRegs[insn.A] = string.Empty;
-                                        break;
-                                    }
-
-                                    strRegs[insn.A] = slot.ReadStrFlat((int)i0);
-                                    break;
-                                }
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        strRegs[insn.A] = LoadStr1D(engine, fastVars, frame, insn, intRegs[insn.B]);
+                        OpLoadStaticStr1D(engine, frame, in insn, pc, intRegs, strRegs, fastVars, hotSlots);
                         break;
 
                     case OpCode.StoreStaticStr1D:
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            long i0 = intRegs[insn.B];
-                            if (local.Scope != VariableScopeKind.Reference && local.Rank == 1 && (ulong)i0 < (ulong)local.Dim0)
-                            {
-                                local.StrArray![(int)i0] = strRegs[insn.A] ?? string.Empty;
-                                break;
-                            }
-                        }
-                        else if (insn.Aux == (ushort)VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null
-                                && !slot.IsConst
-                                && !slot.IsReadOnly
-                                && !slot.IsCharaData
-                                && slot.CalcKind == BuiltinCalcKind.None
-                                && slot.ValueKind == VariableValueKind.Str
-                                && slot.Rank == 1)
-                            {
-                                long i0 = intRegs[insn.B];
-                                if ((ulong)i0 < (ulong)slot.Dim0)
-                                {
-                                    string norm = strRegs[insn.A] ?? string.Empty;
-                                    if (slot.BackingInitialized)
-                                    {
-                                        string?[]? dense = slot.RawDenseStr;
-                                        if (dense is not null && (uint)i0 < (uint)dense.Length)
-                                        {
-                                            string? stored = norm.Length == 0 ? null : norm;
-                                            if (!string.Equals(dense[(int)i0], stored, StringComparison.Ordinal))
-                                            {
-                                                slot.NotifyBeforeMutation();
-                                                dense[(int)i0] = stored;
-                                            }
-
-                                            break;
-                                        }
-                                    }
-
-                                    slot.WriteStrFlat((int)i0, norm);
-                                    break;
-                                }
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        StoreStr1D(engine, fastVars, frame, insn, intRegs[insn.B], strRegs[insn.A]);
+                        OpStoreStaticStr1D(engine, frame, in insn, pc, intRegs, strRegs, fastVars, hotSlots);
                         break;
 
                     case OpCode.LoadStaticStr2D:
@@ -842,234 +614,36 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.LoadRefInt:
-                    {
-                        FrameLocalStorage refSlot = frame.LocalSlots[insn.Immediate];
-                        int idx = ComputeRefIndex(refSlot, insn, intRegs);
-                        intRegs[insn.A] = refSlot.IntArray![idx];
+                        OpLoadRefInt(frame, in insn, intRegs);
                         break;
-                    }
 
                     case OpCode.StoreRefInt:
-                    {
-                        FrameLocalStorage refSlot = frame.LocalSlots[insn.Immediate];
-                        int idx = ComputeRefIndex(refSlot, insn, intRegs);
-                        refSlot.IntArray![idx] = intRegs[insn.A];
+                        OpStoreRefInt(frame, in insn, intRegs);
                         break;
-                    }
 
                     case OpCode.LoadRefStr:
-                    {
-                        FrameLocalStorage refSlot = frame.LocalSlots[insn.Immediate];
-                        int idx = ComputeRefIndex(refSlot, insn, intRegs);
-                        strRegs[insn.A] = refSlot.StrArray![idx];
+                        OpLoadRefStr(frame, in insn, intRegs, strRegs);
                         break;
-                    }
 
                     case OpCode.StoreRefStr:
-                    {
-                        FrameLocalStorage refSlot = frame.LocalSlots[insn.Immediate];
-                        int idx = ComputeRefIndex(refSlot, insn, intRegs);
-                        refSlot.StrArray![idx] = strRegs[insn.A] ?? string.Empty;
+                        OpStoreRefStr(frame, in insn, intRegs, strRegs);
                         break;
-                    }
 
                     case OpCode.LoadStaticInt1DImm:
-                    {
-                        int idx0 = BytecodeAbi.UnpackInt32FromRegs(insn.C, insn.D);
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference && local.Rank == 1 && (uint)idx0 < (uint)local.Dim0)
-                            {
-                                intRegs[insn.A] = local.IntArray![idx0];
-                                break;
-                            }
-                        }
-                        else if (insn.Aux == (ushort)VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null && slot.IsSimpleInt1D && (uint)idx0 < (uint)slot.Dim0)
-                            {
-                                long[]? dense = slot.FastDenseInt;
-                                if (dense is not null)
-                                {
-                                    intRegs[insn.A] = (uint)idx0 < (uint)dense.Length ? dense[idx0] : 0L;
-                                    break;
-                                }
-
-                                long[]?[]? pages = slot.FastIntPages;
-                                if (pages is not null)
-                                {
-                                    long[]? page = pages[idx0 >> 8];
-                                    intRegs[insn.A] = page is not null ? page[idx0 & 255] : 0L;
-                                    break;
-                                }
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        intRegs[insn.A] = LoadInt1D(engine, fastVars, frame, insn, idx0);
+                        OpLoadStaticInt1DImm(engine, frame, in insn, pc, intRegs, fastVars, hotSlots);
                         break;
-                    }
 
                     case OpCode.StoreStaticInt1DImm:
-                    {
-                        int idx0 = BytecodeAbi.UnpackInt32FromRegs(insn.C, insn.D);
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference && local.Rank == 1 && (uint)idx0 < (uint)local.Dim0)
-                            {
-                                local.IntArray![idx0] = intRegs[insn.A];
-                                break;
-                            }
-                        }
-                        else if (insn.Aux == (ushort)VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null
-                                && !slot.IsConst
-                                && !slot.IsReadOnly
-                                && !slot.IsCharaData
-                                && slot.CalcKind == BuiltinCalcKind.None
-                                && slot.ValueKind != VariableValueKind.Str
-                                && slot.Rank <= 1
-                                && (uint)idx0 < (uint)slot.Dim0)
-                            {
-                                long val = intRegs[insn.A];
-                                long[]? dense = slot.FastDenseInt;
-                                if (dense is not null && (uint)idx0 < (uint)dense.Length)
-                                {
-                                    if (dense[idx0] != val)
-                                    {
-                                        slot.NotifyBeforeMutation();
-                                        dense[idx0] = val;
-                                    }
-
-                                    break;
-                                }
-
-                                slot.WriteIntFlat(idx0, val);
-                                break;
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        StoreInt1D(engine, fastVars, frame, insn, idx0, intRegs[insn.A]);
+                        OpStoreStaticInt1DImm(engine, frame, in insn, pc, intRegs, fastVars, hotSlots);
                         break;
-                    }
 
                     case OpCode.LoadStaticStr1DImm:
-                    {
-                        int idx0 = BytecodeAbi.UnpackInt32FromRegs(insn.C, insn.D);
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference && local.Rank == 1 && (uint)idx0 < (uint)local.Dim0)
-                            {
-                                strRegs[insn.A] = local.StrArray![idx0];
-                                break;
-                            }
-                        }
-                        else if (insn.Aux == (ushort)VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null
-                                && !slot.IsCharaData
-                                && slot.CalcKind == BuiltinCalcKind.None
-                                && slot.ValueKind == VariableValueKind.Str
-                                && slot.Rank == 1
-                                && (uint)idx0 < (uint)slot.Dim0)
-                            {
-                                if (slot.BackingInitialized)
-                                {
-                                    string?[]? dense = slot.RawDenseStr;
-                                    if (dense is not null)
-                                    {
-                                        strRegs[insn.A] = (uint)idx0 < (uint)dense.Length ? (dense[idx0] ?? string.Empty) : string.Empty;
-                                        break;
-                                    }
-
-                                    string?[]?[]? pages = slot.RawStrPages;
-                                    if (pages is not null)
-                                    {
-                                        string?[]? page = pages[idx0 >> 8];
-                                        strRegs[insn.A] = page is not null ? (page[idx0 & 255] ?? string.Empty) : string.Empty;
-                                        break;
-                                    }
-
-                                    strRegs[insn.A] = string.Empty;
-                                    break;
-                                }
-
-                                strRegs[insn.A] = slot.ReadStrFlat(idx0);
-                                break;
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        strRegs[insn.A] = LoadStr1D(engine, fastVars, frame, insn, idx0);
+                        OpLoadStaticStr1DImm(engine, frame, in insn, pc, strRegs, fastVars, hotSlots);
                         break;
-                    }
 
                     case OpCode.StoreStaticStr1DImm:
-                    {
-                        int idx0 = BytecodeAbi.UnpackInt32FromRegs(insn.C, insn.D);
-                        if (insn.Aux == (ushort)VariableSlotOrigin.FrameLocal)
-                        {
-                            FrameLocalStorage local = frame.LocalSlots[insn.Immediate];
-                            if (local.Scope != VariableScopeKind.Reference && local.Rank == 1 && (uint)idx0 < (uint)local.Dim0)
-                            {
-                                local.StrArray![idx0] = strRegs[insn.A] ?? string.Empty;
-                                break;
-                            }
-                        }
-                        else if (insn.Aux == (ushort)VariableSlotOrigin.ModuleStatic
-                                 && hotSlots is not null
-                                 && (uint)insn.Immediate < (uint)hotSlots.Length)
-                        {
-                            VariableSlotStorage? slot = hotSlots[insn.Immediate];
-                            if (slot is not null
-                                && !slot.IsConst
-                                && !slot.IsReadOnly
-                                && !slot.IsCharaData
-                                && slot.CalcKind == BuiltinCalcKind.None
-                                && slot.ValueKind == VariableValueKind.Str
-                                && slot.Rank == 1
-                                && (uint)idx0 < (uint)slot.Dim0)
-                            {
-                                string norm = strRegs[insn.A] ?? string.Empty;
-                                if (slot.BackingInitialized)
-                                {
-                                    string?[]? dense = slot.RawDenseStr;
-                                    if (dense is not null && (uint)idx0 < (uint)dense.Length)
-                                    {
-                                        string? stored = norm.Length == 0 ? null : norm;
-                                        if (!string.Equals(dense[idx0], stored, StringComparison.Ordinal))
-                                        {
-                                            slot.NotifyBeforeMutation();
-                                            dense[idx0] = stored;
-                                        }
-
-                                        break;
-                                    }
-                                }
-
-                                slot.WriteStrFlat(idx0, norm);
-                                break;
-                            }
-                        }
-
-                        frame.ProgramCounter = pc;
-                        StoreStr1D(engine, fastVars, frame, insn, idx0, strRegs[insn.A]);
+                        OpStoreStaticStr1DImm(engine, frame, in insn, pc, strRegs, fastVars, hotSlots);
                         break;
-                    }
 
                     // ---------------------------------------------------------
                     // 0x0080..0x0085: Zero-Allocation Loop & Compare-Branch Superinstructions
@@ -1118,30 +692,12 @@ internal static partial class VmDispatcher
                     }
 
                     case OpCode.RepeatInit:
-                    {
-                        long end = intRegs[insn.A];
-                        frame.RepeatEnd = end;
-                        SetCountFast(engine, fastVars, 0L);
-                        if (end <= 0L)
-                        {
-                            pc = insn.Immediate;
-                        }
-
+                        pc = OpRepeatInit(engine, frame, in insn, pc, intRegs, fastVars);
                         break;
-                    }
 
                     case OpCode.RepeatStep:
-                    {
-                        long end = (insn.Aux & 1) != 0 ? intRegs[insn.A] : frame.RepeatEnd;
-                        long next = unchecked(GetCountFast(engine, fastVars) + 1L);
-                        SetCountFast(engine, fastVars, next);
-                        if (next < end)
-                        {
-                            pc = insn.Immediate;
-                        }
-
+                        pc = OpRepeatStep(engine, frame, in insn, pc, intRegs, fastVars);
                         break;
-                    }
 
                     case OpCode.JumpIfCmpInt:
                         if (EvaluateCmp(intRegs[insn.A], intRegs[insn.B], (CmpPredicate)insn.Aux))
@@ -1160,17 +716,8 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.JumpTableStr:
-                    {
-                        int insnPc = pc - 1;
-                        if (strJumpTables.IsDefault || (uint)insn.Immediate >= (uint)strJumpTables.Length)
-                        {
-                            frame.ProgramCounter = pc;
-                            ThrowInvalidJumpTableIndex(insn.Op, insn.Aux, insn.Immediate);
-                        }
-
-                        pc = insnPc + ResolveStringJumpRelPc(strJumpTables[insn.Immediate], strRegs[insn.A], strConstsArray);
+                        pc = OpJumpTableStr(frame, in insn, pc, strRegs, strJumpTables, strConstsArray);
                         break;
-                    }
 
                     // ---------------------------------------------------------
                     // 0x0090..0x00A1: Jumps, Calls, Catch & Phase Unwinding
@@ -1196,43 +743,8 @@ internal static partial class VmDispatcher
                         break;
 
                     case OpCode.JumpTable:
-                    {
-                        int insnPc = pc - 1;
-                        if (insn.Aux == 0)
-                        {
-                            if (denseJumpTables.IsDefault || (uint)insn.Immediate >= (uint)denseJumpTables.Length)
-                            {
-                                frame.ProgramCounter = pc;
-                                ThrowInvalidJumpTableIndex(insn.Op, insn.Aux, insn.Immediate);
-                            }
-
-                            DenseIntJumpTable tbl = denseJumpTables[insn.Immediate];
-                            long key = intRegs[insn.A];
-                            ulong offset = unchecked((ulong)(key - tbl.MinKey));
-                            ReadOnlySpan<int> targets = tbl.RelTargets.AsSpan();
-                            int rel = key >= tbl.MinKey && offset < (ulong)targets.Length
-                                ? targets[(int)offset]
-                                : tbl.DefaultRelPc;
-                            pc = insnPc + rel;
-                        }
-                        else if (insn.Aux == 1)
-                        {
-                            if (sparseJumpTables.IsDefault || (uint)insn.Immediate >= (uint)sparseJumpTables.Length)
-                            {
-                                frame.ProgramCounter = pc;
-                                ThrowInvalidJumpTableIndex(insn.Op, insn.Aux, insn.Immediate);
-                            }
-
-                            pc = insnPc + ResolveSparseJumpRelPc(sparseJumpTables[insn.Immediate], intRegs[insn.A]);
-                        }
-                        else
-                        {
-                            frame.ProgramCounter = pc;
-                            ThrowInvalidJumpTableMode(insn.Aux);
-                        }
-
+                        pc = OpJumpTable(frame, in insn, pc, intRegs, denseJumpTables, sparseJumpTables);
                         break;
-                    }
 
                     case OpCode.CatchEnter:
                         frame.ActiveCatchTargetPc = insn.Immediate;
@@ -1326,7 +838,9 @@ internal static partial class VmDispatcher
 
                     default:
                     {
-                        EngineStepStatus? coldStatus = ExecuteColdOp(engine, frame, insn, intRegs, strRegs, ref pc);
+                        int coldPc = pc;
+                        EngineStepStatus? coldStatus = ExecuteColdOp(engine, frame, insn, intRegs, strRegs, ref coldPc);
+                        pc = coldPc;
                         if (coldStatus.HasValue)
                         {
                             if (coldStatus.Value == EngineStepStatus.Running)

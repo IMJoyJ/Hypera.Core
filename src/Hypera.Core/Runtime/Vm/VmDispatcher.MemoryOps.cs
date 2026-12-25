@@ -13,7 +13,7 @@ internal static partial class VmDispatcher
     // Fast Inlined Static / FrameLocal / Character / Ref Slot Helpers
     // -------------------------------------------------------------------------
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadInt0D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -25,7 +25,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetInt0D(insn.Immediate) : engine.RequireVariablesInterface().GetInt(insn.Immediate);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreInt0D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -45,7 +45,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string LoadStr0D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -57,7 +57,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetStr0D(insn.Immediate) : engine.RequireVariablesInterface().GetStr(insn.Immediate);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreStr0D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, string value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -77,7 +77,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadInt1D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -89,7 +89,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetInt1D(insn.Immediate, idx0) : engine.RequireVariablesInterface().GetInt(insn.Immediate, [idx0]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreInt1D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -109,7 +109,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadInt2D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -121,7 +121,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetInt2D(insn.Immediate, idx0, idx1) : engine.RequireVariablesInterface().GetInt(insn.Immediate, [idx0, idx1]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreInt2D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1, long value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -141,7 +141,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadInt3D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1, long idx2)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -153,7 +153,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetInt3D(insn.Immediate, idx0, idx1, idx2) : engine.RequireVariablesInterface().GetInt(insn.Immediate, [idx0, idx1, idx2]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreInt3D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1, long idx2, long value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -173,7 +173,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string LoadStr1D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -185,7 +185,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetStr1D(insn.Immediate, idx0) : engine.RequireVariablesInterface().GetStr(insn.Immediate, [idx0]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreStr1D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, string value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -205,7 +205,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string LoadStr2D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -217,7 +217,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetStr2D(insn.Immediate, idx0, idx1) : engine.RequireVariablesInterface().GetStr(insn.Immediate, [idx0, idx1]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreStr2D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1, string value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -237,7 +237,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string LoadStr3D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1, long idx2)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -249,7 +249,7 @@ internal static partial class VmDispatcher
         return fastVars is not null ? fastVars.GetStr3D(insn.Immediate, idx0, idx1, idx2) : engine.RequireVariablesInterface().GetStr(insn.Immediate, [idx0, idx1, idx2]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreStr3D(EmueraEngine engine, VariableStore? fastVars, CallFrame frame, Instruction insn, long idx0, long idx1, long idx2, string value)
     {
         if ((VariableSlotOrigin)insn.Aux == VariableSlotOrigin.FrameLocal)
@@ -336,7 +336,7 @@ internal static partial class VmDispatcher
     private static int ThrowInvalidImplicitChara(ImplicitCharaKind kind) =>
         throw new InvalidOperationException(EngineText.Of("diag.runtime.invalid_character_kind", (ushort)kind));
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadCharaInt1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -349,7 +349,7 @@ internal static partial class VmDispatcher
         return engine.RequireCharactersInterface().GetInt(charaIdx, insn.Immediate, isScalar0D ? default : [intRegs[insn.C]]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreCharaInt1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -364,7 +364,7 @@ internal static partial class VmDispatcher
         engine.RequireCharactersInterface().SetInt(charaIdx, insn.Immediate, val, isScalar0D ? default : [intRegs[insn.C]]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadCharaInt2D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -375,7 +375,7 @@ internal static partial class VmDispatcher
             : engine.RequireCharactersInterface().GetInt(charaIdx, insn.Immediate, [i0, i1]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreCharaInt2D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -392,7 +392,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string LoadCharaStr1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -413,7 +413,7 @@ internal static partial class VmDispatcher
             : engine.RequireCharactersInterface().GetStr(charaIdx, insn.Immediate, isScalar0D ? default : [subIdx]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreCharaStr1D(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs, string val)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -447,7 +447,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static long LoadCharaInt1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -461,7 +461,7 @@ internal static partial class VmDispatcher
         return engine.RequireCharactersInterface().GetInt(charaIdx, insn.Immediate, isScalar0D ? default : [elem]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreCharaInt1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -477,7 +477,7 @@ internal static partial class VmDispatcher
         engine.RequireCharactersInterface().SetInt(charaIdx, insn.Immediate, val, isScalar0D ? default : [elem]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string LoadCharaStr1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -491,7 +491,7 @@ internal static partial class VmDispatcher
             : engine.RequireCharactersInterface().GetStr(charaIdx, insn.Immediate, isScalar0D ? default : [subIdx]);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreCharaStr1DImm(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs, string val)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.B, BytecodeAbi.UnpackImplicitChara(insn.Aux));
@@ -511,7 +511,7 @@ internal static partial class VmDispatcher
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreCharaInt1DImmVal(EmueraEngine engine, VariableStore? fastVars, CharacterStore? fastChars, Instruction insn, long[] intRegs)
     {
         int charaIdx = ResolveCharaIndex(fastVars, engine, intRegs, insn.A, BytecodeAbi.UnpackImplicitChara(insn.Aux));
