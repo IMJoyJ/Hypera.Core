@@ -32,6 +32,7 @@ public sealed record PluginManifest
     internal const int MaxInstructions = 1024;
     internal const int MaxWraps = 1024;
     internal const int MaxParameters = 64;
+    private const int MaxRelations = 256;
     private const int MaxIdLength = 64;
     private const int MaxNameLength = 128;
     private const int MaxTextLength = 256;
@@ -52,6 +53,18 @@ public sealed record PluginManifest
     public ImmutableArray<PluginInstruction> Instructions { get; init; } = [];
 
     public ImmutableArray<PluginWrap> Wraps { get; init; } = [];
+
+    public ImmutableArray<PluginRequirement> Requires { get; init; } = [];
+
+    public ImmutableArray<string> After { get; init; } = [];
+
+    public ImmutableArray<PluginReplacement> Replaces { get; init; } = [];
+
+    public string State
+    {
+        get => field ?? (Replaces.IsEmpty ? Id : Replaces[0].Id);
+        init;
+    }
 
     internal bool Provides(string instruction) =>
         Instructions.Any(i => string.Equals(i.Signature.Name, instruction, StringComparison.OrdinalIgnoreCase));
@@ -85,7 +98,7 @@ public sealed record PluginManifest
         public ImmutableArray<Diagnostic>.Builder Problems { get; } = ImmutableArray.CreateBuilder<Diagnostic>();
 
         private static readonly System.Version Since61 = new(6, 1);
-        private static readonly string[] FieldsSince61 = ["wraps"];
+        private static readonly string[] FieldsSince61 = ["wraps", "requires", "after", "replaces", "state"];
 
         private ManifestPositions _positions = ManifestPositions.Unknown;
 
@@ -144,7 +157,8 @@ public sealed record PluginManifest
             Dictionary<string, JsonElement> fields = Fields(
                 root,
                 string.Empty,
-                "schema", "id", "version", "name", "author", "engine", "priority", "instructions", "wraps");
+                "schema", "id", "version", "name", "author", "engine", "priority", "instructions", "wraps",
+                "requires", "after", "replaces", "state");
 
             if (Require(fields, "schema") is { } schema
                 && (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int number) || number != 1))
@@ -152,11 +166,7 @@ public sealed record PluginManifest
                 Error("HPX1004", "Field '{0}': unsupported schema {1}; this engine reads schema 1.", "schema", PluginProblems.Shorten(schema.GetRawText()));
             }
 
-            string? id = String(fields, "id", "id", required: true, MaxIdLength);
-            if (id is not null && !IsValidId(id))
-            {
-                Error("HPX1005", "Field '{0}': '{1}' may only contain lowercase letters, digits, dots and hyphens. No part between dots may be empty or begin or end with a hyphen, the first part may not be a device name of Windows (con, nul, com1, ...), and the last may not be json, hpx, tmp or old.", "id", id);
-            }
+            string? id = PluginId(fields, "id", required: true);
 
             string? versionText = String(fields, "version", "version", required: true, MaxTextLength);
             PluginVersion version = default;
@@ -184,6 +194,15 @@ public sealed record PluginManifest
 
             ImmutableArray<PluginInstruction> instructions = ReadInstructions(fields);
             ImmutableArray<PluginWrap> wraps = ReadWraps(fields);
+            ImmutableArray<PluginRequirement> requires = ReadRequires(fields, id);
+            ImmutableArray<string> after = ReadAfter(fields, id);
+            ImmutableArray<PluginReplacement> replaces = ReadReplaces(fields, id);
+            string? state = PluginId(fields, "state", required: false);
+            foreach (PluginReplacement both in replaces.Where(r => requires.Any(n => n.Id == r.Id)))
+            {
+                Error("HPX1023", "Field '{0}': '{1}' is also in 'requires'. A plugin cannot need the plugin that it replaces.", "replaces." + both.Id, both.Id);
+            }
+
             if (engineText is not null && PluginVersion.TryParseNumbers(engineText, engine) && new System.Version(engine[0], engine[1]) < Since61)
             {
                 foreach (string field in FieldsSince61.Where(fields.ContainsKey))
@@ -218,8 +237,174 @@ public sealed record PluginManifest
                 Priority = priority,
                 Instructions = instructions,
                 Wraps = wraps,
+                Requires = requires,
+                After = after,
+                Replaces = replaces,
+                State = state!,
                 Positions = _positions,
             };
+        }
+
+        private string? PluginId(Dictionary<string, JsonElement> fields, string name, bool required)
+        {
+            string? id = String(fields, name, name, required, MaxIdLength);
+            if (id is not null && !IsValidId(id))
+            {
+                InvalidId(name, id);
+            }
+
+            return id;
+        }
+
+        private void InvalidId(string field, string id) =>
+            Error("HPX1005", "Field '{0}': '{1}' may only contain lowercase letters, digits, dots and hyphens. No part between dots may be empty or begin or end with a hyphen, the first part may not be a device name of Windows (con, nul, com1, ...), and the last may not be json, hpx, tmp or old.", field, id);
+
+        private ImmutableArray<PluginRequirement> ReadRequires(Dictionary<string, JsonElement> fields, string? self)
+        {
+            var result = ImmutableArray.CreateBuilder<PluginRequirement>();
+            foreach ((string id, string field, JsonElement value) in OtherPlugins(fields, "requires", self))
+            {
+                if (value.ValueKind != JsonValueKind.Object)
+                {
+                    if (LowestVersion(value, field) is { } lowest)
+                    {
+                        result.Add(new(id, lowest));
+                    }
+
+                    continue;
+                }
+
+                Dictionary<string, JsonElement> own = Fields(value, field + ".", "version", "order");
+                string? order = String(own, "order", field + ".order", required: false, MaxNameLength);
+                if (order is not (null or "after" or "any"))
+                {
+                    Error("HPX1022", "Field '{0}' must be \"after\" or \"any\", not '{1}'.", field + ".order", order);
+                }
+
+                if (Require(own, "version", field + ".version") is { } text && LowestVersion(text, field + ".version") is { } version)
+                {
+                    result.Add(new(id, version) { IsAnyOrder = order == "any" });
+                }
+            }
+
+            return result.ToImmutable();
+        }
+
+        private ImmutableArray<string> ReadAfter(Dictionary<string, JsonElement> fields, string? self)
+        {
+            if (!fields.TryGetValue("after", out JsonElement array) || !IsArray(array, "after", MaxRelations))
+            {
+                return [];
+            }
+
+            var result = ImmutableArray.CreateBuilder<string>();
+            int index = 0;
+            foreach (JsonElement element in array.EnumerateArray())
+            {
+                string field = string.Create(CultureInfo.InvariantCulture, $"after[{index++}]");
+                if (element.ValueKind != JsonValueKind.String)
+                {
+                    TypeError(field, "String", "a string");
+                }
+                else if (IsOtherPlugin(element.GetString()!, field, self))
+                {
+                    result.Add(element.GetString()!);
+                }
+            }
+
+            return result.ToImmutable();
+        }
+
+        private ImmutableArray<PluginReplacement> ReadReplaces(Dictionary<string, JsonElement> fields, string? self)
+        {
+            var result = ImmutableArray.CreateBuilder<PluginReplacement>();
+            foreach ((string id, string field, JsonElement value) in OtherPlugins(fields, "replaces", self))
+            {
+                if (LowestVersion(value, field) is { } version)
+                {
+                    result.Add(new(id, version));
+                }
+            }
+
+            return result.ToImmutable();
+        }
+
+        private List<(string Id, string Field, JsonElement Value)> OtherPlugins(
+            Dictionary<string, JsonElement> fields, string name, string? self)
+        {
+            var result = new List<(string, string, JsonElement)>();
+            if (!fields.TryGetValue(name, out JsonElement element))
+            {
+                return result;
+            }
+
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                TypeError(name, "Object", "an object");
+                return result;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                string field = name + "." + PluginProblems.Shorten(property.Name);
+                if (!seen.Add(property.Name))
+                {
+                    Add(field, PluginProblems.Error("HPX1010", path, "Field '{0}' appears twice.", field), atName: true);
+                }
+                else if (seen.Count > MaxRelations)
+                {
+                    Error("HPX1009", "Field '{0}' has more than {1} items.", name, MaxRelations.ToString(CultureInfo.InvariantCulture));
+                    break;
+                }
+                else if (IsOtherPlugin(property.Name, field, self))
+                {
+                    result.Add((property.Name, field, property.Value));
+                }
+            }
+
+            return result;
+        }
+
+        private bool IsOtherPlugin(string id, string field, string? self)
+        {
+            if (id.Length > MaxIdLength || !IsValidId(id))
+            {
+                InvalidId(field, PluginProblems.Shorten(id));
+                return false;
+            }
+
+            if (id == self)
+            {
+                Error("HPX1020", "Field '{0}': '{1}' is this plugin itself.", field, id);
+                return false;
+            }
+
+            return true;
+        }
+
+        private PluginVersion? LowestVersion(JsonElement element, string field)
+        {
+            if (element.ValueKind != JsonValueKind.String)
+            {
+                TypeError(field, "String", "a string");
+                return null;
+            }
+
+            string text = element.GetString()!;
+            if (PluginVersion.TryParse(text, out PluginVersion version))
+            {
+                return version;
+            }
+
+            Span<int> numbers = stackalloc int[2];
+            if (PluginVersion.TryParseNumbers(text, numbers))
+            {
+                return new(numbers[0], numbers[1], 0);
+            }
+
+            Error("HPX1021", "Field '{0}': '{1}' is not a version such as 1.2 or 1.2.3.", field, PluginProblems.Shorten(text));
+            return null;
         }
 
         private ImmutableArray<PluginInstruction> ReadInstructions(Dictionary<string, JsonElement> fields)

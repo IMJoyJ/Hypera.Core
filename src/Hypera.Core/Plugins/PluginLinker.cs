@@ -22,11 +22,15 @@ public static class PluginLinker
 {
     /// <param name="gameModule">The game's own module.</param>
     /// <param name="plugins">The enabled plugins in the player's order. Ids are unique.</param>
-    public static PluginLinkResult Link(BytecodeModule gameModule, ImmutableArray<PluginPackage> plugins)
+    public static PluginLinkResult Link(BytecodeModule gameModule, ImmutableArray<PluginPackage> plugins) =>
+        Link(gameModule, plugins, PluginPolicy.Default);
+
+    public static PluginLinkResult Link(BytecodeModule gameModule, ImmutableArray<PluginPackage> plugins, PluginPolicy policy)
     {
         ArgumentNullException.ThrowIfNull(gameModule);
+        ArgumentNullException.ThrowIfNull(policy);
         BytecodeModule game = gameModule.GameModule;
-        if (plugins.IsDefault)
+        if (plugins.IsDefault || !policy.AllowPlugins)
         {
             plugins = [];
         }
@@ -42,87 +46,133 @@ public static class PluginLinker
         }
 
         var shared = new SharedGame(game);
-        var failed = new Dictionary<string, Diagnostic>(StringComparer.Ordinal);
+        var leftOut = new Dictionary<string, Diagnostic>(StringComparer.Ordinal);
+        var relations = new PluginRelations(plugins, leftOut);
+        var run = new LinkRun(
+            shared, relations, policy, [.. relations.Plugins, .. plugins.Where(p => leftOut.ContainsKey(p.Id))], leftOut, new(StringComparer.Ordinal));
         while (true)
         {
             try
             {
-                return LinkSet(shared, plugins, failed);
+                return LinkSet(run);
             }
-            catch (PluginFault fault) when (!failed.ContainsKey(fault.Plugin.Id))
+            catch (PluginFault fault) when (run.Broken.Add(fault.Plugin.Id))
             {
-                failed.Add(fault.Plugin.Id, Unexpected(fault.Plugin, fault.InnerException!));
+                leftOut[fault.Plugin.Id] = Unexpected(fault.Plugin, fault.InnerException!);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !shared.Failed)
             {
                 // The last line of defence: what no check foresaw leaves out one plugin, not the game.
-                if (Blame(shared, plugins, failed) is not { } blamed)
+                if (Blame(run) is not { } blamed || !run.Broken.Add(blamed.Plugin.Id))
                 {
                     throw;
                 }
 
-                failed.Add(blamed.Plugin.Id, Unexpected(blamed.Plugin, blamed.Error));
+                leftOut[blamed.Plugin.Id] = Unexpected(blamed.Plugin, blamed.Error);
             }
         }
     }
 
+    private sealed record LinkRun(
+        SharedGame Shared,
+        PluginRelations Relations,
+        PluginPolicy Policy,
+        ImmutableArray<PluginPackage> Plugins,
+        Dictionary<string, Diagnostic> LeftOut,
+        HashSet<string> Broken);
+
     /// <summary>The first plugin with which linking fails, when those before it in the player's order link.</summary>
-    private static (PluginPackage Plugin, Exception Error)? Blame(
-        SharedGame shared, ImmutableArray<PluginPackage> plugins, Dictionary<string, Diagnostic> failed)
+    private static (PluginPackage Plugin, Exception Error)? Blame(LinkRun run)
     {
-        for (int count = 1; count <= plugins.Length; count++)
+        for (int count = 1; count <= run.Plugins.Length; count++)
         {
             try
             {
-                LinkSet(shared, plugins[..count], failed);
+                LinkSet(run with { Plugins = run.Plugins[..count], LeftOut = new(run.LeftOut, StringComparer.Ordinal) });
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException && !shared.Failed)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !run.Shared.Failed)
             {
-                PluginPackage plugin = plugins[count - 1];
-                return failed.ContainsKey(plugin.Id) ? null : (plugin, ex);
+                return (run.Plugins[count - 1], ex);
             }
         }
 
         return null;
     }
 
-    private static PluginLinkResult LinkSet(
-        SharedGame shared, ImmutableArray<PluginPackage> plugins, Dictionary<string, Diagnostic> failed)
+    private static PluginLinkResult LinkSet(LinkRun run)
     {
-        BytecodeModule game = shared.Module;
-        BindingCandidate[] candidates =
-        [
-            .. plugins.Select(p => failed.TryGetValue(p.Id, out Diagnostic failure)
-                ? new BindingCandidate(p.Id, [], [], failure)
-                : new BindingCandidate(p.Id, p.Manifest.Instructions, p.Module.ExtensionImports, Obstacle(shared, p))
-                {
-                    IsAlwaysLinked = p.Manifest.Wraps.Any(w => WrapLinker.IsPresent(game, w)),
-                }),
-        ];
-        BindingReport report = PluginBinder.Bind(game.ExtensionImports, candidates);
-
-        ImmutableHashSet<string> linked = [.. report.Plugins.Where(static p => p.State == PluginBindingState.Linked).Select(static p => p.Id)];
-        if (linked.IsEmpty)
+        BytecodeModule game = run.Shared.Module;
+        foreach (PluginPackage plugin in run.Plugins.Where(p => !run.LeftOut.ContainsKey(p.Id)))
         {
-            return new(game, report);
-        }
-
-        FunctionDescriptor? HandlerOf(string instruction) =>
-            plugins.FirstOrDefault(p => p.Id == ProviderOf(report, instruction)) is { } provider
-                ? HandlerFunction(provider, instruction)
-                : null;
-
-        foreach (PluginPackage plugin in plugins.Where(p => linked.Contains(p.Id)))
-        {
-            if (WrapLinker.InstructionObstacle(plugin, plugins, HandlerOf) is { } obstacle)
+            if (Obstacle(run.Shared, plugin) is { } obstacle)
             {
-                failed.Add(plugin.Id, obstacle);
-                return LinkSet(shared, plugins, failed);
+                run.LeftOut.Add(plugin.Id, obstacle);
             }
         }
 
-        BytecodeModule module = Merge(shared, [.. plugins.Where(p => linked.Contains(p.Id))], report);
-        return new(module, module.Linked!.Report);
+        while (true)
+        {
+            run.Relations.LeaveOutUnmet(run.Plugins, run.LeftOut);
+            BindingReport report = PluginBinder.Bind(game.ExtensionImports, [.. run.Plugins.Select(p => Candidate(run, p))]);
+            ImmutableHashSet<string> linked = [.. report.Plugins.Where(static p => p.State == PluginBindingState.Linked).Select(static p => p.Id)];
+            if (linked.IsEmpty)
+            {
+                return new(game, report);
+            }
+
+            if (Refused(run, [.. run.Plugins.Where(p => linked.Contains(p.Id))], report) is not { } refused)
+            {
+                BytecodeModule module = Merge(run, [.. run.Plugins.Where(p => linked.Contains(p.Id))], report);
+                report = module.Linked!.Report;
+                if (run.Policy.Conflicts != PluginConflictPolicy.Refuse || report.Conflicts.FirstOrDefault(static c => !c.IsDeclared) is not { } conflict)
+                {
+                    return new(module, report);
+                }
+
+                refused = (conflict.Winner, PluginProblems.Error(
+                    "HPX2113",
+                    run.Plugins.First(p => p.Id == conflict.Winner).Location,
+                    "'{0}' was left out, because it would take '{1}' away from '{2}'. To use '{0}', switch '{2}' off.",
+                    conflict.Winner,
+                    conflict.Target,
+                    conflict.Loser));
+            }
+
+            run.LeftOut.Add(refused.Id, refused.Reason);
+        }
+    }
+
+    private static BindingCandidate Candidate(LinkRun run, PluginPackage plugin)
+    {
+        bool isLeftOut = run.LeftOut.TryGetValue(plugin.Id, out Diagnostic reason);
+        bool isBroken = run.Broken.Contains(plugin.Id);
+        return new(
+            plugin.Id,
+            isBroken ? [] : plugin.Manifest.Instructions,
+            isBroken ? [] : plugin.Module.ExtensionImports,
+            isLeftOut ? reason with { Severity = DiagnosticSeverity.Error } : null)
+        {
+            IsAlwaysLinked = plugin.Manifest.Wraps.Any(w => WrapLinker.IsPresent(run.Shared.Module, w)),
+            BuildsOn = [.. run.Plugins.Where(p => run.Relations.BuildsOn(plugin, p)).Select(static p => p.Id)],
+        };
+    }
+
+    private static (string Id, Diagnostic Reason)? Refused(LinkRun run, ImmutableArray<PluginPackage> linked, BindingReport report)
+    {
+        FunctionDescriptor? HandlerOf(string instruction) =>
+            linked.FirstOrDefault(p => p.Id == ProviderOf(report, instruction)) is { } provider
+                ? HandlerFunction(provider, instruction)
+                : null;
+
+        foreach (PluginPackage plugin in linked)
+        {
+            if (WrapLinker.InstructionObstacle(plugin, run.Plugins, HandlerOf) is { } obstacle)
+            {
+                return (plugin.Id, obstacle);
+            }
+        }
+
+        return null;
     }
 
     private static string? ProviderOf(BindingReport report, string instruction) =>
@@ -300,8 +350,9 @@ public static class PluginLinker
     private static StringComparer NameComparer(BytecodeModule game) =>
         game.CompilerOptions.IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    private static BytecodeModule Merge(SharedGame shared, ImmutableArray<PluginPackage> plugins, BindingReport report)
+    private static BytecodeModule Merge(LinkRun run, ImmutableArray<PluginPackage> plugins, BindingReport report)
     {
+        SharedGame shared = run.Shared;
         BytecodeModule game = shared.Module;
         VariableStore builtins = shared.Builtins;
 
@@ -354,8 +405,23 @@ public static class PluginLinker
             instruction => ProviderOf(report, instruction) is { } provider && all.FirstOrDefault(u => u.Id == provider) is { } unit
                 ? unit.FunctionBase + HandlerFunction(unit.Package, instruction).FunctionId
                 : -1);
+        ImmutableArray<PluginConflict> overridden =
+        [
+            .. WrapLinker.Overrides(wraps, functions).Select(o => new PluginConflict(o.Target, o.Upper.Id, o.Lower.Id)
+            {
+                IsDeclared = run.Relations.BuildsOn(o.Upper, o.Lower),
+            }),
+        ];
         report = report with
         {
+            Plugins =
+            [
+                .. report.Plugins.Select(p => p with
+                {
+                    Notes = [.. p.Notes, .. overridden.Where(o => o.Loser == p.Id).Select(BindingProblems.NeverReached)],
+                }),
+            ],
+            Conflicts = [.. report.Conflicts, .. overridden],
             Wraps =
             [
                 .. wraps.Chains.Select(static c => new WrapBinding(

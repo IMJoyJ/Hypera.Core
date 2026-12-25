@@ -60,6 +60,8 @@ public sealed class SharedGamePackage
     /// <summary>Which plugin runs which instruction, and why.</summary>
     public BindingReport Binding { get; init; } = BindingReport.Empty;
 
+    public PluginPolicy PluginPolicy { get; init; } = PluginPolicy.Default;
+
     public required ConfigLoadResult Config { get; init; }
     public required GameData GameData { get; init; }
     public required SymbolTable SharedSymbols { get; init; }
@@ -73,13 +75,16 @@ public sealed class SharedGamePackage
 
     /// <summary>A package of the same game for another set of plugins, sharing everything else.</summary>
     /// <param name="plugins">The enabled plugins in the player's order.</param>
-    public SharedGamePackage WithPlugins(ImmutableArray<PluginPackage> plugins)
+    public SharedGamePackage WithPlugins(ImmutableArray<PluginPackage> plugins) => WithPlugins(plugins, PluginPolicy);
+
+    public SharedGamePackage WithPlugins(ImmutableArray<PluginPackage> plugins, PluginPolicy policy)
     {
-        PluginLinkResult link = PluginLinker.Link(GameModule, plugins);
+        PluginLinkResult link = PluginLinker.Link(GameModule, plugins, policy);
         return new SharedGamePackage
         {
             Module = link.Module,
             Plugins = plugins.IsDefault ? [] : plugins,
+            PluginPolicy = policy,
             Binding = link.Binding,
             Config = Config,
             GameData = GameData,
@@ -108,6 +113,8 @@ public sealed class HyperaGameLoadOptions
     /// package's own set, and an empty list means none.
     /// </summary>
     public ImmutableArray<PluginPackage> Plugins { get; init; }
+
+    public PluginPolicy? PluginPolicy { get; init; }
 
     /// <summary>
     /// When the game is compiled from source, it may use what <see cref="Plugins"/> provide without declaring it.
@@ -294,6 +301,9 @@ public sealed class HyperaGameHost : IDisposable
 
     /// <inheritdoc cref="SharedGamePackage.Binding"/>
     public BindingReport Binding { get; private init; } = BindingReport.Empty;
+
+    private PluginPolicy Policy { get; init; } = PluginPolicy.Default;
+
     public ConfigLoadResult Config { get; }
     public GameData GameData { get; }
     public RuntimeDynamicCompiler DynamicCompiler { get; }
@@ -337,6 +347,7 @@ public sealed class HyperaGameHost : IDisposable
         {
             Module = Module,
             Plugins = Plugins,
+            PluginPolicy = Policy,
             Binding = Binding,
             Config = Config,
             GameData = GameData,
@@ -668,7 +679,8 @@ public sealed class HyperaGameHost : IDisposable
         CompilationResult? compilation = null;
         SymbolTable? sharedSymbols = null;
         bool loadedPrebuilt = false;
-        ImmutableArray<PluginPackage> plugins = opts.Plugins.IsDefault ? [] : opts.Plugins;
+        PluginPolicy policy = opts.PluginPolicy ?? opts.SharedPackage?.PluginPolicy ?? PluginPolicy.Default;
+        ImmutableArray<PluginPackage> plugins = opts.Plugins.IsDefault || !policy.AllowPlugins ? [] : opts.Plugins;
         BindingReport? binding = null;
         BytecodeCompatibilityException? fallback = null;
         bool loadedFromCache = false;
@@ -711,9 +723,10 @@ public sealed class HyperaGameHost : IDisposable
             compilerOptions = opts.CompilerOptionsOverride ?? config.CompilerOptions;
             runtimeOptions = opts.RuntimeOptionsOverride ?? config.RuntimeOptions;
             gameData = shared.GameData;
-            if (!opts.Plugins.IsDefault && !plugins.SequenceEqual(shared.Plugins))
+            plugins = opts.Plugins.IsDefault ? shared.Plugins : plugins;
+            if (policy != shared.PluginPolicy || !plugins.SequenceEqual(shared.Plugins))
             {
-                shared = shared.WithPlugins(plugins);
+                shared = shared.WithPlugins(plugins, policy);
             }
 
             module = shared.Module;
@@ -805,7 +818,7 @@ public sealed class HyperaGameHost : IDisposable
 
         if (binding is null)
         {
-            PluginLinkResult link = PluginLinker.Link(module, plugins);
+            PluginLinkResult link = PluginLinker.Link(module, plugins, policy);
             module = link.Module;
             binding = link.Binding;
         }
@@ -926,6 +939,7 @@ public sealed class HyperaGameHost : IDisposable
             dynamicSymbols)
         {
             Plugins = plugins,
+            Policy = policy,
             Binding = binding,
             PrebuiltBytecodeFallback = fallback,
             LoadedFromCompileCache = loadedFromCache,

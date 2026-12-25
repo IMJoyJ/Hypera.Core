@@ -257,7 +257,31 @@ public static class PluginBinder
                 states.Add(Plugin(i));
             }
 
-            return new(instructions.ToImmutable(), states.MoveToImmutable());
+            return new(instructions.ToImmutable(), states.MoveToImmutable()) { Conflicts = Conflicts() };
+        }
+
+        private ImmutableArray<PluginConflict> Conflicts()
+        {
+            var conflicts = ImmutableArray.CreateBuilder<PluginConflict>();
+            foreach ((string name, Offer owner) in _owners)
+            {
+                BindingCandidate winner = _plugins[owner.Group.Plugin];
+                foreach (Offer offer in _offers[name])
+                {
+                    BindingCandidate loser = _plugins[offer.Group.Plugin];
+                    if (loser != winner
+                        && loser.Obstacle is null
+                        && Users(name).Exists(u => u.Unit != offer.Group.Plugin && u.Written.CanBeServedBy(offer.Instruction.Signature)))
+                    {
+                        conflicts.Add(new(owner.Instruction.Signature.Name, winner.Id, loser.Id)
+                        {
+                            IsDeclared = winner.BuildsOn.Contains(loser.Id),
+                        });
+                    }
+                }
+            }
+
+            return conflicts.ToImmutable();
         }
 
         private InstructionBinding Instruction(int unit, int index, ExtensionImport import)

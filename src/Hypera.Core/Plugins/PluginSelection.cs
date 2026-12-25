@@ -12,6 +12,16 @@ public sealed record PluginPolicy
 
     /// <summary>Plugins shipped inside game packages. A server turns this off.</summary>
     public bool AllowShipped { get; init; } = true;
+
+    public bool AutoEnableNewPlugins { get; init; } = true;
+
+    public PluginConflictPolicy Conflicts { get; init; }
+}
+
+public enum PluginConflictPolicy : byte
+{
+    Override = 0,
+    Refuse = 1,
 }
 
 /// <summary>An enabled plugin that cannot take part, and why.</summary>
@@ -26,7 +36,14 @@ public sealed record LeftOutPlugin(PluginCandidate Candidate, Diagnostic Reason)
 public sealed record PluginResolution(
     ImmutableArray<PluginCandidate> Plugins,
     ImmutableArray<LeftOutPlugin> LeftOut,
-    PluginSettings Settings);
+    PluginSettings Settings)
+{
+    public ImmutableArray<PluginCandidate> LoadOrder => [.. Plugins.Reverse()];
+
+    public ImmutableArray<PluginCandidate> NewPlugins { get; init; } = [];
+
+    public ImmutableArray<Diagnostic> Notes { get; init; } = [];
+}
 
 public static class PluginSelection
 {
@@ -55,41 +72,43 @@ public static class PluginSelection
         List<PluginSettingsEntry> entries = [.. settings.Entries.DistinctBy(static e => e.Id, StringComparer.Ordinal)];
         var known = entries.Select(static e => e.Id).ToHashSet(StringComparer.Ordinal);
 
-        IEnumerable<PluginCandidate> unseen = byId.Values
-            .Where(c => !known.Contains(c.Package.Id))
-            .OrderByDescending(static c => c.Package.Manifest.Priority)
-            .ThenBy(static c => c.Package.Id, StringComparer.Ordinal);
+        ImmutableArray<PluginCandidate> unseen =
+        [
+            .. byId.Values
+                .Where(c => !known.Contains(c.Package.Id))
+                .OrderByDescending(static c => c.Package.Manifest.Priority)
+                .ThenBy(static c => c.Package.Id, StringComparer.Ordinal),
+        ];
         foreach (PluginCandidate candidate in unseen)
         {
             int index = entries.FindIndex(e =>
                 byId.TryGetValue(e.Id, out PluginCandidate? other)
                 && other.IsShipped == candidate.IsShipped
                 && ComesBefore(candidate.Package, other.Package));
-            entries.Insert(index < 0 ? entries.Count : index, new(candidate.Package.Id, Enabled: true));
+            entries.Insert(index < 0 ? entries.Count : index, new(candidate.Package.Id, policy.AutoEnableNewPlugins));
         }
 
-        var plugins = ImmutableArray.CreateBuilder<PluginCandidate>();
-        var leftOut = ImmutableArray.CreateBuilder<LeftOutPlugin>();
-        foreach (PluginSettingsEntry entry in entries)
+        ImmutableArray<PluginCandidate> enabled =
+            [.. entries.Where(e => e.Enabled && byId.ContainsKey(e.Id)).Select(e => byId[e.Id])];
+        var leftOut = new Dictionary<string, Diagnostic>(StringComparer.Ordinal);
+        foreach (PluginCandidate candidate in enabled)
         {
-            if (!entry.Enabled || !byId.TryGetValue(entry.Id, out PluginCandidate? candidate))
-            {
-                continue;
-            }
-
             if (CheckEngine(candidate.Package) is { } tooNew)
             {
-                leftOut.Add(new(candidate, tooNew));
-                continue;
+                leftOut.Add(candidate.Package.Id, tooNew);
             }
-
-            plugins.Add(candidate);
         }
 
+        var relations = new PluginRelations(
+            [.. enabled.OrderBy(static c => c.IsShipped).Select(static c => c.Package)], leftOut, byId.ContainsKey);
         return new(
-            [.. plugins.OrderBy(static c => c.IsShipped)],
-            leftOut.ToImmutable(),
-            settings with { Entries = [.. entries] });
+            [.. relations.Plugins.Select(p => byId[p.Id])],
+            [.. enabled.Where(c => leftOut.ContainsKey(c.Package.Id)).Select(c => new LeftOutPlugin(c, leftOut[c.Package.Id]))],
+            settings with { Entries = [.. entries] })
+        {
+            NewPlugins = unseen,
+            Notes = relations.Notes,
+        };
     }
 
     /// <summary>Why this engine cannot run a plugin at all, or null when it can.</summary>

@@ -21,6 +21,12 @@ public static class BindingReportText
                 : HyperaLocalizer.FormatTemplateSafe(T("usedBy"), [i.Import.Signature.Name, i.ImporterId]),
             i.ProviderId ?? T("nobody")))]);
         text.Append('\n');
+        if (!report.Wraps.IsEmpty)
+        {
+            Table(text, T("wraps"), T("none"), [.. report.Wraps.Select(static w => (w.Target, string.Join(", ", w.Plugins)))]);
+            text.Append('\n');
+        }
+
         Table(text, T("plugins"), T("none"), [.. report.Plugins.Select(p => (
             p.Id,
             T(p.State switch

@@ -16,6 +16,8 @@ public sealed record BindingCandidate(
     Diagnostic? Obstacle = null)
 {
     public bool IsAlwaysLinked { get; init; }
+
+    public ImmutableArray<string> BuildsOn { get; init; } = [];
 }
 
 /// <summary>Who runs one instruction that the game or a linked plugin names.</summary>
@@ -58,6 +60,11 @@ public sealed record PluginBinding(
 
 public sealed record WrapBinding(string Target, ImmutableArray<string> Plugins);
 
+public sealed record PluginConflict(string Target, string Winner, string Loser)
+{
+    public bool IsDeclared { get; init; }
+}
+
 /// <summary>Which plugin runs which instruction, and why.</summary>
 /// <param name="Instructions">The game's imports in their order, then those of each linked plugin in the player's order.</param>
 /// <param name="Plugins">Every enabled plugin in the player's order.</param>
@@ -66,6 +73,8 @@ public sealed record BindingReport(
     ImmutableArray<PluginBinding> Plugins)
 {
     public ImmutableArray<WrapBinding> Wraps { get; init; } = [];
+
+    public ImmutableArray<PluginConflict> Conflicts { get; init; } = [];
 
     public static BindingReport Empty { get; } = new([], []);
 }

@@ -123,6 +123,13 @@ internal static class BindingProblems
             "'{1}' is not used for '{0}', because '{2}' comes earlier and already serves it. Move '{1}' before '{2}' or switch '{2}' off to change that.",
             [name, plugin, owner]);
 
+    public static Diagnostic NeverReached(PluginConflict conflict) =>
+        PluginProblems.Create(
+            "HPX2114",
+            DiagnosticSeverity.Info,
+            "'{1}' never reaches '{0}', because '{2}' handles it alone.",
+            [conflict.Loser, conflict.Target, conflict.Winner]);
+
     public static Diagnostic Self(DiagnosticSeverity severity, string name, string plugin) =>
         PluginProblems.Create("HPX2009", severity, "'{1}' cannot run '{0}' for itself.", [name, plugin]);
 }

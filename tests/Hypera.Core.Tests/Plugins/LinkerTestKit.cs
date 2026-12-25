@@ -25,19 +25,19 @@ internal sealed class LinkerTestKit : IDisposable
 
     /// <param name="instructions">Declarations such as <c>SCREEN(INT a, STR b?)=HANDLER</c>, with an optional
     /// leading <c>INT </c> or <c>STR </c> return type.</param>
-    public PluginPackage Plugin(string id, string script, string[]? instructions = null, string? header = null, string? config = null, string version = "1.0.0", string[]? wraps = null)
+    public PluginPackage Plugin(string id, string script, string[]? instructions = null, string? header = null, string? config = null, string version = "1.0.0", string[]? wraps = null, string? fields = null)
     {
-        PluginLoadResult loaded = Open(id, script, instructions, header, version, wraps);
+        PluginLoadResult loaded = Open(id, script, instructions, header, version, wraps, fields);
         Assert.True(loaded.Package is not null, string.Join("\n", loaded.Problems.Select(p => p.ToString())));
         return loaded.Package;
     }
 
-    public PluginLoadResult Open(string id, string script, string[]? instructions = null, string? header = null, string version = "1.0.0", string[]? wraps = null)
+    public PluginLoadResult Open(string id, string script, string[]? instructions = null, string? header = null, string version = "1.0.0", string[]? wraps = null, string? fields = null)
     {
         string root = PluginTestDirectory.Plugin(
             _dir.Root,
             (++_folders).ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Manifest(id, version, instructions: string.Join(",", (instructions ?? []).Select(Instruction)), wraps: wraps),
+            Manifest(id, version, instructions: string.Join(",", (instructions ?? []).Select(Instruction)), wraps: wraps, fields: fields),
             script);
         if (header is not null)
         {
@@ -90,11 +90,11 @@ internal sealed class LinkerTestKit : IDisposable
         return output.ToArray();
     }
 
-    private static string Manifest(string id, string version = "1.0.0", string instructions = "", string[]? wraps = null)
+    private static string Manifest(string id, string version = "1.0.0", string instructions = "", string[]? wraps = null, string? fields = null)
     {
-        string manifest = PluginTestDirectory.Manifest(id, version, engine: wraps is null ? "6.0" : "6.1", instructions: instructions);
-        return wraps is null ? manifest : manifest.Replace(
-            "\"schema\":1,", $"\"schema\":1,\"wraps\":[{string.Join(",", wraps.Select(Wrap))}],", StringComparison.Ordinal);
+        string added = (wraps is null ? "" : $"\"wraps\":[{string.Join(",", wraps.Select(Wrap))}],") + (fields is null ? "" : fields + ",");
+        return PluginTestDirectory.Manifest(id, version, engine: added.Length == 0 ? "6.0" : "6.1", instructions: instructions)
+            .Replace("\"schema\":1,", "\"schema\":1," + added, StringComparison.Ordinal);
     }
 
     private static string Wrap(string wrap)
@@ -125,7 +125,8 @@ internal sealed class LinkerTestKit : IDisposable
         PluginPackage[]? plugins = null,
         CompilerOptions? options = null,
         RuntimeOptions? runtime = null,
-        long? seed = null)
+        long? seed = null,
+        PluginPolicy? policy = null)
     {
         var vfs = new CompilerMemoryVfs();
         if (header is not null)
@@ -138,6 +139,7 @@ internal sealed class LinkerTestKit : IDisposable
         {
             CompilerOptionsOverride = options ?? CompilerOptions.Default with { IgnoreUncalledFunction = false },
             Plugins = [.. plugins ?? []],
+            PluginPolicy = policy,
             RuntimeOptionsOverride = runtime,
             RandomSeed = seed,
         });
