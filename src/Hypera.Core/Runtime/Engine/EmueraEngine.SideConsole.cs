@@ -93,7 +93,7 @@ public sealed partial class EmueraEngine
             IsMethodFunction = false,
             DiscardCallerRegisterWrite = true,
             LocalSlots = localSlots,
-            Code = overlay.Code with { Instructions = Wraps.Weave(overlay.Code.Instructions) },
+            Code = overlay.Code with { Instructions = Wraps.Weave(overlay.Code, [desc]) },
             Owner = overlay.Code.Owner,
             ArgumentCount = _callStack.Count > 0 ? _callStack[^1].ArgumentCount : 0,
         };

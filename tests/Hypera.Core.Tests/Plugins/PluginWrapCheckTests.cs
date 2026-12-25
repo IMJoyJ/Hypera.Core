@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -264,6 +266,80 @@ public sealed class PluginWrapCheckTests : IDisposable
             CompilerOptions.Default with { IgnoreUncalledFunction = false, OptimizationProfile = profile });
 
         Assert.Equal("one\n<WORK1>one\n<WORK2>two\ntwo\ntwo\n", Run(host));
+    }
+
+    [Theory]
+    [InlineData("CALL WORK, K == 1 ? 3 # 4", "worked 3\n")]
+    [InlineData("CALL WORK, K == 1 && 1", "worked 1\n")]
+    [InlineData("CALL WORK, \\@ K == 1 ? 1 # 2 \\@ == \"1\"", "worked 1\n")]
+    [InlineData("SELECTCASE K\nCASE 1\nCALL WORK, 1\nCASE 2\nCALL WORK, 2\nCASE 3\nCALL WORK, 3\nCASEELSE\nCALL WORK, 4\nENDSELECT", "worked 1\n")]
+    [InlineData("CALLFORM %K == 1 ? \"WORK\" # \"REST\"%, K == 1 ? 3 # 4", "<WORK>worked 3\n")]
+    [InlineData("CALLFORM %K == 1 ? (K == 2 ? \"REST\" # \"WORK\") # \"REST\"%, 5", "<WORK>worked 5\n")]
+    [InlineData("SELECTCASE K\nCASE 1\nCALLFORM WORK%K == 1 ? \"\" # \"X\"%, 6\nCASEELSE\nCALL WORK, 7\nENDSELECT", "<WORK>worked 6\n")]
+    public void BranchesBesideAFixedName_DoNotMakeItACallForm(string call, string expected)
+    {
+        PluginPackage alice = _kit.Plugin(
+            "alice", $"@ON(NAME)\n#DIMS NAME\nPRINTFORM <%NAME%>\nHPR_CALL_BASE\n@OWN\n#DIM K = 1\n{call}\n", ["GO()=OWN"], wraps: ["CALLFORM=ON"]);
+        foreach (BytecodeOptimizationProfile profile in Enum.GetValues<BytecodeOptimizationProfile>())
+        {
+            using HyperaGameHost host = Game(
+                $"@MAIN\n#DIM K = 1\nGO\n{call}\n@WORK(N)\n#DIM N\nPRINTFORML worked {{N}}\n@REST(N)\n#DIM N\nPRINTFORML rest {{N}}\n",
+                "#HPR_INSTR GO()\n",
+                [alice],
+                CompilerOptions.Default with { IgnoreUncalledFunction = false, OptimizationProfile = profile });
+
+            Assert.Equal(expected + expected, Run(host));
+        }
+    }
+
+    [Theory]
+    [InlineData("name A; args; call", false)]
+    [InlineData("name A; if 4; args; goto 5; args; call", false)]
+    [InlineData("args; name A; call; end; goto 1", false)]
+    [InlineData("if 4; name A; args; goto 6; args; name B; call", true)]
+    [InlineData("name A; end; entry; goto 5; call; name of a variable; goto 4", true)]
+    [InlineData("name A; end; entry; call", true)]
+    [InlineData("dense 1 4; name A; args; end; call", true)]
+    [InlineData("sparse 1 4; name A; args; end; call", true)]
+    [InlineData("texts 1 4; name A; args; end; call", true)]
+    [InlineData("dense 4 1; name A; args; end; call", true)]
+    [InlineData("name A; dense 2 4; args; goto 5; args; call", false)]
+    public void ANameIsFixed_OnlyWhenOneLoadLeadsToTheCall(string code, bool isWrapped)
+    {
+        string[] steps = code.Split("; ");
+        var chain = new WrapChain { Target = "CALLFORM", Kind = WrapKind.Call };
+        var table = new WrapTable { Chains = [chain], Sites = new Dictionary<string, int> { ["CALLFORM"] = 0 } };
+        int[] Targets(int pc) => [.. steps[pc].Split(' ')[1..].Select(t => int.Parse(t, CultureInfo.InvariantCulture) - pc)];
+        CodeSegment segment = new(
+            null,
+            [.. steps.Select((step, pc) => step.Split(' ')[0] switch
+            {
+                "name" when step.EndsWith("variable", StringComparison.Ordinal) => Instruction.Reg1(OpCode.LoadStaticStr, 0),
+                "name" => Instruction.Reg1(OpCode.LoadStrConst, 0),
+                "args" or "entry" => Instruction.Reg1(OpCode.LoadIntImm, 1),
+                "call" => Instruction.Simple(OpCode.CallDynamic),
+                "end" => Instruction.Simple(OpCode.ReturnVoid),
+                "if" => Instruction.Reg1(OpCode.JumpIfFalse, 0, immediate: pc + Targets(pc)[0]),
+                "goto" => Instruction.Simple(OpCode.Jump, pc + Targets(pc)[0]),
+                "dense" => Instruction.Simple(OpCode.JumpTable),
+                "sparse" => Instruction.Simple(OpCode.JumpTable, 0, aux: 1),
+                _ => Instruction.Simple(OpCode.JumpTableStr),
+            })],
+            [],
+            [],
+            [.. steps.Index().Where(s => s.Item.StartsWith("dense", StringComparison.Ordinal)).Select(s => new DenseIntJumpTable(0, Targets(s.Index)[1], [Targets(s.Index)[0]]))],
+            [.. steps.Index().Where(s => s.Item.StartsWith("sparse", StringComparison.Ordinal)).Select(s => new SparseIntJumpTable(Targets(s.Index)[1], [0], [Targets(s.Index)[0]]))],
+            [.. steps.Index().Where(s => s.Item.StartsWith("texts", StringComparison.Ordinal)).Select(s => new StringJumpTable(Targets(s.Index)[1], [0], [Targets(s.Index)[0]]))],
+            SourceMap.Empty);
+        ImmutableArray<FunctionDescriptor> functions =
+        [
+            .. new[] { 0, Array.IndexOf(steps, "entry") }.Where(static at => at >= 0)
+                .Select(static (at, i) => new FunctionDescriptor(i, "F", at, 1, 1, 1, false, null, EventDirectiveFlags.None, [], [])),
+        ];
+
+        ImmutableArray<Instruction> woven = table.Weave(segment, functions);
+
+        Assert.All(steps.Index().Where(static s => s.Item == "call"), s => Assert.Equal(isWrapped, woven[s.Index].Op == LinkOpCode.WrapSite));
     }
 
     [Fact]

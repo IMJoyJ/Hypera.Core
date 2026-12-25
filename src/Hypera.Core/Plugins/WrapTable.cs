@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using Hypera.Bytecode;
 using Hypera.Compiler;
+using Hypera.Runtime;
 
 namespace Hypera.Plugins;
 
@@ -106,21 +107,23 @@ internal sealed class WrapTable
 
     public int TopOf(int functionId) => TopByFunction.TryGetValue(functionId, out int top) ? top : functionId;
 
-    public ImmutableArray<Instruction> Weave(ImmutableArray<Instruction> source)
+    public ImmutableArray<Instruction> Weave(CodeSegment code, ImmutableArray<FunctionDescriptor> functions)
     {
+        ImmutableArray<Instruction> source = code.Instructions;
         if (Chains.IsEmpty)
         {
             return source;
         }
 
         Instruction[]? woven = null;
+        WaysIn? ways = null;
         for (int pc = 0; pc < source.Length; pc++)
         {
             Instruction insn = Weave(source[pc], catches: pc > 0 && source[pc - 1].Op == OpCode.CatchEnter);
             if (insn == source[pc]
                 || (source[pc].Op == OpCode.CallDynamic
                     && (source[pc].Immediate & BytecodeAbi.DynamicCallTryBit) == 0
-                    && CallsAFixedName(source, pc)))
+                    && CallsAFixedName(source, pc, ways ??= new(code, functions))))
             {
                 continue;
             }
@@ -153,7 +156,7 @@ internal sealed class WrapTable
             && Chains[site.Immediate] == chain,
     };
 
-    private static bool CallsAFixedName(ImmutableArray<Instruction> source, int pc)
+    private static bool CallsAFixedName(ImmutableArray<Instruction> source, int pc, WaysIn ways)
     {
         ushort register = (ushort)(source[pc].Immediate & 0xFFFF);
         int at = pc - 1;
@@ -162,11 +165,7 @@ internal sealed class WrapTable
             at--;
         }
 
-        bool isOneOfSeveral = at > 0
-            && OpCodeTraits.HasPcImmediate(source[at - 1].Op)
-            && source[at - 1].Immediate > at
-            && source[at - 1].Immediate <= pc;
-        return at >= 0 && source[at].Op == OpCode.LoadStrConst && !isOneOfSeveral;
+        return at >= 0 && source[at].Op == OpCode.LoadStrConst && !ways.LeadInto(at + 1, pc);
     }
 
     public WrapLayer? Find(string target, int owner)

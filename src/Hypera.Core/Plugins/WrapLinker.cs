@@ -174,7 +174,7 @@ internal static class WrapLinker
                 unit.Bindings[i] = table.TopOf(unit.Bindings[i]);
             }
 
-            ImmutableArray<Instruction> rewritten = table.Weave(unit.Code.Instructions);
+            ImmutableArray<Instruction> rewritten = table.Weave(unit.Code, unit.Package.Module.Functions);
             if (rewritten == unit.Code.Instructions)
             {
                 continue;
@@ -187,7 +187,7 @@ internal static class WrapLinker
             }
         }
 
-        return (table, table.Weave(game.Instructions));
+        return (table, table.Weave(game.OwnCode, game.Functions));
     }
 
     public static IEnumerable<(string Target, PluginPackage Upper, PluginPackage Lower)> Overrides(
