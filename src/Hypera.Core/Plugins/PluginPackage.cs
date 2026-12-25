@@ -423,7 +423,7 @@ public sealed class PluginPackage
         BytecodeModule module;
         try
         {
-            module = BytecodeSerializer.Deserialize(bytecode, new BytecodeReadOptions { MaxDecodeParallelism = 1 }, verify: true);
+            module = BytecodeSerializer.DeserializePluginUnit(bytecode, new BytecodeReadOptions { MaxDecodeParallelism = 1 });
         }
         catch (Exception ex)
         {

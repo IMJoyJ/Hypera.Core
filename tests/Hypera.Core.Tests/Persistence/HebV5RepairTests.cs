@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -267,6 +269,119 @@ public sealed class HebV5RepairTests : IDisposable
         BytecodeModule overlapping = With(module, functions: module.Functions.Replace(
             other, other with { EntryPc = title.EntryPc + 1, InstructionCount = title.InstructionCount - 1 }));
         Assert.Contains("overlap", Refused(overlapping).Message);
+    }
+
+    [Fact]
+    public void APrivateConstant_StillSaysThatTheGameDeclaredItWhenReadBack()
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\n#DIM CONST X = 5\nPRINTFORML {X}\nQUIT\n");
+        static VariableSlotDescriptor Local(BytecodeModule m) =>
+            m.Functions.Single(static f => f.Name == "SYSTEM_TITLE").LocalVariables.Single(static v => v.Name == "X");
+
+        Assert.True(Local(module).IsGameDefined);
+        Assert.True(Local(Reload(module)).IsGameDefined);
+    }
+
+    [Fact]
+    public void ADeserializedModule_IsIdentifiedByTheBytesOfItsFile()
+    {
+        byte[] plain = BytecodeSerializer.Serialize(Compile("@SYSTEM_TITLE\nQUIT\n"));
+        const int area = BytecodeModuleHeader.SizeInBytes;
+        byte[] section = new byte[16 + 3];
+        Encoding.ASCII.GetBytes("NEWS", section);
+        BinaryPrimitives.WriteUInt16LittleEndian(section.AsSpan(6), 1);
+        BinaryPrimitives.WriteUInt64LittleEndian(section.AsSpan(8), 3);
+        byte[] heb = [.. plain[..(area + 4)], .. section, .. plain[(area + 4)..]];
+        BinaryPrimitives.WriteUInt32LittleEndian(heb.AsSpan(area), BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(area)) + 1);
+        string file = Convert.ToHexStringLower(SHA256.HashData(heb));
+
+        Assert.Equal(file, SaveStateGameIdentity.ComputeModuleFingerprint(BytecodeSerializer.Deserialize(heb.AsSpan())));
+        using var stream = new MemoryStream(heb);
+        Assert.Equal(file, SaveStateGameIdentity.ComputeModuleFingerprint(BytecodeSerializer.Deserialize(stream)));
+    }
+
+    [Fact]
+    public void AnUnknownBuiltInVariable_IsRefusedByName()
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\nPRINTFORML {DAY}\nQUIT\n");
+        byte[] later = BytecodeSerializer.SerializeUnchecked(WithVariable(module, "DAY", static v => v with { Name = "ZZNEWBUILTIN" }));
+
+        InvalidDataException refused = Assert.Throws<InvalidDataException>(() => BytecodeSerializer.Deserialize(later.AsSpan()));
+        Assert.Contains("ZZNEWBUILTIN", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(99)]
+    [InlineData(-1)]
+    public void AnUnknownAudioOperation_IsRefusedAtLoad(int operation)
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\nSTOPBGM\nQUIT\n");
+        int at = Enumerable.Range(0, module.Instructions.Length).First(i => module.Instructions[i].Op == OpCode.AudioOp);
+        Instruction later = module.Instructions[at] with { Immediate = operation };
+
+        Assert.Contains("audio operation", Refused(With(module, module.Instructions.SetItem(at, later))).Message);
+    }
+
+    [Theory]
+    [InlineData(OpCode.YieldFrame)]
+    [InlineData(OpCode.GraphicsCreate)]
+    [InlineData(OpCode.GraphicsDispose)]
+    [InlineData(OpCode.GraphicsClear)]
+    [InlineData(OpCode.GraphicsDrawSprite)]
+    [InlineData(OpCode.GraphicsDrawText)]
+    [InlineData(OpCode.GraphicsDrawRect)]
+    [InlineData(OpCode.GraphicsCompose)]
+    [InlineData(OpCode.SpriteCreate)]
+    [InlineData(OpCode.SpriteDispose)]
+    [InlineData(OpCode.CbgSetGraphics)]
+    [InlineData(OpCode.CbgSetButtonMap)]
+    [InlineData(OpCode.CbgSetSprite)]
+    [InlineData(OpCode.CbgClear)]
+    public void AnOperationThatNoCompilerEmits_IsRefusedAtLoad(OpCode op)
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\nPRINTL x\nQUIT\n");
+
+        Assert.Contains(op.ToString(), Refused(With(module, module.Instructions.SetItem(0, Instruction.Simple(op)))).Message);
+    }
+
+    [Fact]
+    public void FunctionsThatShareABody_MustHaveTheSameFrameLocals()
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\nPRINTL a\nQUIT\n@F\nPRINTL c\n");
+        FunctionDescriptor title = module.Functions.Single(static f => f.Name == "SYSTEM_TITLE");
+        FunctionDescriptor other = module.Functions.Single(static f => f.Name == "F");
+        var local = new VariableSlotDescriptor(0, "L", VariableValueKind.Int, VariableScopeKind.FunctionDynamic, []);
+        BytecodeModule shared = With(module, functions: module.Functions.Replace(other, title with
+        {
+            FunctionId = other.FunctionId,
+            Name = other.Name,
+            LocalVariables = [.. title.LocalVariables, local],
+        }));
+
+        Assert.False(BytecodeVerifier.TryVerify(shared, BytecodeReadOptions.Default, out string? error));
+        Assert.Contains("frame-local", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ManyJumpsThroughOneLargeTable_AreVerifiedWithoutRescanningIt()
+    {
+        const int Count = 60_000;
+        BytecodeModule module = Compile("@SYSTEM_TITLE\nQUIT\n");
+        ImmutableArray<Instruction> code =
+            [.. Enumerable.Repeat(Instruction.Reg1(OpCode.JumpTable, 0), Count), Instruction.Simple(OpCode.ReturnVoid)];
+        var jumps = new BytecodeModule
+        {
+            Header = module.Header,
+            CompilerOptions = module.CompilerOptions,
+            Instructions = code,
+            DenseIntJumpTables = [new DenseIntJumpTable(0, 1, [.. Enumerable.Repeat(1, Count)])],
+            Functions = [new FunctionDescriptor(0, "F", 0, code.Length, 1, 1, false, null, default, [], [])],
+        };
+
+        var watch = Stopwatch.StartNew();
+        Assert.True(BytecodeVerifier.TryVerify(jumps, new BytecodeReadOptions { MaxDecodeParallelism = 1 }, out string? error), error);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
     }
 
     [Fact]

@@ -2123,6 +2123,7 @@ public static partial class BytecodeSerializer
                     if (lv.IsConst) lFlags |= 1 << 3;
                     if (hasDefInts) lFlags |= 1 << 4;
                     if (hasDefStrs) lFlags |= 1 << 5;
+                    if (lv.IsGameDefined) lFlags |= 1 << 6;
                     bw.Write(lFlags);
 
                     if (dimBits == 3)
@@ -2543,7 +2544,7 @@ public static partial class BytecodeSerializer
                     }
 
                     byte lFlags = ReadSpanByte(payload, ref pos, truncMsg);
-                    if ((lFlags & 0xC0) != 0)
+                    if ((lFlags & 0x80) != 0)
                     {
                         throw new InvalidDataException($"Invalid reserved bits in local variable flags 0x{lFlags:X2}.");
                     }
@@ -2571,7 +2572,8 @@ public static partial class BytecodeSerializer
                         IsGlobal: (lFlags & (1 << 2)) != 0,
                         IsConst: (lFlags & (1 << 3)) != 0,
                         DefaultIntValues: defInts,
-                        DefaultStrValues: defStrs);
+                        DefaultStrValues: defStrs,
+                        IsGameDefined: (lFlags & (1 << 6)) != 0);
                 }
 
                 uint staticRefCountU32 = ReadSpanVarUInt32(payload, ref pos, truncMsg);

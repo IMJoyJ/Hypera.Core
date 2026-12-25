@@ -210,6 +210,17 @@ public static partial class BytecodeVerifier
         ImmutableArray<long> intConsts = module.IntConstants.IsDefault ? [] : module.IntConstants;
         int parallelism = opts.ResolveDecodeParallelism();
 
+        var bodySignatures = new Dictionary<BodyCacheKey, FrameLocalSignature>();
+        for (int f = 0; f < funcCount; f++)
+        {
+            if (module.Functions[f] is { InstructionCount: > 0 } shared)
+            {
+                bodySignatures.TryAdd(
+                    new BodyCacheKey(shared.EntryPc, shared.InstructionCount),
+                    FrameLocalSignature.Of(shared.LocalVariables));
+            }
+        }
+
         if (parallelism > 1 && funcCount >= ParallelVerifyFunctionThreshold)
         {
             var concurrentCache = new ConcurrentDictionary<BodyCacheKey, VerifiedBodySummary>();
@@ -242,6 +253,7 @@ public static partial class BytecodeVerifier
                             strConsts,
                             staticSlotIds,
                             opts,
+                            bodySignatures,
                             sequentialCache: null,
                             concurrentCache,
                             ref localHits,
@@ -291,6 +303,7 @@ public static partial class BytecodeVerifier
                 strConsts,
                 staticSlotIds,
                 opts,
+                bodySignatures,
                 seqCache,
                 concurrentCache: null,
                 ref hits,
@@ -315,6 +328,7 @@ public static partial class BytecodeVerifier
         ImmutableArray<string> strConsts,
         HashSet<int> staticSlotIds,
         BytecodeReadOptions opts,
+        Dictionary<BodyCacheKey, FrameLocalSignature> bodySignatures,
         Dictionary<BodyCacheKey, VerifiedBodySummary>? sequentialCache,
         ConcurrentDictionary<BodyCacheKey, VerifiedBodySummary>? concurrentCache,
         ref int cacheHits,
@@ -467,9 +481,14 @@ public static partial class BytecodeVerifier
             return true;
         }
 
-        // ICF shared-body verification cache keyed by (EntryPc, InstructionCount, frameLocalSig).
-        FrameLocalSignature localSig = FrameLocalSignature.Create(frameLocalSlots);
-        var cacheKey = new BodyCacheKey(fn.EntryPc, fn.InstructionCount, localSig);
+        // ICF shared-body verification cache keyed by (EntryPc, InstructionCount).
+        var cacheKey = new BodyCacheKey(fn.EntryPc, fn.InstructionCount);
+        if (!bodySignatures[cacheKey].Equals(FrameLocalSignature.Create(frameLocalSlots)))
+        {
+            error = $"Function '{fn.Name}' (#{f}) shares body [{fn.EntryPc}..+{fn.InstructionCount}) with a function that has other frame-local variables.";
+            return false;
+        }
+
         bool hit = sequentialCache is not null
             ? sequentialCache.TryGetValue(cacheKey, out VerifiedBodySummary cached)
             : concurrentCache!.TryGetValue(cacheKey, out cached);
@@ -773,7 +792,7 @@ public static partial class BytecodeVerifier
 
     private readonly record struct VerifiedBodySummary(int RequiredIntRegs, int RequiredStrRegs);
 
-    private readonly record struct BodyCacheKey(int EntryPc, int InstructionCount, FrameLocalSignature LocalSig);
+    private readonly record struct BodyCacheKey(int EntryPc, int InstructionCount);
 
     /// <summary>
     /// Canonical value-equality signature of a function's frame-local slots (<c>(SlotId, DimRank)</c> sorted by <c>SlotId</c>).
@@ -790,6 +809,20 @@ public static partial class BytecodeVerifier
         {
             _entries = entries;
             _hashCode = hashCode;
+        }
+
+        public static FrameLocalSignature Of(ImmutableArray<VariableSlotDescriptor> locals)
+        {
+            Dictionary<int, VariableSlotDescriptor>? slots = null;
+            foreach (VariableSlotDescriptor local in locals.IsDefault ? [] : locals)
+            {
+                if (local is { Scope: VariableScopeKind.FunctionDynamic or VariableScopeKind.Reference })
+                {
+                    (slots ??= [])[local.SlotId] = local;
+                }
+            }
+
+            return Create(slots);
         }
 
         public static FrameLocalSignature Create(Dictionary<int, VariableSlotDescriptor>? frameLocalSlots)

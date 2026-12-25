@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
@@ -100,7 +101,8 @@ public static partial class BytecodeSerializer
             SerializeUnchecked(module, buffer);
             if (roundTripVerify)
             {
-                Deserialize(new ReadOnlySpan<byte>(buffer.GetBuffer(), 0, (int)buffer.Length), checkedWith, verify: true);
+                using var written = new MemoryStream(buffer.GetBuffer(), 0, (int)buffer.Length, writable: false);
+                Read(written, checkedWith, verify: true, isGame: false, byteProgress: null, cancellationToken: default);
             }
             else
             {
@@ -291,7 +293,22 @@ public static partial class BytecodeSerializer
         BytecodeReadOptions? options,
         bool verify = false,
         Action<long, long>? byteProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Read(input, options, verify, isGame: true, byteProgress, cancellationToken);
+
+    internal static BytecodeModule DeserializePluginUnit(byte[] data, BytecodeReadOptions options)
+    {
+        using var input = new MemoryStream(data, writable: false);
+        return Read(input, options, verify: true, isGame: false, byteProgress: null, cancellationToken: default);
+    }
+
+    private static BytecodeModule Read(
+        Stream input,
+        BytecodeReadOptions? options,
+        bool verify,
+        bool isGame,
+        Action<long, long>? byteProgress,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
         cancellationToken.ThrowIfCancellationRequested();
@@ -338,6 +355,10 @@ public static partial class BytecodeSerializer
             byteProgress(GetCurrentPosition(), totalBytes);
         }
 
+        var state = new BytecodeReadState(input, opts);
+        using var hashed = new HashingReadStream(input);
+        input = hashed;
+
         Span<byte> headerBytes = stackalloc byte[BytecodeModuleHeader.SizeInBytes];
         ReadExactlyOrThrowInvalidData(input, headerBytes, "Truncated .heb bytecode header.");
 
@@ -370,8 +391,6 @@ public static partial class BytecodeSerializer
         bool hasLineSourceMap = (moduleFlags & BytecodeModuleFlags.HasLineSourceMap) != 0;
         bool hasJumpTablesSection = (moduleFlags & BytecodeModuleFlags.HasJumpTablesSection) != 0;
         int minInsnBytes = compactInstructions ? MinCompactInstructionBytes : Instruction.SizeInBytes;
-
-        var state = new BytecodeReadState(input, opts);
 
         ExtensionArea extensions = ReadExtensionArea(
             input, header.Version, hasKnownLength, opts, state, MaybeReportProgress, cancellationToken);
@@ -667,12 +686,17 @@ public static partial class BytecodeSerializer
             };
 
             CheckContents(module, state.BuildEffectiveVerifyOptions());
+            if (isGame)
+            {
+                CheckBuiltinVariables(module);
+            }
 
             if (verify || opts.VerifyBytecode)
             {
                 BytecodeVerifier.Verify(module, state.BuildEffectiveVerifyOptions());
             }
 
+            module.SetGameFingerprint(new Lazy<string>(hashed.HashHex()));
             return module;
         }
         catch (EndOfStreamException ex)
@@ -978,6 +1002,11 @@ public static partial class BytecodeSerializer
 
     private static bool TryGetKnownRemainingBytes(Stream stream, out long remainingBytes)
     {
+        if (stream is HashingReadStream hashed)
+        {
+            stream = hashed.Source;
+        }
+
         if (stream.CanSeek)
         {
             remainingBytes = Math.Max(0L, stream.Length - stream.Position);
@@ -1295,6 +1324,53 @@ public static partial class BytecodeSerializer
                     MaxJumpTableEntryCount = GetEffective(approvedMap, ResourceLimitKind.BytecodeJumpTableEntryCount, _options.MaxJumpTableEntryCount),
                 };
             }
+        }
+    }
+
+    private sealed class HashingReadStream(Stream source) : Stream
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        public Stream Source => source;
+        public override bool CanRead => true;
+        public override bool CanSeek => source.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => source.Length;
+        public override long Position { get => source.Position; set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int read = source.Read(buffer);
+            _hash.AppendData(buffer[..read]);
+            return read;
+        }
+
+        public override int ReadByte()
+        {
+            byte value = 0;
+            return Read(new Span<byte>(ref value)) == 0 ? -1 : value;
+        }
+
+        public string HashHex() => Convert.ToHexStringLower(_hash.GetCurrentHash());
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _hash.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

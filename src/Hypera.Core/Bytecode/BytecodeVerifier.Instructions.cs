@@ -650,16 +650,9 @@ public static partial class BytecodeVerifier
                             return false;
                         }
 
-                        ImmutableArray<int> relTargets = tbl.RelTargets;
-                        for (int k = 0; k < relTargets.Length; k++)
-                        {
-                            if (!CheckRelPc(relTargets[k], "JumpTable(Dense) entry"))
-                            {
-                                return false;
-                            }
-                        }
-
-                        return true;
+                        (int min, int max) = tbl.TargetBounds;
+                        return tbl.RelTargets.IsEmpty
+                            || (CheckRelPc(min, "JumpTable(Dense) entry") && CheckRelPc(max, "JumpTable(Dense) entry"));
                     }
 
                     if (insn.Aux == 1)
@@ -676,16 +669,9 @@ public static partial class BytecodeVerifier
                             return false;
                         }
 
-                        ImmutableArray<int> relTargets = tbl.RelTargets;
-                        for (int k = 0; k < relTargets.Length; k++)
-                        {
-                            if (!CheckRelPc(relTargets[k], "JumpTable(Sparse) entry"))
-                            {
-                                return false;
-                            }
-                        }
-
-                        return true;
+                        (int min, int max) = tbl.TargetBounds;
+                        return tbl.RelTargets.IsEmpty
+                            || (CheckRelPc(min, "JumpTable(Sparse) entry") && CheckRelPc(max, "JumpTable(Sparse) entry"));
                     }
 
                     localError = $"Function '{fn.Name}' PC {pc} (JumpTable): invalid Aux {insn.Aux} (expected 0=Dense or 1=Sparse).";
@@ -714,16 +700,9 @@ public static partial class BytecodeVerifier
                         return false;
                     }
 
-                    ImmutableArray<int> relTargets = tbl.RelTargets;
-                    for (int k = 0; k < relTargets.Length; k++)
-                    {
-                        if (!CheckRelPc(relTargets[k], "JumpTableStr entry"))
-                        {
-                            return false;
-                        }
-                    }
-
-                    return true;
+                    (int min, int max) = tbl.TargetBounds;
+                    return tbl.RelTargets.IsEmpty
+                        || (CheckRelPc(min, "JumpTableStr entry") && CheckRelPc(max, "JumpTableStr entry"));
                 }
 
                 case OpCode.Call:

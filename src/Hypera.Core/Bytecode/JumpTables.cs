@@ -14,6 +14,7 @@ public sealed class DenseIntJumpTable(long minKey, int defaultRelPc, ImmutableAr
     public int DefaultRelPc { get; } = defaultRelPc;
     public ImmutableArray<int> RelTargets { get; } = relTargets.IsDefault ? ImmutableArray<int>.Empty : relTargets;
     public int Count => RelTargets.Length;
+    internal (int Min, int Max) TargetBounds { get; } = RelPcBounds.Of(relTargets);
 }
 
 /// <summary>
@@ -27,6 +28,7 @@ public sealed class SparseIntJumpTable(int defaultRelPc, ImmutableArray<long> ke
     public ImmutableArray<long> Keys { get; } = keys.IsDefault ? ImmutableArray<long>.Empty : keys;
     public ImmutableArray<int> RelTargets { get; } = relTargets.IsDefault ? ImmutableArray<int>.Empty : relTargets;
     public int Count => Keys.Length;
+    internal (int Min, int Max) TargetBounds { get; } = RelPcBounds.Of(relTargets);
 }
 
 /// <summary>
@@ -48,6 +50,7 @@ public sealed class StringJumpTable(int defaultRelPc, ImmutableArray<int> string
         ? ImmutableArray<int>.Empty
         : relTargets;
     public int Count => StringConstantIndices.Length;
+    internal (int Min, int Max) TargetBounds { get; } = RelPcBounds.Of(relTargets);
 
     /// <summary>
     /// Resolves <paramref name="key"/> using exact <see cref="StringComparison.Ordinal"/> equality,
@@ -152,5 +155,26 @@ public sealed class StringJumpTable(int defaultRelPc, ImmutableArray<int> string
     {
         public readonly Slot[] Slots = slots;
         public readonly int Mask = slots.Length - 1;
+    }
+}
+
+internal static class RelPcBounds
+{
+    public static (int Min, int Max) Of(ImmutableArray<int> targets)
+    {
+        if (targets.IsDefaultOrEmpty)
+        {
+            return default;
+        }
+
+        int min = targets[0];
+        int max = targets[0];
+        foreach (int target in targets)
+        {
+            min = Math.Min(min, target);
+            max = Math.Max(max, target);
+        }
+
+        return (min, max);
     }
 }

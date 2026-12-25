@@ -137,7 +137,7 @@ public sealed class HebFreezeRepairTests : IDisposable
         VariableSlotDescriptor own = module.StaticVariables.Single(static v => v.Name == "NOITEX");
         // Make the file one that knows no built-in NOITEM and a game variable of that name.
         VariableSlotDescriptor[] variables = ImmutableCollectionsMarshal.AsArray(module.StaticVariables)!;
-        variables[Array.IndexOf(variables, builtin)] = builtin with { Name = "NOITEZ" };
+        variables[Array.IndexOf(variables, builtin)] = builtin with { Name = "NOITEZ", IsGameDefined = true, Scope = VariableScopeKind.GlobalDim };
         variables[Array.IndexOf(variables, own)] = own with { Name = "NOITEM" };
         byte[] heb = BytecodeSerializer.Serialize(module);
         var published = new CompilerMemoryVfs().AddFile("CSV/NOITEM.csv", "4,sad\n").AddBinaryFile("game.heb", heb);

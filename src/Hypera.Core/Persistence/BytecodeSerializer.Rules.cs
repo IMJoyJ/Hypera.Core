@@ -18,6 +18,9 @@ public static partial class BytecodeSerializer
     private static readonly FrozenSet<long> KnownBuiltinMethods =
         Enum.GetValues<BuiltinMethodKind>().Where(static k => k != 0).Select(static k => (long)k).ToFrozenSet();
 
+    private static readonly FrozenSet<long> KnownAudioOperations =
+        Enum.GetValues<AudioSubOp>().Select(static k => (long)k).ToFrozenSet();
+
     // The engine's own variables that it writes by itself, with the kind it writes. A game's variable of the same
     // name is not one of them.
     internal static readonly FrozenDictionary<string, VariableValueKind> EngineWrittenVariables = new[]
@@ -215,6 +218,37 @@ public static partial class BytecodeSerializer
                     : op is OpCode.BuiltinCallInt or OpCode.BuiltinCallStr && !KnownBuiltinMethods.Contains(instructions[i].Immediate))
             {
                 throw Invalid($"unknown built-in number {instructions[i].Immediate} for {op} at instruction {i}.");
+            }
+
+            if (op == OpCode.AudioOp)
+            {
+                long operation = instructions[i].Immediate != 0 ? instructions[i].Immediate : instructions[i].Aux;
+                if (!KnownAudioOperations.Contains(operation))
+                {
+                    throw Invalid($"unknown audio operation {operation} at instruction {i}. A newer Hypera may have written this file.");
+                }
+            }
+
+            if (op is OpCode.YieldFrame or (>= OpCode.GraphicsCreate and <= OpCode.CbgClear))
+            {
+                throw Invalid($"the operation {op} at instruction {i} is not part of this file format.");
+            }
+        }
+    }
+
+    private static void CheckBuiltinVariables(BytecodeModule module)
+    {
+        foreach (VariableSlotDescriptor v in module.StaticVariables.IsDefault ? [] : module.StaticVariables)
+        {
+            bool declaredAsBuiltin = v.Scope == VariableScopeKind.BuiltinStatic
+                || (v.Scope == VariableScopeKind.Constant
+                    && v.DefaultIntValues.IsDefaultOrEmpty
+                    && v.DefaultStrValues.IsDefaultOrEmpty);
+            if (!v.IsGameDefined
+                && declaredAsBuiltin
+                && !BuiltinVariableCatalog.TryGet(v.Name, ignoreCase: true, skiaRealProfile: true, out _))
+            {
+                throw Invalid($"unknown built-in variable '{v.Name}'. A newer Hypera may have written this file.");
             }
         }
     }
