@@ -11,9 +11,11 @@ Cross-platform, 100% instance-isolated `.NET 10` compiler, register virtual mach
 | --- | --- | --- |
 | `src/Hypera.Core` | `net10.0` | Static 4-pass ERB/ERH compiler (`.heb` v5 with 3-tier `BytecodeOptimizationProfile`), 16-byte register VM, two-tier `.hss` save states (`EngineSaveState` / Zstd `SaveStateCodec`), CoW undo, CSV/Config/Save persistence (STJ source-gen for NativeAOT), streaming `.hep` v1/v2 (atomic `HepPackageWriter`, Zstd/dict, SHA-512, optional ML-DSA-87) / `.zip` / overlay VFS with decoupled soft/hard resource limits, Skia/HarfBuzz rendering (HTML `<div>` border parity + `ConsoleButtonNavigator`), and `HyperaGameHost` |
 | `src/Hypera.Audio` | `net10.0` | Cross-platform 10-channel SE + 1-channel looping BGM software audio mixer |
+| `src/Hypera.Network` | `net10.0` | HTTP, server-sent events and WebSockets for plugins, with the address guard for servers |
 | `src/Hypera.LegacyPluginShim` | `net10.0` (`Emuera.dll`) | Isolated `AssemblyLoadContext` + `AsyncLocal` compatibility shim for legacy `CALLSHARP` plugins |
 | `src/Hypera.Database.Sqlite` | `net10.0` | Hardened SQLite database backend plugin for EE `SQL_*` runtime extensions |
 | `tests/Hypera.Core.Tests` | `net10.0` (xUnit) | Compiler, VM runtime, `.hss` save states, rendering, HTML `<div>` borders, `ConsoleButtonNavigator`, VFS, `.hep`/`.heb` binary formats, audio, plugin isolation, and integration tests |
+| `tests/Hypera.Network.Tests` | `net10.0` (xUnit) | Requests, sockets, redirects, certificates and the address guard against a local server |
 | `tests/Hypera.Database.Sqlite.Tests` | `net10.0` (xUnit) | SQLite database backend, sandboxing, and writable storage persistence tests |
 
 ## HEB v5 Bytecode Format
@@ -207,6 +209,195 @@ Pass the same policy to `PluginSelection.Resolve` and to `HyperaGameLoadOptions.
 
 `PluginPackageWriter.ToSignedBytes` signs a `.hpx`, `PluginPackage.VerifySignature` checks one without a network, and `PluginTrustBundle` reads the signed list of authors, keys and revoked plugins. With it in the policy, `PluginResolution.Trust` says for each plugin who signed it and, in `ForeignIds`, whose data or place it takes without belonging to them. Revoked and changed plugins never run. [docs/plugin-trust-api-contract.md](docs/plugin-trust-api-contract.md) describes the formats and the service behind them. The engine contains no keys and no addresses.
 
+## Plugins That Reach Outside (interface 6.1)
+
+With `"engine": "6.1"` a plugin can also have settings, send requests, keep texts between games and print an answer while it arrives. It says in `plugin.json` what it needs, and it gets only what the host offers. This one lets a language model speak, `carol.companion/plugin.json`:
+
+```json
+{
+  "schema": 1,
+  "id": "carol.companion",
+  "version": "1.0.0",
+  "engine": "6.1",
+  "capabilities": { "network": ["config:endpoint"], "storage": true },
+  "config": [
+    { "key": "endpoint", "type": "string", "label": { "en": "Service", "de": "Dienst" }, "default": "https://api.example.com/v1" },
+    { "key": "apiKey", "type": "secret", "label": "API key" },
+    { "key": "model", "type": "string", "default": "small" }
+  ],
+  "instructions": [
+    { "name": "COMPANION_SAY", "params": ["STR line"], "handler": "COMPANION_SAY" }
+  ]
+}
+```
+
+and `ERB/COMPANION.ERB`:
+
+```erb
+@COMPANION_SAY(LINE)
+#DIMS LINE
+#DIMS DYNAMIC TALK
+#DIMS DYNAMIC BODY
+#DIMS DYNAMIC ANSWER
+#DIM T
+HPR_STORE_LOAD "talk"
+TALK '= RESULT == 1 ? RESULTS # "[]"
+TALK '= HPR_JSON_PUT(TALK, "/-", COMPANION_LINE("user", LINE))
+BODY '= HPR_JSON_SET("", "/model", HPR_CFG_GETS("model"))
+BODY '= HPR_JSON_PUT(BODY, "/stream", "true")
+BODY '= HPR_JSON_PUT(BODY, "/messages", TALK)
+
+T = HPR_HTTP("POST", HPR_CFG_GETS("endpoint") + "/chat/completions")
+HPR_HTTP_SECRET T, "Authorization", "Bearer ", "apiKey"
+HPR_HTTP_BODY T, BODY
+HPR_HTTP_SEND T, 2
+HPR_TASK_NEXT T
+WHILE RESULT
+    BODY '= HPR_JSON_GETS(RESULTS, "/choices/0/delta/content")
+    HPR_PRINT_STREAM BODY
+    ANSWER += BODY
+    HPR_TASK_NEXT T
+WEND
+HPR_PRINT_STREAM_END
+
+IF HPR_TASK_STATE(T) == 3 && HPR_HTTP_STATUS(T) == 200
+    HPR_STORE_SAVE "talk", HPR_JSON_PUT(TALK, "/-", COMPANION_LINE("assistant", ANSWER))
+ELSE
+    PRINTFORML (No answer. {HPR_HTTP_STATUS(T)} %HPR_TASK_ERROR(T)%)
+ENDIF
+
+@COMPANION_LINE(ROLE, WORDS)
+#FUNCTIONS
+#DIMS ROLE
+#DIMS WORDS
+RETURNF HPR_JSON_SET(HPR_JSON_SET("", "/role", ROLE), "/content", WORDS)
+```
+
+A game that declares `#HPR_INSTR COMPANION_SAY(STR line)` calls it with `COMPANION_SAY "Good evening."`.
+
+### Settings
+
+| `"type"` | The player enters | Own fields |
+| --- | --- | --- |
+| `int` | A whole number | `default`, `min`, `max`, `step` |
+| `bool` | On or off | `default` |
+| `string` | A text | `default`, `maxLength` (at most 32768, which is also the default) |
+| `color` | A color, as text `"#RRGGBB"` | `default`, required |
+| `enum` | One of `"values": [{"value": "short", "label": "Short"}]` | `default`, required |
+| `secret` | A text that stays with the host | `hosts`, where it may be sent. Without it, everywhere in `capabilities.network` |
+
+Every setting has a `key`, and may have a `label` and a `description`, each one text or one for every language. `HPR_CFG_GET("key")` reads numbers, switches (1 or 0), colors and the position of an `enum` value. `HPR_CFG_GETS("key")` reads strings and the `enum` value itself. For a secret `HPR_CFG_GET` only says whether it is set; no script can read it. What the player changes before the game starts counts at once, and while it runs after the next input.
+
+### Requests
+
+| In `capabilities.network` or `hosts` | Reaches |
+| --- | --- |
+| `"api.example.com"` | This host over `https` and `wss` on the usual port |
+| `"*.example.com"` | Every host below it, but not `example.com` itself |
+| `"http://127.0.0.1:11434"` | Exactly this scheme, host and port. Without a scheme an entry means `https`, also with a port, so a model on the player's computer needs the `http://` |
+| `"config:endpoint"` | The address that the player entered in this `string` setting |
+
+| Written | Meaning |
+| --- | --- |
+| `T = HPR_HTTP("POST", address)` | Prepares a request and gives the number of its task. An address with `wss://` or `ws://` opens a socket |
+| `HPR_HTTP_HEADER T, name, value` | Adds a header |
+| `HPR_HTTP_SECRET T, name, prefix, key` | Adds a header with a secret setting behind `prefix` |
+| `HPR_HTTP_BODY T, text{, type}` | Sets the body, JSON unless `type` names something else |
+| `HPR_HTTP_SEND T{, mode{, ms}}` | Sends it. The answer comes as one text (mode 0), in pieces as they arrive (1), as server-sent events (2) or as bytes in Base64 (3). When the answer to mode 2 is no event stream, such as an error in JSON, `HPR_TASK_NEXT` gives 0 and `HPR_TASK_TEXT(T)` has it. `ms` limits the time of the whole call |
+| `HPR_WS_SEND T, data{, kind}` | Sends a message on a socket. `kind` is `text`, or `binary` for `data` in Base64 |
+| `HPR_TASK_WAIT T{, ms{, skip}}` | Waits for the end. `RESULT` is the state. `RESULT:1` is 1 when `ms` was over first and 2 when the player went on, which `skip` = 1 allows |
+| `HPR_TASK_NEXT T{, ms{, skip}}` | Waits for the next piece, event or message. `RESULT` is 1 and `RESULTS` the text. `RESULT` is 0 when there is nothing to take, and then `RESULT:1` tells why: 0 nothing more comes, 1 `ms` was over first, 2 the player went on. After 1 and 2 the call is still running. `RESULTS:1` and `RESULTS:2` are the name and id of an event. For a socket `RESULTS:1` is `text` or `binary`, and binary messages come in Base64 |
+| `HPR_TASK_WAITANY ms, T, U, ...` | Waits until one of them has something or has ended. `RESULT` is its number, 0 when `ms` was over first. Leave out a call that you have finished reading, or it is given again at once |
+| `HPR_TASK_CANCEL T` | Ends the call |
+| `HPR_TASK_STATE(T)`, `HPR_TASK_ERROR(T)` | The state, and what went wrong as a text |
+| `HPR_TASK_TEXT(T)` | What has arrived and `HPR_TASK_NEXT` has not taken yet |
+| `HPR_HTTP_STATUS(T)`, `HPR_HTTP_GETHEADER(T, name)` | The status of the answer, such as 200, and its headers |
+
+- A state is 3 when an answer came, also one such as `404`, 2 while the call runs, and 1 before it is sent. Below 0 there is no complete answer: -1 failed, -2 not allowed, -3 too slow, -4 canceled, -5 interrupted by loading a save state, -6 too large.
+- A script that waits does not stop the program: the host keeps drawing and other calls go on. `ms` = -1 waits without a limit, 0 only looks.
+- A plugin runs only when the game calls it. While the game waits for input, answers and messages are kept, but nothing is printed or played until the game calls the plugin again.
+- An expression function cannot wait, which is an error when the plugin is built. It may start calls and look at them.
+- Text that runs as code, such as in `STRFORM`, cannot use any of this. An answer from outside can therefore not send requests of its own.
+
+### Storage and the text library
+
+| Written | Meaning |
+| --- | --- |
+| `HPR_STORE_SAVE key, text` | Keeps a text outside of the save files. Plugins with the same `state` share it |
+| `HPR_STORE_LOAD key` | `RESULT` is 1 and `RESULTS` the text, or `RESULT` is 0 when there is none |
+| `HPR_STORE_DELETE key`, `HPR_STORE_LIST {prefix}` | Deletes one; counts the keys that begin with `prefix` in `RESULT` and gives them in `RESULTS` |
+
+After a failure `RESULT` is a state below 0 as above, with the reason in `RESULTS`.
+
+Games can use the following without a plugin. A path names a place in JSON as in `"/choices/0/text"`, and `/-` is the place behind the last item of a list.
+
+| Written | Meaning |
+| --- | --- |
+| `HPR_JSON_GET(json, path{, otherwise})`, `HPR_JSON_GETS(json, path{, otherwise})` | The number or text at a place; anything but a text comes as JSON. `otherwise` when there is none, also when `json` is damaged |
+| `HPR_JSON_TYPE(json{, path})` | -1 not JSON, 0 nothing there, 1 `null`, 2 `true` or `false`, 3 number, 4 text, 5 list, 6 object |
+| `HPR_JSON_COUNT(json{, path})`, `HPR_JSON_KEY(json, path, index)` | The number of items, and the name of a member |
+| `HPR_JSON_SET(json, path, value)` | The JSON with a number or text at a place. Creates what is missing; an empty `json` becomes an object |
+| `HPR_JSON_PUT(json, path, part)`, `HPR_JSON_REMOVE(json, path)` | The JSON with other JSON at a place, or without the place |
+| `HPR_BASE64(text{, form})`, `HPR_UNBASE64(text)`, `HPR_URLENCODE(text)`, `HPR_URLDECODE(text)` | Encodes and decodes UTF-8 text. `HPR_UNBASE64` reads both alphabets, also without padding |
+| `HPR_HASH(name, text{, form})`, `HPR_HMAC(name, key, text{, form})` | `name` is `sha1`, `sha256`, `sha384` or `sha512` |
+
+`form` is `hex`, `base64` or `base64url`. It is `base64` for `HPR_BASE64` and `hex` for the others when it is left out.
+
+### What the host offers
+
+`Hypera.Network` sends requests on desktops, phones and servers, and `PluginFileStorage` keeps the texts of plugins beside the save files:
+
+```csharp
+using var network = new PluginNetwork(new PluginNetworkOptions { Guard = NetworkGuard.Desktop });
+using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaGameLoadOptions
+{
+    AutoStartSystemFlow = true,
+    Plugins = resolution.Packages,
+    PluginConfig = values,
+    WritableStorage = saves,
+    Capabilities = new PluginCapabilities
+    {
+        Network = network.For((plugin, key) => secrets.GetValueOrDefault((plugin, key))),
+        Storage = new PluginFileStorage(saves),
+    },
+});
+while (host.Engine.Status is not (EngineStepStatus.WaitingInput or EngineStepStatus.Completed or EngineStepStatus.Faulted))
+{
+    if (host.Engine.Step() == EngineStepStatus.WaitingAsync)
+    {
+        await host.Engine.WhenAsyncReady(cancellationToken);
+    }
+}
+```
+
+`saves` is the `IWritableUserStorage` that also takes the save files, and `secrets` stands for the key store of the platform, asked for one plugin and one key. `values` are all other settings. A settings page reads, shows and changes them like this:
+
+```csharp
+if (!PluginConfigValues.TryParse(file, "plugin-settings.json", out PluginConfigValues values, out Diagnostic? problem))
+{
+    report(problem);
+}
+
+foreach (PluginConfigField field in manifest.Config)
+{
+    show(field.Label?.For("en") ?? field.Key, field.Kind, values.Read(manifest, field));
+}
+
+values = values.With(manifest, "endpoint", entered);
+file = values.ToUtf8Json();
+```
+
+- **Waiting.** `Step` returns `WaitingAsync` while a plugin waits, and never blocks. `WhenAsyncReady` completes when it is worth calling `Step` again. `AsyncWait` says which plugin waits and whether `SkipAsyncWait` may end it, which a host may call while it awaits `WhenAsyncReady`. A server that runs many games on few threads also gives way when `Step` returns `Yielded`, with `await Task.Yield()`.
+- **Settings.** `PluginManifest.Config` lists what a settings page shows. `With` throws an `ArgumentException` for a value that does not fit, and `null` goes back to the default. Secrets never belong in that file. Assign `EmueraEngine.PluginConfig` after a setting or a secret has changed.
+- **Consent.** `PluginManifest.Needs` tells what a plugin asks for, so a host can show it before the player turns the plugin on. `PluginCapabilities.MayUseNetwork` decides for each plugin. A plugin that names the `state` of another one can read what that one stores.
+- **Guard.** `NetworkGuard.PublicOnly`, the default of `PluginNetwork`, is for servers: it refuses every address that is not public, after the name was looked up and again for each redirect. `NetworkGuard.Desktop` also allows the player's own computer and home network, for models that run there. Neither reaches the metadata services of cloud providers.
+- **Limits.** `PluginCapabilities.Limits` bounds the number of calls, their size and their time. By default each plugin may have 16 calls open with answers of 8 MB each, which a server should lower.
+- **Secrets.** The engine asks for one when a request is sent and keeps none. It adds the text only when the address is one that `hosts` allows, no longer after a redirect has led to another host, and replaces it by `***` where an answer repeats it.
+- **Your own network.** An `IPluginNetwork` that does not come from `Hypera.Network` turns automatic redirects off and calls `PluginExchange.TryRedirect` for each one, because only this checks the new address and drops the secret. It passes the bytes on as they arrive, with `HttpCompletionOption.ResponseHeadersRead` for an `HttpClient`, and connects only where `NetworkGuard.MayConnect` allows it.
+- **Save states and undo** keep the answers that a plugin has received. A call that was running when the state was saved is not sent again.
+- **Replays** need no network: they contain what came in from outside. They therefore also contain the texts that plugins received and all settings except secrets. Tell players before they share one.
+- **Browsers.** `Hypera.Network` does not run there. Implement `IPluginNetwork` with `fetch`: a `PluginExchange` gives the address, headers and body, and takes the status, headers and bytes. Let `fetch` refuse redirects, because a page cannot see where they lead. A page can also not see IP addresses, set the headers of a socket, or read services that do not allow it (CORS). A relay on your server that uses `PluginNetwork` can.
+
 ## Commands of Modified Engines
 
 Some games come with a changed Emuera and use commands of their own without declaring them. A plugin can provide those. The host turns this on with `DeclarePluginInstructions = true` in `HyperaGameLoadOptions`, beside `Plugins`. When the game is then compiled from source, it may use every instruction and expression function of those plugins as if it had declared it with `#HPR_INSTR`, `#HPR_FUNC` or `#HPR_FUNCS`.
@@ -230,6 +421,8 @@ Games and plugins can use these without a plugin. Colors are `0xRRGGBB`, opacity
 | `HPR_TEXT_BGCOLOR color, opacity` | Paints behind the text printed from now on; opacity 0 turns it off |
 | `HPR_LAYER_TRANSFORM depth, x, y, scale, degrees, opacity` | Moves, scales (percent, 0 to 10000), turns and fades the background images at this depth |
 | `HPR_AUDIO_FADE channel, volume, ms` | Fades a channel to a volume of 0 to 100; channel 0 is the music, 1 to 10 are the sound effects, so channel 0 of `PLAYSOUND` is 1 here |
+| `HPR_AUDIO_PLAY channel, audio` | Plays a sound file given as Base64 once on a channel from 1 to 10, for example speech from a service. What cannot be played stays silent |
+| `HPR_PRINT_STREAM text` | Prints text that later pieces continue in the same line, wrapped like any other line. It ends with `HPR_PRINT_STREAM_END` or when something else is printed. Its text never becomes a button |
 
 | Read | Value |
 | --- | --- |
