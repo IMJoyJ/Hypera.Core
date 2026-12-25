@@ -12,6 +12,8 @@ namespace Hypera.Bytecode;
 internal static class BytecodeFeatures
 {
     public const string PluginWraps = "plugin-wraps";
+    public const string TextLibrary = "text-library";
 
-    public static FrozenSet<string> Supported { get; } = new[] { PluginWraps }.ToFrozenSet(StringComparer.Ordinal);
+    public static FrozenSet<string> Supported { get; } =
+        new[] { PluginWraps, TextLibrary }.ToFrozenSet(StringComparer.Ordinal);
 }

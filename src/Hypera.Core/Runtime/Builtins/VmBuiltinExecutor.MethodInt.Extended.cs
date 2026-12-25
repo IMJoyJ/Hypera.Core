@@ -506,6 +506,11 @@ internal static partial class VmBuiltinExecutor
             case BuiltinMethodKind.HPR_AUDIO_STATE:
                 return EvalAudioState(engine, w);
 
+            case BuiltinMethodKind.HPR_JSON_GET:
+            case BuiltinMethodKind.HPR_JSON_TYPE:
+            case BuiltinMethodKind.HPR_JSON_COUNT:
+                return EvalTextInt(engine, kind, w);
+
             default:
                 return 0L;
         }

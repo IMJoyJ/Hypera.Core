@@ -497,6 +497,21 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.SQL_IMPORT_MAP_XML, VariableValueKind.Int, Ov([S, S, S])),
             M(BuiltinMethodKind.HPR_HASINSTR, VariableValueKind.Int, Ov([S])),
             M(BuiltinMethodKind.HPR_ARGCOUNT, VariableValueKind.Int, Ov([])),
+
+            M(BuiltinMethodKind.HPR_JSON_GET, VariableValueKind.Int, Ov([S, S, I], opt: 1)),
+            M(BuiltinMethodKind.HPR_JSON_GETS, VariableValueKind.Str, Ov([S, S, S], opt: 1)),
+            M(BuiltinMethodKind.HPR_JSON_TYPE, VariableValueKind.Int, Ov([S, S], opt: 1)),
+            M(BuiltinMethodKind.HPR_JSON_COUNT, VariableValueKind.Int, Ov([S, S], opt: 1)),
+            M(BuiltinMethodKind.HPR_JSON_KEY, VariableValueKind.Str, Ov([S, S, I])),
+            M(BuiltinMethodKind.HPR_JSON_SET, VariableValueKind.Str, Ov([S, S, A])),
+            M(BuiltinMethodKind.HPR_JSON_PUT, VariableValueKind.Str, Ov([S, S, S])),
+            M(BuiltinMethodKind.HPR_JSON_REMOVE, VariableValueKind.Str, Ov([S, S])),
+            M(BuiltinMethodKind.HPR_BASE64, VariableValueKind.Str, Ov([S, S], opt: 1)),
+            M(BuiltinMethodKind.HPR_UNBASE64, VariableValueKind.Str, Ov([S])),
+            M(BuiltinMethodKind.HPR_URLENCODE, VariableValueKind.Str, Ov([S])),
+            M(BuiltinMethodKind.HPR_URLDECODE, VariableValueKind.Str, Ov([S])),
+            M(BuiltinMethodKind.HPR_HASH, VariableValueKind.Str, Ov([S, S, S], opt: 1)),
+            M(BuiltinMethodKind.HPR_HMAC, VariableValueKind.Str, Ov([S, S, S, S], opt: 1)),
         ];
     }
 

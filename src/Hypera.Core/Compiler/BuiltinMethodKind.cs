@@ -349,6 +349,21 @@ public enum BuiltinMethodKind : ushort
     HPR_AUDIO_STATE = 309,
     HPR_ARGCOUNT = 310,
 
+    HPR_JSON_GET = 319,
+    HPR_JSON_GETS = 320,
+    HPR_JSON_TYPE = 321,
+    HPR_JSON_COUNT = 322,
+    HPR_JSON_KEY = 323,
+    HPR_JSON_SET = 324,
+    HPR_JSON_PUT = 325,
+    HPR_JSON_REMOVE = 326,
+    HPR_BASE64 = 327,
+    HPR_UNBASE64 = 328,
+    HPR_URLENCODE = 329,
+    HPR_URLDECODE = 330,
+    HPR_HASH = 331,
+    HPR_HMAC = 332,
+
     // Internal compiler helpers (1000+)
     ResolveKeywordIndex = 1000,
     RepeatString = 1001,

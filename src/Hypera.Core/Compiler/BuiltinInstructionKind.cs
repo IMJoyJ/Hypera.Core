@@ -325,4 +325,5 @@ public enum BuiltinInstructionKind : ushort
 
     HPR_CALL_BASE = 314,
     HPR_CALL_BASE_AS = 315,
+
 }

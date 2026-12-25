@@ -248,6 +248,11 @@ internal static partial class VmBuiltinExecutor
             case BuiltinMethodKind.GETMETHS:
                 return EvalGetMethStr(engine, frame, w);
 
+            case BuiltinMethodKind.HPR_JSON_GETS:
+            case BuiltinMethodKind.HPR_JSON_KEY:
+            case >= BuiltinMethodKind.HPR_JSON_SET and <= BuiltinMethodKind.HPR_HMAC:
+                return EvalTextStr(engine, kind, w);
+
             default:
                 return string.Empty;
         }
