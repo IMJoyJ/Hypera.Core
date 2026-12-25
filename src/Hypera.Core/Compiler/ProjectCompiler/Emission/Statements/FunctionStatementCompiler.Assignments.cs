@@ -235,6 +235,7 @@ public sealed partial class ErbProjectCompiler
                     return;
                 }
 
+                SkipTrailingCommaOfErrorLineGame(lhsStream);
                 if (!lhsStream.IsAtEnd)
                 {
                     _diagnostics.ReportError(

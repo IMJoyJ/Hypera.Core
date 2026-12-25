@@ -203,6 +203,42 @@ public sealed class StatementCompilerCompatibilityTests
     }
 
     [Fact]
+    public void CompatiErrorLine_RunsATrailingCommaAndTrapsAStrayLoopExitOnlyWhenReached()
+    {
+        string erb = """
+            @MAIN
+            A:9 = 0
+            SIF A:9 == 0,
+                A:0 = 5
+            SIF A:9 == 1,
+                A:0 = 6
+            IF A:9 == 0,
+                A:1 = 7
+            ENDIF
+            LOCALS:2 ,= kept
+            STR:0 '= LOCALS:2
+            IF A:9 == 1
+                BREAK
+                CONTINUE
+            ENDIF
+            """;
+
+        Assert.Throws<EmueraCompileException>(() => CompilerTestHarness.CompileSingleErb(erb, options: CompilerOptions.Default));
+
+        CompilerOptions errorLineGame = CompilerOptions.Default with { CompatiErrorLine = true };
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, options: errorLineGame);
+        Assert.Equal(5L, run.GetInt("A", 0));
+        Assert.Equal(7L, run.GetInt("A", 1));
+        Assert.Equal("kept", run.GetStr("STR", 0));
+
+        foreach (string stray in new[] { "BREAK", "CONTINUE" })
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                CompilerTestHarness.CompileAndRun("@MAIN\n" + stray + "\n", options: errorLineGame));
+        }
+    }
+
+    [Fact]
     public void H01_CompatiErrorLine_DeadBrokenLinesRunClean_AndLiveBrokenLinesThrowAtRuntime()
     {
         string erb = """

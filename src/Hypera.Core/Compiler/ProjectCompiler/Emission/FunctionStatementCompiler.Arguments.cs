@@ -9,6 +9,14 @@ public sealed partial class ErbProjectCompiler
 {
     private sealed partial class FunctionStatementCompiler
     {
+        private void SkipTrailingCommaOfErrorLineGame(TokenStream ts)
+        {
+            if (_options.CompatiErrorLine && ts.Current.Kind == ErbTokenKind.Comma && ts.Peek(1).Kind == ErbTokenKind.EndOfLine)
+            {
+                ts.Advance();
+            }
+        }
+
         private ExprNode ParseSingleIntArg(string instrName, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan fallbackSpan)
         {
             if (argSpan.IsEmpty)
@@ -19,6 +27,7 @@ public sealed partial class ErbProjectCompiler
 
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, fallbackSpan);
             ExprNode expr = _exprParser.ParseIntExpression(ts, _fn, _fn.FilePath, _diagnostics);
+            SkipTrailingCommaOfErrorLineGame(ts);
             if (!ts.IsAtEnd)
             {
                 string tok = ts.Current.Text ?? ts.Current.Kind.ToString();
@@ -38,6 +47,7 @@ public sealed partial class ErbProjectCompiler
 
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, fallbackSpan);
             ExprNode expr = _exprParser.ParseConditionExpression(ts, _fn, _fn.FilePath, _diagnostics);
+            SkipTrailingCommaOfErrorLineGame(ts);
             if (!ts.IsAtEnd)
             {
                 string tok = ts.Current.Text ?? ts.Current.Kind.ToString();
