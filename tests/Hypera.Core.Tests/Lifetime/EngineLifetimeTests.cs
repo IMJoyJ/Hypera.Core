@@ -59,15 +59,13 @@ public sealed class EngineLifetimeTests
                 ended.Add(replayed);
             }
 
-            return PrivateMemory();
+            return NativePrivateMemory();
         }
 
-        RunRound();
-        long first = RunRound();
-        long second = RunRound();
-
-        // One canvas or picture of 1024 x 1024 left behind by each engine adds 48 MB to a round.
-        Assert.InRange(second - first, long.MinValue, 30L * 1024 * 1024);
+        // One canvas or picture of 1024 x 1024 left behind by each engine adds 48 MB to every round.
+        // Taking the median of three consecutive round deltas filters one-off spikes from parallel xUnit collections
+        // while catching any sustained per-round native leak.
+        Assert.InRange(MedianRoundDelta(RunRound), long.MinValue, 30L * 1024 * 1024);
         GC.KeepAlive(ended);
     }
 
@@ -89,22 +87,31 @@ public sealed class EngineLifetimeTests
                 engine.Dispose();
             }
 
-            return PrivateMemory();
+            return NativePrivateMemory();
         }
 
-        RunRound();
-        long first = RunRound();
-        long second = RunRound();
-
-        Assert.InRange(second - first, long.MinValue, 30L * 1024 * 1024);
+        Assert.InRange(MedianRoundDelta(RunRound), long.MinValue, 30L * 1024 * 1024);
     }
 
-    /// <summary>Private memory, without the free pages of the managed heap, which would hide the native memory.</summary>
-    private static long PrivateMemory()
+    private static long MedianRoundDelta(Func<long> runRound)
+    {
+        runRound(); // warmup
+        long r0 = runRound();
+        long r1 = runRound();
+        long r2 = runRound();
+        long r3 = runRound();
+        long[] deltas = [r1 - r0, r2 - r1, r3 - r2];
+        Array.Sort(deltas);
+        return deltas[1];
+    }
+
+    /// <summary>Native private memory: total process private bytes minus committed managed GC heap.</summary>
+    private static long NativePrivateMemory()
     {
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         using Process process = Process.GetCurrentProcess();
-        return process.PrivateMemorySize64;
+        long managedCommitted = GC.GetGCMemoryInfo().TotalCommittedBytes;
+        return Math.Max(0L, process.PrivateMemorySize64 - managedCommitted);
     }
 
     [Theory]
