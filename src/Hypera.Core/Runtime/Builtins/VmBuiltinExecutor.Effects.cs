@@ -63,6 +63,11 @@ internal static partial class VmBuiltinExecutor
 
                 break;
             }
+
+            case BuiltinInstructionKind.HPR_AUDIO_PLAY:
+                engine.Audio.PlaySoundEffect(
+                    (int)Ranged(name, w, 0, 1, IAudioBackend.SoundEffectChannelCount) - 1, TextLibrary.TryFromBase64(w.GetStr(1), out byte[] sound) ? sound : []);
+                break;
         }
     }
 

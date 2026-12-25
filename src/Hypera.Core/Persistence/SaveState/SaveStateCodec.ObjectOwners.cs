@@ -8,14 +8,8 @@ public static partial class SaveStateCodec
 {
     private const string ObjectOwnersTag = "OWNR";
 
-    private static void WriteObjectOwners(PayloadWriter writer, ObjectOwnerSaveState[] owners)
+    private static byte[] WriteObjectOwners(ObjectOwnerSaveState[] owners)
     {
-        if (owners.Length == 0)
-        {
-            SectionArea.WriteEmpty(writer);
-            return;
-        }
-
         using var section = new PayloadWriter();
         section.Write(owners.Length);
         foreach (ObjectOwnerSaveState entry in owners)
@@ -27,7 +21,7 @@ public static partial class SaveStateCodec
             section.Write(entry.CanvasNumber);
         }
 
-        SectionArea.WriteRequired(writer, ObjectOwnersTag, 1, section.Written);
+        return section.Written.ToArray();
     }
 
     private static ObjectOwnerSaveState[] ReadObjectOwners(PayloadReader reader, SaveStateReadOptions opts)

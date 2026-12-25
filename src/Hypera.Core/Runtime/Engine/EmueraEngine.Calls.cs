@@ -184,7 +184,7 @@ public sealed partial class EmueraEngine
         _eventStack.Clear();
         PendingInputRequest = null;
         _pendingScriptInputMeta = null;
-        if (Status == EngineStepStatus.WaitingInput)
+        if (Status is EngineStepStatus.WaitingInput or EngineStepStatus.WaitingAsync)
         {
             Status = EngineStepStatus.Running;
         }
@@ -197,6 +197,7 @@ public sealed partial class EmueraEngine
         RefuseFlowChangeInEvaluation();
         RestartRequested = restartRequested;
         UnwindAllFramesForBegin();
+        ForgetTasks();
         Status = EngineStepStatus.Completed;
     }
 
@@ -302,7 +303,7 @@ public sealed partial class EmueraEngine
         int fnId = insn.Immediate;
         if ((uint)fnId >= (uint)Module.Functions.Length)
         {
-            HandleMissingCallTarget(caller, caller.Owner, $"#<invalid:{fnId}>", isTry);
+            HandleMissingCallTarget(caller, $"#<invalid:{fnId}>", isTry);
             return;
         }
 
@@ -386,6 +387,10 @@ public sealed partial class EmueraEngine
 
         HandleMissingCallTarget(caller, asker, targetName, isTry);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void HandleMissingCallTarget(CallFrame caller, string targetName, bool isTry) =>
+        HandleMissingCallTarget(caller, caller.Owner, targetName, isTry);
 
     private void HandleMissingCallTarget(CallFrame caller, Plugins.PluginUnit? asker, string targetName, bool isTry)
     {

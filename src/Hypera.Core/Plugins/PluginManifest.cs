@@ -24,7 +24,7 @@ public sealed record PluginWrap(string Target, string Handler)
 }
 
 /// <summary>A validated <c>plugin.json</c>.</summary>
-public sealed record PluginManifest
+public sealed partial record PluginManifest
 {
     public const string FileName = "plugin.json";
 
@@ -112,12 +112,12 @@ public sealed record PluginManifest
         || (name.Length == 4 && (name.StartsWith("com", StringComparison.Ordinal) || name.StartsWith("lpt", StringComparison.Ordinal))
             && char.IsAsciiDigit(name[3]));
 
-    private sealed class Reader(string? path)
+    private sealed partial class Reader(string? path)
     {
         public ImmutableArray<Diagnostic>.Builder Problems { get; } = ImmutableArray.CreateBuilder<Diagnostic>();
 
         private static readonly System.Version Since61 = new(6, 1);
-        private static readonly string[] FieldsSince61 = ["wraps", "requires", "after", "replaces", "state"];
+        private static readonly string[] FieldsSince61 = ["wraps", "requires", "after", "replaces", "state", "capabilities", "config"];
 
         private ManifestPositions _positions = ManifestPositions.Unknown;
 
@@ -177,7 +177,7 @@ public sealed record PluginManifest
                 root,
                 string.Empty,
                 "schema", "id", "version", "name", "author", "engine", "priority", "instructions", "wraps",
-                "requires", "after", "replaces", "state");
+                "requires", "after", "replaces", "state", "capabilities", "config");
 
             if (Require(fields, "schema") is { } schema
                 && (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int number) || number != 1))
@@ -217,6 +217,8 @@ public sealed record PluginManifest
             ImmutableArray<string> after = ReadAfter(fields, id);
             ImmutableArray<PluginReplacement> replaces = ReadReplaces(fields, id);
             string? state = PluginId(fields, "state", required: false);
+            ImmutableArray<PluginConfigField> config = ReadConfig(fields);
+            PluginNeeds needs = ReadNeeds(fields, config);
             foreach (PluginReplacement both in replaces.Where(r => requires.Any(n => n.Id == r.Id)))
             {
                 Error("HPX1023", "Field '{0}': '{1}' is also in 'requires'. A plugin cannot need the plugin that it replaces.", "replaces." + both.Id, both.Id);
@@ -260,6 +262,8 @@ public sealed record PluginManifest
                 After = after,
                 Replaces = replaces,
                 State = state!,
+                Config = config,
+                Needs = needs,
                 Positions = _positions,
             };
         }
@@ -481,18 +485,7 @@ public sealed record PluginManifest
                 Dictionary<string, JsonElement> own = Fields(element, field + ".", "target", "handler", "optional");
                 string? target = String(own, "target", field + ".target", required: true, MaxNameLength);
                 string? handler = String(own, "handler", field + ".handler", required: true, MaxNameLength);
-                bool optional = false;
-                if (own.TryGetValue("optional", out JsonElement flag))
-                {
-                    if (flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                    {
-                        optional = flag.GetBoolean();
-                    }
-                    else
-                    {
-                        TypeError(field + ".optional", "Boolean", "true or false");
-                    }
-                }
+                bool optional = Flag(own, "optional", field + ".optional");
 
                 if (target is not null && !IsWrapTarget(target))
                 {
@@ -522,7 +515,7 @@ public sealed record PluginManifest
             string? name = String(fields, "name", field + ".name", required: true, MaxNameLength);
             if (name is not null && !IsIdentifier(name))
             {
-                Error("HPX1011", "Field '{0}': '{1}' is not a valid instruction name.", field + ".name", name);
+                Error("HPX1011", "Field '{0}': '{1}' is not a valid name.", field + ".name", name);
             }
             else if (name is not null && name.StartsWith("HPR_", StringComparison.OrdinalIgnoreCase))
             {

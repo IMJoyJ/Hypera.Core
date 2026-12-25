@@ -573,6 +573,7 @@ public static class ReplayCodec
             case ReplayEventKind.WebSocketFrame:
             case ReplayEventKind.AsyncWaitTimedOut:
             case ReplayEventKind.RequestSent:
+            case ReplayEventKind.PluginConfig:
                 writer.Write(ev.Int32Aux0);
                 writer.Write(ev.Flags);
                 writer.Write(ev.Int64Value);
@@ -684,6 +685,7 @@ public static class ReplayCodec
             case ReplayEventKind.WebSocketFrame:
             case ReplayEventKind.AsyncWaitTimedOut:
             case ReplayEventKind.RequestSent:
+            case ReplayEventKind.PluginConfig:
             {
                 int handle = reader.ReadInt32();
                 byte status = reader.ReadByte();

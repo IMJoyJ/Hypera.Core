@@ -398,7 +398,9 @@ public sealed partial class VirtualConsoleBuffer
         uint TextOutlineRgba = 0u,
         int TextOutlineWidth = 0,
         uint TextBackgroundRgba = 0u,
-        HtmlEffectSpan[]? PendingEffects = null);
+        HtmlEffectSpan[]? PendingEffects = null,
+        long StreamLineId = 0,
+        HtmlEffectSpan[]? StreamEffects = null);
 
     internal ConsoleBufferUndoSnapshot CaptureUndoSnapshot() =>
         new(
@@ -432,7 +434,9 @@ public sealed partial class VirtualConsoleBuffer
             TextOutlineRgba: TextOutlineRgba,
             TextOutlineWidth: TextOutlineWidth,
             TextBackgroundRgba: TextBackgroundRgba,
-            PendingEffects: [.. _pendingEffects]);
+            PendingEffects: [.. _pendingEffects],
+            StreamLineId: HasStreamLine ? _streamLineId : 0,
+            StreamEffects: HasStreamLine ? _streamEffects : []);
 
     internal void RestoreUndoSnapshot(ConsoleBufferUndoSnapshot snapshot)
     {
@@ -479,6 +483,8 @@ public sealed partial class VirtualConsoleBuffer
         TextOutlineRgba = snapshot.TextOutlineRgba;
         TextOutlineWidth = snapshot.TextOutlineWidth;
         TextBackgroundRgba = snapshot.TextBackgroundRgba;
+        _streamLineId = snapshot.StreamLineId;
+        _streamEffects = snapshot.StreamEffects ?? [];
 
         InvalidatePendingCache();
     }

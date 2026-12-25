@@ -89,13 +89,20 @@ public static class MinimalReproExporter
             Summary = "Minimal repro start",
         });
 
-        var events = new List<ReplayEvent>(1);
+        var events = new List<ReplayEvent>(2);
+        if (!engine.ConfigInUse.IsEmpty)
+        {
+            events.Add(ReplayEvent.PluginConfig(engine.ConfigInUse));
+        }
+
+        int inputCount = 0;
         if (includeLastAcceptedInput &&
             engine.Status == EngineStepStatus.WaitingInput &&
             engine.LastAcceptedInputRequest is { } lastReq &&
             engine.LastAcceptedInput is { } lastResp)
         {
             events.Add(ReplayEvent.FromInput(lastReq.Kind, lastResp));
+            inputCount++;
         }
 
         ReplayFaultSummary? effectiveFault = faultSummary
@@ -114,6 +121,7 @@ public static class MinimalReproExporter
             PackageFingerprint = packageFingerprint,
             Plugins = PluginStamp.Of(engine.Module),
             Environment = engine.HostEnvironment,
+            PluginLimits = engine.LimitsOfPlugins,
             InitialRandomSeed = engine.InitialRandomSeed,
             UseNewRandom = engine.Module.CompilerOptions.UseNewRandom,
             StartsFromSnapshot = true,
@@ -122,7 +130,7 @@ public static class MinimalReproExporter
             CompilerOptions = ReplayCompilerSnapshot.FromOptions(engine.Module.CompilerOptions, engine.Options),
             RecordedAtUtc = DateTimeOffset.UtcNow,
             EventCount = events.Count,
-            InputEventCount = events.Count,
+            InputEventCount = inputCount,
             KeyframeCount = 0,
             FinalStateDigest = null,
             Summary = !string.IsNullOrWhiteSpace(summary)

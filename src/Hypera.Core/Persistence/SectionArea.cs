@@ -13,17 +13,26 @@ internal static class SectionArea
 
     public static void WriteEmpty(BinaryWriter writer) => writer.Write(0u);
 
-    public static void WriteEmpty(PayloadWriter writer) => writer.Write(0u);
-
-    /// <summary>Writes an area of one required section.</summary>
-    public static void WriteRequired(PayloadWriter writer, string tag, ushort version, ReadOnlySpan<byte> payload)
+    public static void Write(PayloadWriter writer, params ReadOnlySpan<(string Tag, bool IsRequired, byte[]? Payload)> sections)
     {
-        writer.Write(1u);
-        writer.Write(Encoding.ASCII.GetBytes(tag));
-        writer.Write(Required);
-        writer.Write(version);
-        writer.Write((ulong)payload.Length);
-        writer.Write(payload);
+        uint count = 0;
+        foreach ((_, _, byte[]? payload) in sections)
+        {
+            count += payload is null ? 0u : 1u;
+        }
+
+        writer.Write(count);
+        foreach ((string tag, bool isRequired, byte[]? payload) in sections)
+        {
+            if (payload is not null)
+            {
+                writer.Write(Encoding.ASCII.GetBytes(tag));
+                writer.Write(isRequired ? Required : (ushort)0);
+                writer.Write((ushort)1);
+                writer.Write((ulong)payload.Length);
+                writer.Write(payload);
+            }
+        }
     }
 
     /// <summary>Reads past the area.</summary>

@@ -14,13 +14,29 @@ internal sealed record FeatureTable(
     FrozenDictionary<OpCode, string> OpCodes)
 {
     public static FeatureTable Current { get; } = new(
-        new Dictionary<BuiltinInstructionKind, string>
-        {
-            [BuiltinInstructionKind.HPR_CALL_BASE] = BytecodeFeatures.PluginWraps,
-            [BuiltinInstructionKind.HPR_CALL_BASE_AS] = BytecodeFeatures.PluginWraps,
-        }.ToFrozenDictionary(),
-        FrozenDictionary<BuiltinMethodKind, string>.Empty,
+        Range(BuiltinInstructionKind.HPR_CALL_BASE, BuiltinInstructionKind.HPR_CALL_BASE_AS, BytecodeFeatures.PluginWraps)
+            .Concat(Range(BuiltinInstructionKind.HPR_TASK_WAIT, BuiltinInstructionKind.HPR_STORE_LIST, BytecodeFeatures.PluginTasks))
+            .Concat(Range(BuiltinInstructionKind.HPR_PRINT_STREAM, BuiltinInstructionKind.HPR_PRINT_STREAM_END, BytecodeFeatures.PrintStream))
+            .Append(new(BuiltinInstructionKind.HPR_AUDIO_PLAY, BytecodeFeatures.AudioData))
+            .ToFrozenDictionary(),
+        Range(BuiltinMethodKind.HPR_CFG_GET, BuiltinMethodKind.HPR_CFG_GETS, BytecodeFeatures.PluginConfig)
+            .Concat(Range(BuiltinMethodKind.HPR_HTTP, BuiltinMethodKind.HPR_TASK_ERROR, BytecodeFeatures.PluginTasks))
+            .Concat(Range(BuiltinMethodKind.HPR_JSON_GET, BuiltinMethodKind.HPR_HMAC, BytecodeFeatures.TextLibrary))
+            .ToFrozenDictionary(),
         new Dictionary<OpCode, string> { [OpCode.CallBase] = BytecodeFeatures.PluginWraps }.ToFrozenDictionary());
+
+    private static readonly FrozenSet<string> PluginOnly =
+        new[] { BytecodeFeatures.PluginWraps, BytecodeFeatures.PluginTasks, BytecodeFeatures.PluginConfig }.ToFrozenSet(StringComparer.Ordinal);
+
+    public bool IsPluginOnly(BuiltinInstructionKind kind) => Instructions.TryGetValue(kind, out string? feature) && PluginOnly.Contains(feature);
+
+    public bool IsPluginOnly(BuiltinMethodKind kind) => Methods.TryGetValue(kind, out string? feature) && PluginOnly.Contains(feature);
+
+    private static IEnumerable<KeyValuePair<TKind, string>> Range<TKind>(TKind first, TKind last, string feature)
+        where TKind : struct, Enum =>
+        Enum.GetValues<TKind>()
+            .Where(kind => Comparer<TKind>.Default.Compare(kind, first) >= 0 && Comparer<TKind>.Default.Compare(kind, last) <= 0)
+            .Select(kind => KeyValuePair.Create(kind, feature));
 
     public ImmutableArray<string> Derive(ImmutableArray<Instruction> code)
     {

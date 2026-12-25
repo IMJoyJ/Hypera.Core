@@ -45,7 +45,9 @@ public sealed class FrozenDefaultsTests
 
     [Fact]
     public void EveryPresentMethodCountsAsKnownToPublishedGames() =>
-        Assert.DoesNotContain(Enum.GetValues<BuiltinMethodKind>(), BuiltinMethodBaseline.IsNewer);
+        Assert.Equal(
+            Enum.GetValues<BuiltinMethodKind>().Where(static kind => kind is > BuiltinMethodKind.HPR_ARGCOUNT and < BuiltinMethodKind.ResolveKeywordIndex),
+            Enum.GetValues<BuiltinMethodKind>().Where(BuiltinMethodBaseline.IsNewer));
 
     private static IEnumerable<string> Current()
     {

@@ -28,10 +28,10 @@ public sealed partial class EmueraEngine
     public long InitialRandomSeed => FastVariables?.InitialRandomSeed ?? 0L;
 
     /// <summary>Most recently accepted user/system <see cref="InputRequest"/>, retained for crash repro export.</summary>
-    public InputRequest? LastAcceptedInputRequest { get; private set; }
+    public InputRequest? LastAcceptedInputRequest => _services.LastInput?.Request;
 
     /// <summary>Most recently accepted user/system <see cref="InputResponse"/>, retained for crash repro export.</summary>
-    public InputResponse? LastAcceptedInput { get; private set; }
+    public InputResponse? LastAcceptedInput => _services.LastInput?.Response;
 
     /// <summary>True when the engine has not yet executed any call frame, input generation, or system flow phase.</summary>
     public bool IsAtCleanInitialState =>

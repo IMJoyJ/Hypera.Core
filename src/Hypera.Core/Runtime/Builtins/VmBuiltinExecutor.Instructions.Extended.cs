@@ -302,8 +302,23 @@ internal static partial class VmBuiltinExecutor
             case BuiltinInstructionKind.HPR_TEXT_BGCOLOR:
             case BuiltinInstructionKind.HPR_LAYER_TRANSFORM:
             case BuiltinInstructionKind.HPR_AUDIO_FADE:
+            case BuiltinInstructionKind.HPR_AUDIO_PLAY:
                 ExecuteEffectInstruction(engine, kind, w);
                 return null;
+
+            case BuiltinInstructionKind.HPR_PRINT_STREAM or BuiltinInstructionKind.HPR_PRINT_STREAM_END when engine.IsSkipDisplay:
+                return null;
+
+            case BuiltinInstructionKind.HPR_PRINT_STREAM:
+                engine.PrintStream(w.GetStr(0));
+                return null;
+
+            case BuiltinInstructionKind.HPR_PRINT_STREAM_END:
+                engine.ConsoleBuffer.EndStream();
+                return null;
+
+            case >= BuiltinInstructionKind.HPR_TASK_WAIT and <= BuiltinInstructionKind.HPR_STORE_LIST:
+                return ExecuteTaskInstruction(engine, kind, w, vars);
 
             default:
                 return null;

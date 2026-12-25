@@ -41,6 +41,44 @@ public sealed class AudioMixerTests
         }
     }
 
+    [Theory]
+    [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46, 1, 2 }, AudioContainerFormat.Wav)]
+    [InlineData(new byte[] { 0x4F, 0x67, 0x67, 0x53, 0 }, AudioContainerFormat.Ogg)]
+    [InlineData(new byte[] { 0x66, 0x4C, 0x61, 0x43 }, AudioContainerFormat.Flac)]
+    [InlineData(new byte[] { 0x49, 0x44, 0x33, 4 }, AudioContainerFormat.Mp3)]
+    [InlineData(new byte[] { 0xFF, 0xFB, 0x90 }, AudioContainerFormat.Mp3)]
+    [InlineData(new byte[] { 0xFF, 0xF3, 0x40 }, AudioContainerFormat.Mp3)]
+    [InlineData(new byte[] { 0xFF, 0xF1, 0x50 }, AudioContainerFormat.M4a)]
+    [InlineData(new byte[] { 0xFF, 0xF9, 0x50 }, AudioContainerFormat.M4a)]
+    [InlineData(new byte[] { 0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4D }, AudioContainerFormat.M4a)]
+    [InlineData(new byte[] { 0x7B, 0x22 }, AudioContainerFormat.Unknown)]
+    [InlineData(new byte[] { 0xFF }, AudioContainerFormat.Unknown)]
+    [InlineData(new byte[0], AudioContainerFormat.Unknown)]
+    public void TheBeginningOfAFile_TellsItsFormat(byte[] data, AudioContainerFormat expected) =>
+        Assert.Equal(expected, NullAudioBackend.DetectFormatFromData(data));
+
+    [Fact]
+    public void SoundData_PlaysOnceOnItsChannel_AndDataThatIsNoSoundStaysSilent()
+    {
+        using var mixer = new CrossPlatformAudioMixer();
+        var failures = new List<string>();
+        mixer.SoundLoadFailed += (_, failure) => failures.Add(failure.VirtualPath + " " + failure.Reason);
+        float[] buffer = new float[4];
+
+        mixer.PlaySoundEffect(3, WavPcmDecoder.EncodeStereoPcm16Wav([0.5f, 0.5f, 0.5f, 0.5f], 48_000), volume: 50);
+        Assert.Equal(new AudioChannelSnapshot(true, null, 50, false), mixer.GetSoundEffectChannel(3));
+        mixer.RenderInterleavedStereoF32(buffer);
+        Assert.InRange(buffer[0], 0.2f, 0.3f);
+        mixer.RenderInterleavedStereoF32(buffer);
+        Assert.False(mixer.GetSoundEffectChannel(3).IsPlaying);
+        Assert.Empty(failures);
+
+        mixer.PlaySoundEffect(3, "{\"error\":1}"u8.ToArray());
+        Assert.False(mixer.GetSoundEffectChannel(3).IsPlaying);
+        Assert.StartsWith("(11 bytes) ", Assert.Single(failures), StringComparison.Ordinal);
+        Assert.Throws<ArgumentOutOfRangeException>(() => mixer.PlaySoundEffect(10, new byte[4]));
+    }
+
     [Fact]
     public void UnlockedVfsLoading_AllowsImmediateFileDeletionWhilePlaying()
     {

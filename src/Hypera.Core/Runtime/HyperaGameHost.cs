@@ -116,6 +116,10 @@ public sealed class HyperaGameLoadOptions
 
     public PluginPolicy? PluginPolicy { get; init; }
 
+    public PluginCapabilities? Capabilities { get; init; }
+
+    public PluginConfigValues? PluginConfig { get; init; }
+
     /// <summary>
     /// When the game is compiled from source, it may use what <see cref="Plugins"/> provide without declaring it.
     /// A name of the engine or of the game wins. Has no effect with <see cref="SharedPackage"/> or prebuilt bytecode.
@@ -870,6 +874,13 @@ public sealed class HyperaGameHost : IDisposable
         // 5. Populate CSV tables, VariableSize overrides, STR.CSV, _Replace.csv, Chara*.csv, ERD, VarExt, and #DIM initializers
         Report(progress, 96, "Applying game data tables...");
         engine.HostEnvironment = opts.HostEnvironment ?? HyperaEnvironment.Unknown;
+        engine.Capabilities = opts.Capabilities ?? PluginCapabilities.None;
+        if (engine.Capabilities.Network is not null)
+        {
+            engine.HostEnvironment = engine.HostEnvironment with { NetworkAllowed = true };
+        }
+
+        engine.PluginConfig = opts.PluginConfig ?? PluginConfigValues.Empty;
         engine.Language = opts.Language;
         engine.Binding = binding;
         engine.ConfigureConfigValues(config.RawValues);

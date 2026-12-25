@@ -98,6 +98,7 @@ public sealed partial class EmueraEngine
             Sprites = spriteSnap,
             Engine = engineSnap,
             ObjectOwners = CaptureObjectOwners(varSnap, spriteSnap),
+            Tasks = [.. Tasks.All.Values.Select(static t => t.Capture())],
         };
 
         return new EngineSaveState(metadata, payload);
@@ -151,6 +152,7 @@ public sealed partial class EmueraEngine
             List<CallFrame> frames;
             List<EventDispatchCursor> events;
             SuspendedSystemSnapshot? modalState = null;
+            System.Collections.Immutable.ImmutableSortedDictionary<long, Plugins.PluginTask> tasks;
             try
             {
                 payload = ResolveObjectOwners(state.RequirePayload(), state.Metadata.Plugins);
@@ -180,6 +182,7 @@ public sealed partial class EmueraEngine
                 characters = FastCharacters?.PrepareSaveStateRestore(payload.Characters);
                 preparedGraphics = Graphics.PrepareSaveStateRestore(payload.Graphics);
                 preparedSprites = Sprites.PrepareSaveStateRestore(payload.Sprites);
+                tasks = PrepareTasks(payload.Tasks, opts.KeepsTasksRunning);
 
                 failure = SaveStateRestoreFailureReason.InvalidState;
                 var targets = new SaveStateRefTargets(variables, characters);
@@ -233,6 +236,7 @@ public sealed partial class EmueraEngine
 
             ConsoleBuffer.RestoreSaveStateSnapshot(payload.Console);
             ApplyEngineRuntimeSaveState(payload.Engine, opts.RestoreAudio);
+            ReplaceTasks(tasks);
 
             NotifyRedrawFlush();
             EmitSnapshotInternal(DisplayFrameReason.RedrawFlush);
@@ -331,7 +335,7 @@ public sealed partial class EmueraEngine
     {
         AudioChannelSnapshot bgm = Audio.GetBgmChannel();
         return new EngineRuntimeSaveStateSnapshot(
-            Status: Status,
+            Status: StatusToKeep,
             PendingInputRequest: CloneInputRequest(PendingInputRequest),
             PendingScriptInputMeta: _pendingScriptInputMeta,
             CurrentCycleButtons: [.. _currentCycleButtons],

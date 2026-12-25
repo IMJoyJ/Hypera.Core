@@ -65,6 +65,8 @@ public sealed record SaveStateRestoreOptions
     /// When <see langword="true"/> (default), restores or stops BGM playback on <see cref="IAudioBackend"/>.
     /// </summary>
     public bool RestoreAudio { get; init; } = true;
+
+    internal bool KeepsTasksRunning { get; init; }
 }
 
 /// <summary>
@@ -181,6 +183,7 @@ internal sealed class EngineSaveStatePayload : IDisposable
     public required SpriteSaveStateSnapshot Sprites { get; init; }
     public required EngineRuntimeSaveStateSnapshot Engine { get; init; }
     public ObjectOwnerSaveState[] ObjectOwners { get; init; } = [];
+    public Plugins.PluginTaskSaveState[] Tasks { get; init; } = [];
 
     public void Dispose()
     {

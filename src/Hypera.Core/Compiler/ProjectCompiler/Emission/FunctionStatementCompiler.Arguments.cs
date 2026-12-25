@@ -163,6 +163,24 @@ public sealed partial class ErbProjectCompiler
             _emitter.EmitBuiltinInstruction(spec.Kind, args);
         }
 
+        private const int MaxListedArguments = 64;
+
+        private List<ExprNode?> ParseParameters(
+            BuiltinInstructionSpec spec, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
+        {
+            int required = spec.RequiredParameters.Length;
+            string parameters = spec.RequiredParameters + spec.OptionalParameters;
+            List<ExprNode?> args = ParseCommaExprList(
+                line, argSpan, argCol, lineSpan, required, spec.RepeatsLastParameter ? MaxListedArguments : parameters.Length,
+                i => parameters.Length > 0 && parameters[Math.Min(i, parameters.Length - 1)] == 'S' ? VariableValueKind.Str : VariableValueKind.Int);
+            if (args.Count >= required && args.Take(required).Contains(null))
+            {
+                _diagnostics.ReportError("ERA1599", $"Expected at least {required} argument(s).", lineSpan, _fn.FilePath, null, [required.ToString()], "diag.ERA1599.min");
+            }
+
+            return args;
+        }
+
         private void ValidateTimedInputArgs(BuiltinInstructionSpec spec, List<ExprNode?> args)
         {
             if (args.Count >= 4 && args[3] is not null && args[2] is null)

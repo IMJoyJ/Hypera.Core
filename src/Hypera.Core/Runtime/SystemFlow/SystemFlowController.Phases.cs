@@ -16,6 +16,7 @@ public sealed partial class SystemFlowController
     {
         StopCallTrain();
         _suspendedModalState = null;
+        _engine.ForgetTasks();
 
         if (_engine.TryPushNamedFunction("SYSTEM_TITLE"))
         {

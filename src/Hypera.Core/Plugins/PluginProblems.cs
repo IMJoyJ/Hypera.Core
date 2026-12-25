@@ -27,6 +27,14 @@ internal static class PluginProblems
 
     public static string Shorten(string text) => text.Length <= 64 ? text : text[..64];
 
+    public static string OneLine(string text) => string.Create(text.Length, text, static (line, from) =>
+    {
+        for (int i = 0; i < line.Length; i++)
+        {
+            line[i] = char.IsControl(from[i]) || from[i] is '\u2028' or '\u2029' ? ' ' : from[i];
+        }
+    });
+
     /// <summary>At most <see cref="MaxListed"/> problems, errors first, and one more that says how many are left out.</summary>
     public static ImmutableArray<Diagnostic> Limit(ImmutableArray<Diagnostic> problems, string location)
     {

@@ -12,6 +12,12 @@ namespace Hypera.Bytecode;
 internal static class BytecodeFeatures
 {
     public const string PluginWraps = "plugin-wraps";
+    public const string PluginTasks = "plugin-tasks";
+    public const string PluginConfig = "plugin-config";
+    public const string TextLibrary = "text-library";
+    public const string PrintStream = "print-stream";
+    public const string AudioData = "audio-data";
 
-    public static FrozenSet<string> Supported { get; } = new[] { PluginWraps }.ToFrozenSet(StringComparer.Ordinal);
+    public static FrozenSet<string> Supported { get; } =
+        new[] { PluginWraps, PluginTasks, PluginConfig, TextLibrary, PrintStream, AudioData }.ToFrozenSet(StringComparer.Ordinal);
 }

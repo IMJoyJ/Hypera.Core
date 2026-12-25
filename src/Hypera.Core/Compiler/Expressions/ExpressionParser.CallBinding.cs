@@ -313,6 +313,11 @@ public sealed partial class ExpressionParser
             return skiaBound!;
         }
 
+        if (!_symbols.External.IsPluginUnit && FeatureTable.Current.IsPluginOnly(spec.Kind))
+        {
+            ctx.Diagnostics.ReportError(PluginOnlyCode, $"{spec.Name} only works in the ERB files of a plugin.", callSpan, ctx.FilePath, null, [spec.Name]);
+        }
+
         string? lastMismatchReason = null;
         foreach (MethodOverloadSpec ov in spec.Overloads)
         {

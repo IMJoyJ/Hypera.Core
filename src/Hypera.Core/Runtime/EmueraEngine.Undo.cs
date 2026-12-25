@@ -46,6 +46,7 @@ public sealed partial class EmueraEngine
         public required string FlowInputDefaultStr { get; init; }
         public required string LastOutputLog { get; init; }
         public required AudioChannelSnapshot BgmChannel { get; init; }
+        public required System.Collections.Immutable.ImmutableSortedDictionary<long, Plugins.PluginTask> Tasks { get; init; }
 
         public void Dispose()
         {
@@ -206,6 +207,7 @@ public sealed partial class EmueraEngine
         FlowInputDefaultStr = checkpoint.FlowInputDefaultStr;
         LastOutputLog = checkpoint.LastOutputLog;
         RestoreBgmChannel(checkpoint.BgmChannel);
+        ReplaceTasks(checkpoint.Tasks);
 
         checkpoint.Dispose();
 
@@ -260,7 +262,7 @@ public sealed partial class EmueraEngine
             CallStack = savedFrames,
             EventStack = savedEvents,
             CurrentCycleButtons = [.. _currentCycleButtons],
-            Status = Status,
+            Status = StatusToKeep,
             PendingInputRequest = PendingInputRequest,
             PendingScriptInputMeta = _pendingScriptInputMeta,
             InputGeneration = _inputGeneration,
@@ -287,6 +289,7 @@ public sealed partial class EmueraEngine
             FlowInputDefaultStr = FlowInputDefaultStr,
             LastOutputLog = LastOutputLog,
             BgmChannel = Audio.GetBgmChannel(),
+            Tasks = Tasks.All,
         };
 
         _undoHistory.AddLast(checkpoint);

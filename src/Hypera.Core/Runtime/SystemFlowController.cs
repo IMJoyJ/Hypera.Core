@@ -196,6 +196,7 @@ public sealed partial class SystemFlowController
         _isCallTrainActive = false;
         _engine.IsSkipDisplay = false;
         _engine.UnwindAllFramesForBegin();
+        _engine.ForgetTasks();
 
         CurrentPhase = SystemPhaseKind.Shop;
         State = SystemFlowState.LoadDataAfterLoaded;

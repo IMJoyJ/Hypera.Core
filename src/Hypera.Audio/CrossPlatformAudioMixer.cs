@@ -79,6 +79,12 @@ public sealed class CrossPlatformAudioMixer : IAudioBackend, IAudioDeviceSink
         _engine.PlaySoundEffect(channelIndex, virtualPath, volume, loop);
     }
 
+    public void PlaySoundEffect(int channelIndex, ReadOnlyMemory<byte> audio, int volume = IAudioBackend.MaxVolume)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _engine.PlaySoundEffect(channelIndex, audio, volume);
+    }
+
     public void StopSoundEffect(int channelIndex)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

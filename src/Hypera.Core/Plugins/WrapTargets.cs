@@ -59,6 +59,7 @@ internal static class WrapTargets
             BuiltinInstructionKind.HPR_TEXT_BGCOLOR,
             BuiltinInstructionKind.HPR_LAYER_TRANSFORM,
             BuiltinInstructionKind.HPR_AUDIO_FADE,
+            BuiltinInstructionKind.HPR_AUDIO_PLAY,
         }.ToFrozenDictionary(static k => k, static k => k.ToString());
 
     private static readonly FrozenDictionary<BuiltinMethodKind, string> Methods =
@@ -305,6 +306,7 @@ internal static class WrapTargets
         yield return Window("HPR_TEXT_BGCOLOR", 0, Int, Int);
         yield return Window("HPR_LAYER_TRANSFORM", 0, Int, Int, Int, Int, Int, Int);
         yield return Window("HPR_AUDIO_FADE", 0, Int, Int, Int);
+        yield return Window("HPR_AUDIO_PLAY", 2, Int, Str);
 
         foreach (BuiltinMethodSpec method in BuiltinMethodCatalog.All.Where(static m => Methods.ContainsKey(m.Kind)))
         {
