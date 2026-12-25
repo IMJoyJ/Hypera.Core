@@ -31,7 +31,7 @@ internal sealed class CompileCacheSession
     private Recorder? _compiler;
     private string _manifestKey = "";
 
-    public CompileCacheSession(
+    private CompileCacheSession(
         ICompileCache cache,
         Guid engineBuild,
         IVirtualFileSystem files,
@@ -44,6 +44,22 @@ internal sealed class CompileCacheSession
         _limits = limits;
         _cancellation = cancellation;
         _data = new Recorder(files);
+    }
+
+    /// <summary>
+    /// Null when the host set no cache, or when this build of the engine cannot be told from another one.
+    /// </summary>
+    public static CompileCacheSession? Open(HyperaGameLoadOptions options, IVirtualFileSystem files, CancellationToken cancellation)
+    {
+        if (options.CompileCache is not { } cache)
+        {
+            return null;
+        }
+
+        Guid build = options.EngineBuild ?? typeof(CompileCacheSession).Assembly.ManifestModule.ModuleVersionId;
+        return build == Guid.Empty
+            ? null
+            : new CompileCacheSession(cache, build, files, options.BytecodeReadOptions ?? BytecodeReadOptions.Default, cancellation);
     }
 
     public IVirtualFileSystem DataFiles => _data;
@@ -176,7 +192,7 @@ internal sealed class CompileCacheSession
     {
         using var reader = new BinaryReader(
             new MemoryStream(payload.Array!, payload.Offset, payload.Count, writable: false), Encoding.UTF8);
-        var questions = new Question[reader.ReadInt32()];
+        var questions = new Question[ReadCount(reader)];
         for (int i = 0; i < questions.Length; i++)
         {
             questions[i] = new Question(
@@ -293,7 +309,7 @@ internal sealed class CompileCacheSession
 
     private static ImmutableArray<Diagnostic> ReadDiagnostics(BinaryReader reader)
     {
-        var diagnostics = new Diagnostic[reader.ReadInt32()];
+        var diagnostics = new Diagnostic[ReadCount(reader)];
         for (int i = 0; i < diagnostics.Length; i++)
         {
             string code = reader.ReadString();
@@ -304,7 +320,7 @@ internal sealed class CompileCacheSession
             string? filePath = ReadOptional(reader);
             string? rawLineText = ReadOptional(reader);
             string? messageKey = ReadOptional(reader);
-            var arguments = new string[reader.ReadInt32()];
+            var arguments = new string[ReadCount(reader)];
             for (int a = 0; a < arguments.Length; a++)
             {
                 arguments[a] = ReadOptional(reader)!;
@@ -315,6 +331,14 @@ internal sealed class CompileCacheSession
         }
 
         return ImmutableArray.Create(diagnostics);
+    }
+
+    private static int ReadCount(BinaryReader reader)
+    {
+        int count = reader.ReadInt32();
+        return count >= 0 && count <= reader.BaseStream.Length - reader.BaseStream.Position
+            ? count
+            : throw new InvalidDataException();
     }
 
     private static void WriteOptional(BinaryWriter writer, string? value)

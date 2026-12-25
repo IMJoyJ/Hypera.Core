@@ -174,7 +174,7 @@ public sealed class HyperaGameLoadOptions
     /// </summary>
     public ICompileCache? CompileCache { get; init; }
 
-    internal Guid EngineBuild { get; init; } = typeof(HyperaGameLoadOptions).Assembly.ManifestModule.ModuleVersionId;
+    internal Guid? EngineBuild { get; init; }
 
     /// <summary>
     /// When true, automatically calls <see cref="EmueraEngine.StartSystemFlow"/> (<c>BEGIN TITLE</c>) upon load.
@@ -667,9 +667,9 @@ public sealed class HyperaGameHost : IDisposable
         BytecodeCompatibilityException? fallback = null;
         bool loadedFromCache = false;
         ImmutableArray<Diagnostic> compilationDiagnostics = [];
-        CompileCacheSession? cache = opts.CompileCache is null || opts.SharedPackage is not null || preloadedModule is not null
+        CompileCacheSession? cache = opts.SharedPackage is not null || preloadedModule is not null
             ? null
-            : new CompileCacheSession(opts.CompileCache, opts.EngineBuild, vfs, opts.BytecodeReadOptions ?? BytecodeReadOptions.Default, ct);
+            : CompileCacheSession.Open(opts, vfs, ct);
 
         BytecodeModule CompileOrReadCache()
         {

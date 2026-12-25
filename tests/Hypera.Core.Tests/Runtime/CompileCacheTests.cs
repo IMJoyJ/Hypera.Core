@@ -57,7 +57,7 @@ public sealed class CompileCacheTests : IDisposable
             SaveDirectory = Path.Combine(_root, "saves-" + Guid.NewGuid().ToString("N")),
             CompilerOptionsOverride = options?.CompilerOptionsOverride,
             IsDebugMode = options?.IsDebugMode ?? false,
-            EngineBuild = options?.EngineBuild ?? new HyperaGameLoadOptions().EngineBuild,
+            EngineBuild = options?.EngineBuild,
         });
 
     private bool Hits(HyperaGameLoadOptions? options = null)
@@ -240,6 +240,7 @@ public sealed class CompileCacheTests : IDisposable
     [InlineData("empty", 0)]
     [InlineData("foreign", 0)]
     [InlineData("refused", 0)]
+    [InlineData("endless", 1)]
     public void AnEntryThatCannotBeUsed_IsCompiledAgain_AndReplaced(string damage, int which)
     {
         string fingerprint;
@@ -257,7 +258,8 @@ public sealed class CompileCacheTests : IDisposable
             "flip" => [.. bytes[..^40], (byte)(bytes[^40] ^ 1), .. bytes[^39..]],
             "empty" => [],
             "foreign" => _cache.Entries[_cache.Written[1]],
-            _ => Resealed(bytes),
+            "endless" => Resealed(bytes, 0, int.MaxValue),
+            _ => Resealed(bytes, 4, 0),
         };
 
         using (HyperaGameHost again = Load(_cache))
@@ -269,13 +271,23 @@ public sealed class CompileCacheTests : IDisposable
         Assert.True(Hits());
     }
 
-    private static byte[] Resealed(byte[] entry)
+    private static byte[] Resealed(byte[] entry, int offset, int value)
     {
         int start = 4 + 1 + 64;
         byte[] changed = [.. entry];
-        BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(start + 4), 0);
+        BinaryPrimitives.WriteInt32LittleEndian(changed.AsSpan(start + offset), value);
         SHA256.HashData(changed.AsSpan(start, changed.Length - start - 32)).CopyTo(changed.AsSpan(changed.Length - 32));
         return changed;
+    }
+
+    [Fact]
+    public void AnEngineBuildThatCannotBeTold_UsesNoCache()
+    {
+        var options = new HyperaGameLoadOptions { EngineBuild = Guid.Empty };
+
+        Assert.False(Hits(options));
+        Assert.False(Hits(options));
+        Assert.Empty(_cache.Entries);
     }
 
     [Theory]
