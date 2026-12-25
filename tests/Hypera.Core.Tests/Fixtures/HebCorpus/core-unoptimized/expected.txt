@@ -1,0 +1,31 @@
+sorted 2 11 21 sum 89 max 21
+HYPERA Hyp 6 2
+while 30 div -3 mod -2 shift 1099511627776 30
+do 27 1 yes
+high
+swapped 2 21 twice 42 default 4 9
+step one
+caught
+rand 407 25 10
+seeded 740917 719883
+times 40 power 2187 sqrt 14 limit 10 bit 1
+[**************......]
+   12345| 12345   | 0005 78
+done
+[Completed]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular 'sorted 2 11 21 sum 89 max 21']
+Left: [Text C0C0C0FF 00000000 Regular 'HYPERA Hyp 6 2']
+Left: [Text C0C0C0FF 00000000 Regular 'while 30 div -3 mod -2 shift 1099511627776 30']
+Left: [Text C0C0C0FF 00000000 Regular 'do 27 1 yes']
+Left: [Text C0C0C0FF 00000000 Regular 'high']
+Left: [Text C0C0C0FF 00000000 Regular 'swapped 2 21 twice 42 default 4 9']
+Left: [Text C0C0C0FF 00000000 Regular 'step one']
+Left: [Text C0C0C0FF 00000000 Regular 'caught']
+Left: [Text C0C0C0FF 00000000 Regular 'rand 407 25 10']
+Left: [Text C0C0C0FF 00000000 Regular 'seeded 740917 719883']
+Left: [Text C0C0C0FF 00000000 Regular 'times 40 power 2187 sqrt 14 limit 10 bit 1']
+Left: [Text C0C0C0FF 00000000 Regular '[**************......]']
+Left: [Text C0C0C0FF 00000000 Regular '   12345| 12345   | 0005 78']
+Left: [Text C0C0C0FF 00000000 Regular 'done']

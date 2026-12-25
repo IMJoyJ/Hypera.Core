@@ -1,0 +1,17 @@
+17 then 17 5105
+6
+50 1 1 1
+3 -1
+zero
+one
+5
+[Completed]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular '17 then 17 5105']
+Left: [Text C0C0C0FF 00000000 Regular '6']
+Left: [Text C0C0C0FF 00000000 Regular '50 1 1 1']
+Left: [Text C0C0C0FF 00000000 Regular '3 -1']
+Left: [Text C0C0C0FF 00000000 Regular 'zero']
+Left: [Text C0C0C0FF 00000000 Regular 'one']
+Left: [Text C0C0C0FF 00000000 Regular '5']

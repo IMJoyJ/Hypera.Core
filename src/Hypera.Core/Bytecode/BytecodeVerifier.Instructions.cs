@@ -5,7 +5,7 @@ namespace Hypera.Bytecode;
 
 public static partial class BytecodeVerifier
 {
-    private const ushort KnownPrintModifierMask = 0x3FFF; // PrintModifierFlags bits 0..13
+    internal const ushort KnownPrintModifierMask = 0x3FFF; // PrintModifierFlags bits 0..13
     private const ushort KnownCharaAuxMask = 0x001F;      // rankBits(0..1) | implicitChara(2..4)
     private const ushort KnownAddStoreAuxMask = 0x000F;   // origin(0..1) | isPrefix(2) | discardDst(3)
 

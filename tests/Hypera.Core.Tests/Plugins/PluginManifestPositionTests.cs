@@ -48,6 +48,21 @@ public sealed class PluginManifestPositionTests : IDisposable
         Assert.Equal((4, 12), (problem.Span.StartLine, problem.Span.StartColumn));
     }
 
+    [Theory]
+    [InlineData("\"returns\":\"FLOAT\",\"params\":[]")]
+    [InlineData("\"params\":[\"FLOAT x\"]")]
+    public void APluginForANewerInterface_IsReportedAsThatAndNotByItsNewFields(string members)
+    {
+        string manifest = PluginTestDirectory.Manifest(
+            "a.b", engine: "7.0", instructions: "{\"name\":\"GO\",\"handler\":\"A\"," + members + "}");
+
+        Assert.False(PluginManifest.TryParse(System.Text.Encoding.UTF8.GetBytes(manifest), "p", out _, out var problems));
+
+        Diagnostic problem = Assert.Single(problems);
+        Assert.Equal(("HPX1201", DiagnosticSeverity.Error), (problem.Code, problem.Severity));
+        Assert.Contains("7.0", problem.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void LongUnknownFieldWithManyItems_CostsMemoryInProportionToTheFile()
     {

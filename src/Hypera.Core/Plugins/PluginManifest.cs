@@ -167,6 +167,17 @@ public sealed record PluginManifest
             }
 
             ImmutableArray<PluginInstruction> instructions = ReadInstructions(fields);
+            if (Problems.HasErrors()
+                && engineText is not null
+                && PluginVersion.TryParseNumbers(engineText, engine)
+                && new System.Version(engine[0], engine[1]) is var needed
+                && needed > System.Version.Parse(PluginInterface.Version))
+            {
+                Problems.Clear();
+                Add("engine", PluginProblems.Error(
+                    "HPX1201", path, "Plugin '{0}' needs plugin interface {1}; this engine offers {2}.", id ?? path ?? string.Empty, needed.ToString(), PluginInterface.Version));
+            }
+
             if (Problems.HasErrors())
             {
                 return null;

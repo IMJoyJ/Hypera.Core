@@ -1,0 +1,27 @@
+3 xyz 9 4 n memo
+0 1 1 1 0 0 abcabd
+0 1 1 1 0 0 1 0 -1 -1 2 2 1
+one
+small
+other 0
+is x
+other 2
+other 3
+filled 3
+filled!
+tail
+[Completed]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular '3 xyz 9 4 n memo']
+Left: [Text C0C0C0FF 00000000 Regular '0 1 1 1 0 0 abcabd']
+Left: [Text C0C0C0FF 00000000 Regular '0 1 1 1 0 0 1 0 -1 -1 2 2 1']
+Left: [Text C0C0C0FF 00000000 Regular 'one']
+Left: [Text C0C0C0FF 00000000 Regular 'small']
+Left: [Text C0C0C0FF 00000000 Regular 'other 0']
+Left: [Text C0C0C0FF 00000000 Regular 'is x']
+Left: [Text C0C0C0FF 00000000 Regular 'other 2']
+Left: [Text C0C0C0FF 00000000 Regular 'other 3']
+Left: [Text C0C0C0FF 00000000 Regular 'filled 3']
+Left: [Text C0C0C0FF 00000000 Regular 'filled!']
+Left: [Text C0C0C0FF 00000000 Regular 'tail']

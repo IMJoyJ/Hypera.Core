@@ -75,7 +75,7 @@ public sealed class PersistenceSerializerTests
                     ],
                     LocalVariables:
                     [
-                        new VariableSlotDescriptor(10, "TEMP_ARR", VariableValueKind.Int, VariableScopeKind.FunctionDynamic, [16]),
+                        new VariableSlotDescriptor(0, "TEMP_ARR", VariableValueKind.Int, VariableScopeKind.FunctionDynamic, [16]),
                     ]),
             ],
             EventGroups =

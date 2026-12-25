@@ -36,8 +36,9 @@ The extension area is a `u32` section count followed, per section, by a 4-byte A
 - **Jump tables**: dedicated position-independent `JumpTables` section supporting `DenseIntJumpTable`, sorted `SparseIntJumpTable`, and lazy shared `StringComparison.Ordinal` `StringJumpTable` dispatch tables (hash codes are never serialized).
 - **Version compatibility**: a version outside the readable range throws `InvalidDataException` with a `BytecodeCompatibilityException` inside, which tells too old (the author must repackage) from too new. `HyperaGameHost` compiles the package's ERB source instead of embedded bytecode that is too old, if there is source. A damaged file is never replaced by source.
 - **Game fingerprint**: save states and replays identify a game by the SHA-256 of its `.heb` bytes as they are in the package, or, for a game compiled from a loose folder, of what the running engine writes.
+- **Files from before v6**: `.sav` files load, and saves written by v6 without plugins hold the same values. Save states (`.hss`) of format 1, and replays that start from one, are refused with a message.
 - **Built-in variables**: the `Scope` of a stored variable, never its name, says whether it is the engine's or the game's own.
-- **Sample corpus**: every sample under `tests/Hypera.Core.Tests/Fixtures/HebCorpus` must load and print the same forever. Add one with `HYPERA_HEB_CORPUS_ADD=<game folder> dotnet test --filter AddSampleWhenAsked`; existing samples are refused.
+- **Sample corpus**: every sample under `tests/Hypera.Core.Tests/Fixtures/HebCorpus` must load, print and look the same forever, and every game under `Fixtures/HebGames` must have a sample. `HYPERA_HEB_CORPUS_BUILD=1 dotnet test tests/Hypera.Core.Tests --filter HebCorpusTests.BuildTheSamples` makes the missing ones, and `HYPERA_HEB_CORPUS_ADD=<game folder>` makes one of another folder. An existing sample is never written again.
 
 ## Plugins (`.hpx`)
 

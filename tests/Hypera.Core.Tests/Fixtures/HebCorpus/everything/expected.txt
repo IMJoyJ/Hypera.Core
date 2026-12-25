@@ -1,0 +1,37 @@
+Carol 200 50 5 30 green
+2 5 0 weather
+table 0 11 dyn 10 0 14
+ad 4 x 2 1 a\.b
+12354 b a-b-c-d ａｂ１ ab1 abc
+99 10 3 1 0 0
+10 10
+12 4 -1 3 4 3 7 9 1
+33 1 1 A 1 ff
+v2 2 1
+2 b
+1
+0;1;2;
+noted
+tag2 15
+only
+9 31
+[Completed]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular 'Carol 200 50 5 30 green']
+Left: [Text C0C0C0FF 00000000 Regular '2 5 0 weather']
+Left: [Text C0C0C0FF 00000000 Regular 'table 0 11 dyn 10 0 14']
+Left: [Text C0C0C0FF 00000000 Regular 'ad 4 x 2 1 a\.b']
+Left: [Text C0C0C0FF 00000000 Regular '12354 b a-b-c-d ａｂ１ ab1 abc']
+Left: [Text C0C0C0FF 00000000 Regular '99 10 3 1 0 0']
+Left: [Text C0C0C0FF 00000000 Regular '10 10']
+Left: [Text C0C0C0FF 00000000 Regular '12 4 -1 3 4 3 7 9 1']
+Left: [Text C0C0C0FF 00000000 Regular '33 1 1 A 1 ff']
+Left: [Text C0C0C0FF 00000000 Regular 'v2 2 1']
+Left: [Text C0C0C0FF 00000000 Regular '2 b']
+Left: [Text C0C0C0FF 00000000 Regular '1']
+Left: [Text C0C0C0FF 00000000 Regular '0;1;2;']
+Left: [Text C0C0C0FF 00000000 Regular 'noted']
+Left: [Text C0C0C0FF 00000000 Regular 'tag2 15']
+Left: [Text C0C0C0FF 00000000 Regular 'only']
+Left: [Text C0C0C0FF 00000000 Regular '9 31']

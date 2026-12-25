@@ -1,0 +1,85 @@
+------------------------------------------------------------------------------------
+雾灯旅店
+[0] 点亮招牌
+[1] 听店主讲故事
+[2] 看看客人的心情
+[3] 用力推门（不检查插件）
+[9] 离开
+（灯笼的暖光漫过画面，今晚第 1 个效果）
+------------------------------------------------------------------------------------
+雾灯旅店
+[0] 点亮招牌
+[1] 听店主讲故事
+[2] 看看客人的心情
+[3] 用力推门（不检查插件）
+[9] 离开
+「这盏灯已经亮了100年。」
+（按任意键继续）
+------------------------------------------------------------------------------------
+雾灯旅店
+[0] 点亮招牌
+[1] 听店主讲故事
+[2] 看看客人的心情
+[3] 用力推门（不检查插件）
+[9] 离开
+客人现在像灯火一样雀跃。
+------------------------------------------------------------------------------------
+雾灯旅店
+[0] 点亮招牌
+[1] 听店主讲故事
+[2] 看看客人的心情
+[3] 用力推门（不检查插件）
+[9] 离开
+咚咚咚！
+门开了。
+------------------------------------------------------------------------------------
+雾灯旅店
+[0] 点亮招牌
+[1] 听店主讲故事
+[2] 看看客人的心情
+[3] 用力推门（不检查插件）
+[9] 离开
+[Completed]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '雾灯旅店']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] 点亮招牌']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] 听店主讲故事']
+Left: [Text C0C0C0FF 00000000 Regular button 2 '[2] 看看客人的心情']
+Left: [Text C0C0C0FF 00000000 Regular button 3 '[3] 用力推门（不检查插件）']
+Left: [Text C0C0C0FF 00000000 Regular button 9 '[9] 离开']
+Left: [Text C0C0C0FF 00000000 Regular '（灯笼的暖光漫过画面，今晚第 1 个效果）']
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '雾灯旅店']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] 点亮招牌']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] 听店主讲故事']
+Left: [Text C0C0C0FF 00000000 Regular button 2 '[2] 看看客人的心情']
+Left: [Text C0C0C0FF 00000000 Regular button 3 '[3] 用力推门（不检查插件）']
+Left: [Text C0C0C0FF 00000000 Regular button 9 '[9] 离开']
+Left: [Text C0C0C0FF 00000000 Regular '「这盏灯已经亮了100年。」']
+Left: [Text C0C0C0FF 00000000 Regular '（按任意键继续）']
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '雾灯旅店']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] 点亮招牌']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] 听店主讲故事']
+Left: [Text C0C0C0FF 00000000 Regular button 2 '[2] 看看客人的心情']
+Left: [Text C0C0C0FF 00000000 Regular button 3 '[3] 用力推门（不检查插件）']
+Left: [Text C0C0C0FF 00000000 Regular button 9 '[9] 离开']
+Left: [Text C0C0C0FF 00000000 Regular '客人现在像灯火一样雀跃。']
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '雾灯旅店']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] 点亮招牌']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] 听店主讲故事']
+Left: [Text C0C0C0FF 00000000 Regular button 2 '[2] 看看客人的心情']
+Left: [Text C0C0C0FF 00000000 Regular button 3 '[3] 用力推门（不检查插件）']
+Left: [Text C0C0C0FF 00000000 Regular button 9 '[9] 离开']
+Left: [Text C0C0C0FF 00000000 Regular '咚咚咚！']
+Left: [Text C0C0C0FF 00000000 Regular '门开了。']
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '雾灯旅店']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] 点亮招牌']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] 听店主讲故事']
+Left: [Text C0C0C0FF 00000000 Regular button 2 '[2] 看看客人的心情']
+Left: [Text C0C0C0FF 00000000 Regular button 3 '[3] 用力推门（不检查插件）']
+Left: [Text C0C0C0FF 00000000 Regular button 9 '[9] 离开']

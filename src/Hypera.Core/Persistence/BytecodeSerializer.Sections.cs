@@ -787,7 +787,7 @@ public static partial class BytecodeSerializer
                 if (!Enum.IsDefined(op))
                 {
                     throw new InvalidDataException(
-                        $"Invalid OpCode 0x{rawOp:X4} in .heb AoS-Compact denseToOp table at index {i}.");
+                        $"Invalid OpCode 0x{rawOp:X4} in .heb AoS-Compact denseToOp table at index {i}. The file is damaged or needs a newer Hypera.");
                 }
 
                 denseToOp[i] = op;
@@ -2299,7 +2299,7 @@ public static partial class BytecodeSerializer
             byte rawKind = (byte)(headerByte & 0x03);
             if (rawKind > (byte)VariableValueKind.Real)
             {
-                throw new InvalidDataException($"Invalid static variable ValueKind {rawKind} at index {i}.");
+                throw new InvalidDataException($"Invalid static variable ValueKind {rawKind} at index {i}. The file is damaged or needs a newer Hypera.");
             }
 
             var valueKind = (VariableValueKind)rawKind;

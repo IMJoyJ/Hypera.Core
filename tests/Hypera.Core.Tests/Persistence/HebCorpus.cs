@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -6,6 +7,7 @@ using Hypera.Data;
 using Hypera.Persistence;
 using Hypera.Persistence.Replay;
 using Hypera.Plugins;
+using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Runtime.Replay;
 using Hypera.VirtualFs;
@@ -17,7 +19,7 @@ namespace Hypera.Tests.Persistence;
 /// <list type="bullet">
 /// <item><c>game.hep</c>, the compiled-only package with its <c>game.heb</c>, data files and plugins;</item>
 /// <item><c>inputs.txt</c>, what the player enters, one line for each wait;</item>
-/// <item><c>expected.txt</c>, what the game prints;</item>
+/// <item><c>expected.txt</c>, what the game prints and how it looks;</item>
 /// <item><c>replay.hrep</c>, a replay of that run;</item>
 /// <item><c>state.hss</c> and <c>expected-state.txt</c>, a save state taken half way through the inputs and what follows it;</item>
 /// <item><c>sav/</c> and <c>expected-load.txt</c>, the files that the game saved and a second run that finds them.</item>
@@ -270,7 +272,54 @@ internal static class HebCorpus
     private static int StateAt(string[] inputs) => inputs.Length / 2;
 
     private static string Printed(EmueraEngine engine) =>
-        string.Join('\n', engine.ConsoleBuffer.GetAllPlainTextLines()) + $"\n[{engine.Status}]\n" + engine.FaultException?.Message;
+        string.Join('\n', engine.ConsoleBuffer.GetAllPlainTextLines()) + $"\n[{engine.Status}]\n" + engine.FaultException?.Message
+        + $"\n{Looks(engine.ConsoleBuffer)}";
+
+    private static string Looks(VirtualConsoleBuffer console)
+    {
+        var looks = new StringBuilder();
+        looks.Append(CultureInfo.InvariantCulture, $"[looks on {console.CurrentBackColorRgba:X8}]\n");
+        foreach (ConsoleLine line in console.PhysicalLines)
+        {
+            looks.Append(CultureInfo.InvariantCulture, $"{line.Alignment}:");
+            string? look = null;
+            var text = new StringBuilder();
+            foreach (ConsoleRenderPart part in line.Parts)
+            {
+                string next = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{part.Kind} {part.ColorRgba:X8} {part.BackgroundRgba:X8} {part.FontStyle}");
+                if (part.Button is { } button)
+                {
+                    next += button.IsInteger
+                        ? string.Create(CultureInfo.InvariantCulture, $" button {button.IntValue}")
+                        : $" button '{button.StringValue}'";
+                }
+
+                if (next != look)
+                {
+                    Close();
+                    look = next;
+                }
+
+                text.Append(part.Text ?? part.ImageSrc);
+            }
+
+            Close();
+            looks.Append('\n');
+
+            void Close()
+            {
+                if (look is not null)
+                {
+                    looks.Append(CultureInfo.InvariantCulture, $" [{look} '{text}']");
+                    text.Clear();
+                }
+            }
+        }
+
+        return looks.ToString();
+    }
 
     private static Recording Record(IVirtualFileSystem vfs, string[] inputs, CompilerOptions? options = null)
     {

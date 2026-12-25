@@ -60,7 +60,8 @@ public sealed class HebV5RepairTests : IDisposable
         ImmutableArray<VariableSlotDescriptor>? variables = null,
         ImmutableArray<string>? strings = null,
         ImmutableArray<string>? macros = null,
-        ImmutableArray<string>? macroBodies = null) => new()
+        ImmutableArray<string>? macroBodies = null,
+        ImmutableArray<ExtensionImport>? imports = null) => new()
         {
             Header = BytecodeModuleHeader.Create(
                 (uint)(instructions ?? m.Instructions).Length,
@@ -83,7 +84,7 @@ public sealed class HebV5RepairTests : IDisposable
             StaticVariables = variables ?? m.StaticVariables,
             DefinedMacros = macros ?? m.DefinedMacros,
             DefinedMacroBodies = macroBodies ?? m.DefinedMacroBodies,
-            ExtensionImports = m.ExtensionImports,
+            ExtensionImports = imports ?? m.ExtensionImports,
             RequiredFeatures = m.RequiredFeatures,
             SourceMap = m.SourceMap,
             DefaultFunctionStaticSizes = m.DefaultFunctionStaticSizes,
@@ -163,6 +164,48 @@ public sealed class HebV5RepairTests : IDisposable
             var unknown = new Instruction(op, 0, 0, 0, 0, 0, number);
             Assert.Contains("unknown built-in number", Refused(With(module, module.Instructions.SetItem(0, unknown))).Message);
         }
+    }
+
+    [Theory]
+    [InlineData(OpCode.BeginSystemPhase, 0, 0, 200)]
+    [InlineData(OpCode.BeginSystemPhase, 0x0100, 0, 1)]
+    [InlineData(OpCode.PrintLine, 0x4000, 0, 0)]
+    [InlineData(OpCode.FormatStr1, 0, 0x4000, 0)]
+    [InlineData(OpCode.JumpIfCmpImm, 9, 0, 0)]
+    [InlineData(OpCode.CmpIntImm, 6, 0, 0)]
+    public void ReservedOperands_AreRefusedAtLoadWithoutTheVerifier(OpCode op, int aux, int d, int immediate)
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\nPRINTL x\nQUIT\n");
+        var reserved = new Instruction(op, (ushort)aux, 0, 0, 0, (ushort)d, immediate);
+
+        Assert.Contains("A newer Hypera may have written this file.", Refused(With(module, module.Instructions.SetItem(0, reserved))).Message);
+    }
+
+    [Fact]
+    public void APluginInstructionNamedLikeANewBuiltInOne_IsStillReportedAsMissing()
+    {
+        BytecodeModule module = Compile(
+            "@SYSTEM_TITLE\nPRINTFORML {HPR_HASINSTR(\"BLINK\")}\n", erh: "#HPR_INSTR BLINK()\n");
+        ExtensionImport import = Assert.Single(module.ExtensionImports);
+        BytecodeModule later = With(
+            module,
+            strings: [.. module.StringConstants.Select(static s => s == "BLINK" ? "CLEARLINE" : s)],
+            imports: [import with { Signature = import.Signature with { Name = "CLEARLINE" } }]);
+
+        Assert.StartsWith("0\n", Run(later), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    public void AGapInTheLocalSlotsOfAFunction_IsRefusedAtLoad(int slot)
+    {
+        BytecodeModule module = Compile("@SYSTEM_TITLE\n#DIM DYNAMIC d\nd = 1\nQUIT\n");
+        FunctionDescriptor title = module.Functions.Single(static f => f.Name == "SYSTEM_TITLE");
+        VariableSlotDescriptor local = title.LocalVariables.Single(static v => v.Name == "d");
+        FunctionDescriptor gapped = title with { LocalVariables = title.LocalVariables.Replace(local, local with { SlotId = slot }) };
+
+        Assert.Contains("has slot", Refused(With(module, functions: module.Functions.Replace(title, gapped))).Message);
     }
 
     [Fact]

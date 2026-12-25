@@ -217,7 +217,12 @@ public static partial class BytecodeSerializer
                     ? !KnownBuiltinInstructions.Contains(instructions[i].Immediate)
                     : op is OpCode.BuiltinCallInt or OpCode.BuiltinCallStr && !KnownBuiltinMethods.Contains(instructions[i].Immediate))
             {
-                throw Invalid($"unknown built-in number {instructions[i].Immediate} for {op} at instruction {i}.");
+                throw Invalid($"unknown built-in number {instructions[i].Immediate} for {op} at instruction {i}. The file is damaged or needs a newer Hypera.");
+            }
+
+            if (ReservedOperand(instructions[i]) is { } reserved)
+            {
+                throw Invalid($"unknown {reserved} for {op} at instruction {i}. A newer Hypera may have written this file.");
             }
 
             if (op == OpCode.AudioOp)
@@ -236,6 +241,19 @@ public static partial class BytecodeSerializer
         }
     }
 
+    private static string? ReservedOperand(Instruction instruction) => instruction.Op switch
+    {
+        OpCode.CmpIntImm or OpCode.JumpIfCmpInt or OpCode.JumpIfCmpImm when instruction.Aux > (ushort)CmpPredicate.Ge
+            => "compare predicate",
+        OpCode.Print or OpCode.PrintLine or OpCode.PrintWait or OpCode.PrintSingle or OpCode.PrintColumn
+            or OpCode.ReuseLastLine or OpCode.HtmlPrint when (instruction.Aux & ~BytecodeVerifier.KnownPrintModifierMask) != 0
+            => "print modifier",
+        OpCode.FormatStr1 when (instruction.D & ~BytecodeVerifier.KnownPrintModifierMask) != 0 => "print modifier",
+        OpCode.BeginSystemPhase when (uint)instruction.Immediate > (uint)SystemPhaseKind.ForceQuitAndRestart
+            || (instruction.Aux & ~0x8000) != 0 => "system phase",
+        _ => null,
+    };
+
     private static void CheckBuiltinVariables(BytecodeModule module)
     {
         foreach (VariableSlotDescriptor v in module.StaticVariables.IsDefault ? [] : module.StaticVariables)
@@ -253,6 +271,18 @@ public static partial class BytecodeSerializer
         }
     }
 
+    private static void CheckFrameLocals(FunctionDescriptor function)
+    {
+        int next = 0;
+        foreach (VariableSlotDescriptor v in function.LocalVariables.IsDefault ? [] : function.LocalVariables)
+        {
+            if (v.Scope is VariableScopeKind.FunctionDynamic or VariableScopeKind.Reference && v.SlotId != next++)
+            {
+                throw Invalid($"local variable '{v.Name}' of '{function.Name}' has slot {v.SlotId}, not {next - 1}. A newer Hypera may have written this file.");
+            }
+        }
+    }
+
     // Bodies are the same range (event handlers and identical functions share one) or do not touch. The compiler
     // writes nothing else, and verifying overlapping bodies takes quadratic time.
     private static void CheckFunctionBodies(ImmutableArray<FunctionDescriptor> functions)
@@ -260,6 +290,8 @@ public static partial class BytecodeSerializer
         var bodies = new List<(int Start, int Count)>(functions.Length);
         foreach (FunctionDescriptor f in functions)
         {
+            CheckFrameLocals(f);
+
             if (f.InstructionCount > 0)
             {
                 bodies.Add((f.EntryPc, f.InstructionCount));

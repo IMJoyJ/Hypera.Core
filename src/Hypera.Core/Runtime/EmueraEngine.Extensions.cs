@@ -37,11 +37,21 @@ public sealed partial class EmueraEngine
     /// <summary>The answer of <c>HPR_HASINSTR</c>: built in, or bound for the code that asks.</summary>
     internal bool HasInstruction(string name, Plugins.PluginUnit? asker)
     {
+        if (Imports(asker).Any(i => string.Equals(i.Signature.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return IsBound(name, asker) || IsExtensionBound?.Invoke(name) == true;
+        }
+
         CompilerOptions options = asker?.Options ?? Module.CompilerOptions;
         return BuiltinInstructionCatalog.TryGet(name, options.IgnoreCase, options.UseScopedVariableInstruction, out _)
             || BuiltinMethodCatalog.TryGet(name, options.IgnoreCase && !options.CompatiFunctionNoIgnoreCase, options.SkiaRealNumericProfile, out _)
-            || IsBound(name, asker)
             || IsExtensionBound?.Invoke(name) == true;
+    }
+
+    private ImmutableArray<ExtensionImport> Imports(Plugins.PluginUnit? asker)
+    {
+        ImmutableArray<ExtensionImport> imports = asker?.Package.Module.ExtensionImports ?? Module.ExtensionImports;
+        return imports.IsDefault ? [] : imports;
     }
 
     private bool IsBound(string name, Plugins.PluginUnit? asker)
@@ -51,7 +61,7 @@ public sealed partial class EmueraEngine
             return false;
         }
 
-        ImmutableArray<ExtensionImport> imports = asker?.Package.Module.ExtensionImports ?? Module.ExtensionImports;
+        ImmutableArray<ExtensionImport> imports = Imports(asker);
         int[] bindings = asker?.Bindings ?? linked.GameBindings;
         for (int i = 0; i < imports.Length; i++)
         {

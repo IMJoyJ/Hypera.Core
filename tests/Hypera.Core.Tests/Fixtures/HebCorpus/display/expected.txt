@@ -1,0 +1,37 @@
+------------------------------------------------------------------------------------
+====================================================================================
+color 16746496 default 12632256
+bold
+center
+right RIGHT
+                    cell0                    cell1                    cell2         
+           cell3
+[1] one [2] plain
+bold green
+&lt;a&amp;b&gt; [****....] $120
+3 10 ＭＳ ゴシック 18 760
+gamma
+after あ 65
+number 3
+text hello
+one 7
+[Completed]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '====================================================================================']
+Left: [Text FF8800FF 00000000 Regular 'color 16746496 default 12632256']
+Left: [Text C0C0C0FF 00000000 Bold 'bold']
+Center: [Text C0C0C0FF 00000000 Regular 'center']
+Right: [Text C0C0C0FF 00000000 Regular 'right RIGHT']
+Left: [Text C0C0C0FF 00000000 Regular '                    cell0                    cell1                    cell2         ']
+Left: [Text C0C0C0FF 00000000 Regular '           cell3']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] one'] [Text C0C0C0FF 00000000 Regular ' [2] plain']
+Left: [Text C0C0C0FF 00000000 Bold 'bold'] [Text C0C0C0FF 00000000 Regular ' '] [Text 00FF00FF 00000000 Regular 'green']
+Left: [Text C0C0C0FF 00000000 Regular '&lt;a&amp;b&gt; [****....] $120']
+Left: [Text C0C0C0FF 00000000 Regular '3 10 ＭＳ ゴシック 18 760']
+Left: [Text C0C0C0FF 00000000 Regular 'gamma']
+Left: [Text C0C0C0FF 00000000 Regular 'after あ 65']
+Left: [Text C0C0C0FF 00000000 Regular 'number 3']
+Left: [Text C0C0C0FF 00000000 Regular 'text hello']
+Left: [Text C0C0C0FF 00000000 Regular 'one 7']

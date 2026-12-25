@@ -323,7 +323,7 @@ public static partial class BytecodeSerializer
         byte kind = ReadSpanByte(payload, ref pos, truncated);
         return kind <= (byte)ExtensionValueKind.StrRef
             ? (ExtensionValueKind)kind
-            : throw new InvalidDataException($"Malformed .heb EXTI section: unknown value kind {kind}.");
+            : throw new InvalidDataException($"Malformed .heb EXTI section: unknown value kind {kind}. The file is damaged or needs a newer Hypera.");
     }
 
     private static ImmutableArray<FunctionDescriptor> ApplyFunctionAttributes(

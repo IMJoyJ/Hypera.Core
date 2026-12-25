@@ -1,0 +1,93 @@
+------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------
+[0] 最初からはじめる
+[1] ロードしてはじめる
+------------------------------------------------------------------------------------
+first
+train-pri
+train-normal
+train-later
+turn 0
+                talk[  0]                rest[  1]
+[99] quit
+talking
+checked
+turn 1
+                talk[  0]                rest[  1]
+[99] quit
+resting
+event-end
+event-shop
+shop 1
+Save to which slot?
+[ 0] 2026/12/25 12:57:34 
+[ 1] ----
+[ 2] ----
+[ 3] ----
+[ 4] ----
+[ 5] ----
+[ 6] ----
+[ 7] ----
+[ 8] ----
+[ 9] ----
+[10] ----
+[11] ----
+[12] ----
+[13] ----
+[14] ----
+[15] ----
+[16] ----
+[17] ----
+[18] ----
+[19] ----
+[100] Cancel
+Overwrite existing save data?
+[0] Yes                  [1] No                   
+[WaitingInput]
+
+[looks on 000000FF]
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] 最初からはじめる']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[1] ロードしてはじめる']
+Left: [Text C0C0C0FF 00000000 Regular '------------------------------------------------------------------------------------']
+Left: [Text C0C0C0FF 00000000 Regular 'first']
+Left: [Text C0C0C0FF 00000000 Regular 'train-pri']
+Left: [Text C0C0C0FF 00000000 Regular 'train-normal']
+Left: [Text C0C0C0FF 00000000 Regular 'train-later']
+Left: [Text C0C0C0FF 00000000 Regular 'turn 0']
+Left: [Text C0C0C0FF 00000000 Regular '                '] [Text C0C0C0FF 00000000 Regular button 0 'talk[  0]'] [Text C0C0C0FF 00000000 Regular '                '] [Text C0C0C0FF 00000000 Regular button 1 'rest[  1]']
+Left: [Text C0C0C0FF 00000000 Regular button 99 '[99] quit']
+Left: [Text C0C0C0FF 00000000 Regular 'talking']
+Left: [Text C0C0C0FF 00000000 Regular 'checked']
+Left: [Text C0C0C0FF 00000000 Regular 'turn 1']
+Left: [Text C0C0C0FF 00000000 Regular '                '] [Text C0C0C0FF 00000000 Regular button 0 'talk[  0]'] [Text C0C0C0FF 00000000 Regular '                '] [Text C0C0C0FF 00000000 Regular button 1 'rest[  1]']
+Left: [Text C0C0C0FF 00000000 Regular button 99 '[99] quit']
+Left: [Text C0C0C0FF 00000000 Regular 'resting']
+Left: [Text C0C0C0FF 00000000 Regular 'event-end']
+Left: [Text C0C0C0FF 00000000 Regular 'event-shop']
+Left: [Text C0C0C0FF 00000000 Regular 'shop 1']
+Left: [Text C0C0C0FF 00000000 Regular 'Save to which slot?']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[ 0] 2026/12/25 12:57:34 ']
+Left: [Text C0C0C0FF 00000000 Regular button 1 '[ 1] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 2 '[ 2] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 3 '[ 3] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 4 '[ 4] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 5 '[ 5] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 6 '[ 6] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 7 '[ 7] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 8 '[ 8] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 9 '[ 9] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 10 '[10] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 11 '[11] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 12 '[12] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 13 '[13] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 14 '[14] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 15 '[15] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 16 '[16] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 17 '[17] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 18 '[18] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 19 '[19] ----']
+Left: [Text C0C0C0FF 00000000 Regular button 100 '[100] Cancel']
+Left: [Text C0C0C0FF 00000000 Regular 'Overwrite existing save data?']
+Left: [Text C0C0C0FF 00000000 Regular button 0 '[0] Yes'] [Text C0C0C0FF 00000000 Regular '                  '] [Text C0C0C0FF 00000000 Regular button 1 '[1] No'] [Text C0C0C0FF 00000000 Regular '                   ']
