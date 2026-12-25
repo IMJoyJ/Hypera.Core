@@ -36,7 +36,10 @@ public sealed class PluginSource
 }
 
 /// <summary>A usable plugin found by a scan.</summary>
-public sealed record PluginCandidate(PluginPackage Package, bool IsShipped);
+public sealed record PluginCandidate(PluginPackage Package, bool IsShipped)
+{
+    public ImmutableArray<PluginCandidate> Others { get; init; } = [];
+}
 
 /// <summary>Candidates from ordered sources.</summary>
 /// <param name="Plugins">One usable plugin per id, ordered by id.</param>
@@ -50,30 +53,24 @@ public sealed record PluginCatalog(ImmutableArray<PluginCandidate> Plugins, Immu
     public static PluginCatalog Scan(IEnumerable<PluginSource> sources)
     {
         ArgumentNullException.ThrowIfNull(sources);
-        var found = new SortedDictionary<string, PluginCandidate>(StringComparer.Ordinal);
+        var found = new SortedDictionary<string, List<PluginCandidate>>(StringComparer.Ordinal);
         var broken = ImmutableArray.CreateBuilder<PluginLoadResult>();
         foreach (PluginSource source in sources)
         {
-            var best = new Dictionary<string, PluginPackage>(StringComparer.Ordinal);
-            foreach (PluginLoadResult result in Open(source))
+            PluginLoadResult[] results = [.. Open(source)];
+            broken.AddRange(results.Where(static r => r.Package is null));
+            foreach (PluginPackage package in results.Select(static r => r.Package).OfType<PluginPackage>().OrderByDescending(static p => p.Version))
             {
-                if (result.Package is not { } package)
+                if (!found.TryGetValue(package.Id, out List<PluginCandidate>? copies))
                 {
-                    broken.Add(result);
+                    found.Add(package.Id, copies = []);
                 }
-                else if (!best.TryGetValue(package.Id, out PluginPackage? other) || package.Version.CompareTo(other.Version) > 0)
-                {
-                    best[package.Id] = package;
-                }
-            }
 
-            foreach (PluginPackage package in best.Values)
-            {
-                found.TryAdd(package.Id, new PluginCandidate(package, source.IsShipped));
+                copies.Add(new(package, source.IsShipped));
             }
         }
 
-        return new PluginCatalog([.. found.Values], broken.ToImmutable());
+        return new PluginCatalog([.. found.Values.Select(static c => c[0] with { Others = [.. c.Skip(1)] })], broken.ToImmutable());
     }
 
     private static IEnumerable<PluginLoadResult> Open(PluginSource source)

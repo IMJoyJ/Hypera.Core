@@ -187,9 +187,11 @@ public sealed partial class HepArchiveVfs : IVirtualFileSystem
             return false;
         }
 
-        byte[] transcript = HepPqcSigner.BuildSigningTranscript(_rawHeaderV2Bytes, trailer.HashAlgorithm, trailer.Digest);
-        return HepPqcSigner.Verify(transcript, trailer.Signature, trustedPublicKeyOrSpki, backend ?? _options.PqcBackend);
+        return HepPqcSigner.Verify(SigningTranscript(), trailer.Signature, trustedPublicKeyOrSpki, backend ?? _options.PqcBackend);
     }
+
+    internal byte[] SigningTranscript() =>
+        HepPqcSigner.BuildSigningTranscript(_rawHeaderV2Bytes, Trailer!.HashAlgorithm, Trailer.Digest);
 
     public Stream OpenRead(string virtualPath) =>
         OpenEntryStream(virtualPath, byteProgress: null, cancellationToken: default);

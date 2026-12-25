@@ -93,6 +93,25 @@ public sealed record PluginManifest
         return manifest is not null;
     }
 
+    // An id names files and folders, so it must be a name that every system takes and that no host uses itself.
+    internal static bool IsValidId(string id)
+    {
+        if (!id.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '-'))
+        {
+            return false;
+        }
+
+        string[] parts = id.Split('.');
+        return parts.All(static p => p.Length > 0 && p[0] != '-' && p[^1] != '-')
+            && !IsDeviceName(parts[0])
+            && parts[^1] is not ("json" or "hpx" or "tmp" or "old");
+    }
+
+    private static bool IsDeviceName(string name) =>
+        name is "con" or "prn" or "aux" or "nul"
+        || (name.Length == 4 && (name.StartsWith("com", StringComparison.Ordinal) || name.StartsWith("lpt", StringComparison.Ordinal))
+            && char.IsAsciiDigit(name[3]));
+
     private sealed class Reader(string? path)
     {
         public ImmutableArray<Diagnostic>.Builder Problems { get; } = ImmutableArray.CreateBuilder<Diagnostic>();
@@ -750,25 +769,6 @@ public sealed record PluginManifest
         private void Invalid(string key, string reason) =>
             Add(string.Empty, PluginProblems.Error("HPX1001", path, "plugin.json is not valid: {0}", reason)
                 with { MessageKey = $"diag.HPX1001.{key}" });
-
-        // An id names files and folders, so it must be a name that every system takes and that no host uses itself.
-        private static bool IsValidId(string id)
-        {
-            if (!id.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '-'))
-            {
-                return false;
-            }
-
-            string[] parts = id.Split('.');
-            return parts.All(static p => p.Length > 0 && p[0] != '-' && p[^1] != '-')
-                && !IsDeviceName(parts[0])
-                && parts[^1] is not ("json" or "hpx" or "tmp" or "old");
-        }
-
-        private static bool IsDeviceName(string name) =>
-            name is "con" or "prn" or "aux" or "nul"
-            || (name.Length == 4 && (name.StartsWith("com", StringComparison.Ordinal) || name.StartsWith("lpt", StringComparison.Ordinal))
-                && char.IsAsciiDigit(name[3]));
 
         private static bool IsIdentifier(string name) =>
             !char.IsDigit(name[0]) && name.All(static c => char.IsLetterOrDigit(c) || c == '_');

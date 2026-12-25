@@ -9,13 +9,23 @@ public static class PluginPackageWriter
 {
     /// <param name="package">The plugin to write.</param>
     /// <param name="builtAtUtc">The build time to record. Without one the file records none.</param>
-    public static byte[] ToBytes(PluginPackage package, DateTimeOffset? builtAtUtc = null)
+    public static byte[] ToBytes(PluginPackage package, DateTimeOffset? builtAtUtc = null) => Write(package, null, builtAtUtc);
+
+    public static byte[] ToSignedBytes(PluginPackage package, PluginSigner signer, DateTimeOffset? builtAtUtc = null)
+    {
+        ArgumentNullException.ThrowIfNull(signer);
+        return Write(package, signer, builtAtUtc);
+    }
+
+    private static byte[] Write(PluginPackage package, PluginSigner? signer, DateTimeOffset? builtAtUtc)
     {
         ArgumentNullException.ThrowIfNull(package);
         var options = new HepWriteOptions
         {
             BuiltAtUtc = builtAtUtc,
             UseAutoDictionary = false,
+            SignTranscript = signer is null ? null : signer.Sign,
+            SigningKeyId = signer?.KeyId,
         };
         using var output = new MemoryStream();
         HepPackageWriter.PackEntriesV2(
@@ -199,7 +209,16 @@ public static class PluginPackageWriter
         return "plugins/" + name;
     }
 
-    public static PluginLoadResult Pack(string sourcePath, string outputPath)
+    public static PluginLoadResult Pack(string sourcePath, string outputPath) => Pack(sourcePath, outputPath, ToBytes);
+
+    public static PluginLoadResult PackSigned(string sourcePath, string outputPath, PluginSigner signer)
+    {
+        ArgumentNullException.ThrowIfNull(signer);
+        return Pack(sourcePath, outputPath, (package, builtAtUtc) => ToSignedBytes(package, signer, builtAtUtc));
+    }
+
+    private static PluginLoadResult Pack(
+        string sourcePath, string outputPath, Func<PluginPackage, DateTimeOffset?, byte[]> write)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
         PluginLoadResult result = PluginPackage.Open(sourcePath);
@@ -208,7 +227,7 @@ public static class PluginPackageWriter
             string temporary = $"{outputPath}.tmp.{Guid.NewGuid():N}";
             try
             {
-                File.WriteAllBytes(temporary, ToBytes(package));
+                File.WriteAllBytes(temporary, write(package, null));
                 File.Move(temporary, outputPath, overwrite: true);
             }
             finally

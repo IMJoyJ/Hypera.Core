@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Hypera.Bytecode;
@@ -54,14 +55,18 @@ public sealed class PluginPackage
     public const string Extension = ".hpx";
     internal const string BytecodeFileName = "plugin.heb";
 
+    private readonly PluginSeal? _seal;
+
     internal PluginPackage(
         string location,
         PluginManifest manifest,
         BytecodeModule module,
         byte[] manifestBytes,
         byte[] bytecode,
-        ImmutableArray<Diagnostic> problems)
+        ImmutableArray<Diagnostic> problems,
+        PluginSeal? seal = null)
     {
+        _seal = seal;
         Location = location;
         Manifest = manifest;
         Module = module;
@@ -124,6 +129,21 @@ public sealed class PluginPackage
         return Convert.ToHexStringLower(SHA256.HashData(content.GetBuffer().AsSpan(0, (int)content.Length)));
     }
 
+    private static string ComputePackageDigest(byte[] manifest, byte[] bytecode)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
+        hash.AppendData("hypera-plugin-package-v1"u8);
+        Span<byte> length = stackalloc byte[sizeof(long)];
+        foreach (byte[] part in (ReadOnlySpan<byte[]>)[manifest, bytecode])
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(length, part.Length);
+            hash.AppendData(length);
+            hash.AppendData(part);
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
     public string Location { get; }
     public PluginManifest Manifest { get; }
     public string Id => Manifest.Id;
@@ -137,11 +157,18 @@ public sealed class PluginPackage
     /// </summary>
     public string Fingerprint { get; }
 
+    public string PackageDigest => field ??= ComputePackageDigest(ManifestBytes, Bytecode);
+
+    public PluginSignature? Signature => _seal?.Signature;
+
     /// <summary>Warnings found while opening.</summary>
     public ImmutableArray<Diagnostic> Problems { get; }
 
     internal byte[] ManifestBytes { get; }
     internal byte[] Bytecode { get; }
+
+    public bool VerifySignature(ReadOnlySpan<byte> publicKeyOrSpki, HepPqcBackend backend = HepPqcBackend.Auto) =>
+        _seal?.Verify(publicKeyOrSpki, backend) == true;
 
     /// <summary>
     /// Opens a plugin folder or a <c>.hpx</c> file. Problems are returned, not thrown. Every way of opening refuses
@@ -404,13 +431,19 @@ public sealed class PluginPackage
             MaxDictionaryBytes = 0,
             MaxSingleEntryUncompressedBytes = PluginLimits.MaxBytecodeBytes,
             MaxTotalUncompressedBytes = PluginLimits.MaxBytecodeBytes + PluginManifest.MaxBytes,
-            VerifyIntegrityOnOpen = true,
         };
         using var archive = new HepArchiveVfs(new MemoryStream(bytes, writable: false), location, options: options);
         if (archive.FormatVersion != HepHeaderV2.CurrentVersion)
         {
             return Failed(location, PluginProblems.Error("HPX1102", location, "The plugin cannot be read: {0}", "not a .hep v2 container")
                 with { MessageKey = "diag.HPX1102.Version" });
+        }
+
+        if (!archive.VerifyIntegrityDigest())
+        {
+            return Failed(location, PluginProblems.Error(
+                "HPX1102", location, "The plugin cannot be read: the file is damaged, or it was changed after it was written")
+                with { MessageKey = "diag.HPX1102.Changed" });
         }
 
         foreach (string entry in archive.EnumerateFiles().Concat(archive.Directories.Where(static d => d.Length > 0)))
@@ -450,7 +483,9 @@ public sealed class PluginPackage
                 PluginProblems.Error("HPX1107", location, "plugin.heb is not valid bytecode for this engine: {0}", ex.Message)));
         }
 
-        return Finish(location, manifest!, module, manifestBytes, bytecode, problems);
+        return Finish(
+            location, manifest!, module, manifestBytes, bytecode, problems,
+            new(archive.Trailer!, archive.SigningTranscript()));
     }
 
     private static PluginLoadResult Finish(
@@ -459,12 +494,13 @@ public sealed class PluginPackage
         BytecodeModule module,
         byte[] manifestBytes,
         byte[] bytecode,
-        ImmutableArray<Diagnostic> problems)
+        ImmutableArray<Diagnostic> problems,
+        PluginSeal? seal = null)
     {
         problems = PluginProblems.Limit(problems.AddRange(PluginValidator.Validate(manifest, module, location)), location);
         PluginPackage? package = problems.HasErrors()
             ? null
-            : new PluginPackage(location, manifest, module, manifestBytes, bytecode, problems);
+            : new PluginPackage(location, manifest, module, manifestBytes, bytecode, problems, seal);
         if (package is not null && PluginLinker.Rehearse(package) is { } defect)
         {
             return new(location, null, manifest.Id, problems.Add(defect));

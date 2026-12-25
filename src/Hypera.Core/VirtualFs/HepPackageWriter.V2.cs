@@ -316,7 +316,7 @@ public static partial class HepPackageWriter
         ulong trailerOffset = (ulong)(outputStream.Position - startPosition);
 
         // 7. Assemble flags and patch 80-byte Header BEFORE computing CNSA 2.0 streaming digest.
-        bool hasSignature = opts.SigningPrivateKey.HasValue;
+        bool hasSignature = opts.SigningPrivateKey.HasValue || opts.SignTranscript is not null;
         HepV2Flags flags = HepV2Flags.HasManifest;
         if (includesPrebuiltBytecode) flags |= HepV2Flags.IncludesPrebuiltBytecode;
         if (opts.CompiledOnly) flags |= HepV2Flags.CompiledOnly;
@@ -353,9 +353,9 @@ public static partial class HepPackageWriter
         if (hasSignature)
         {
             sigAlg = HepSignatureAlgorithm.MlDsa87;
-            ReadOnlySpan<byte> privKey = opts.SigningPrivateKey!.Value.Span;
+            ReadOnlySpan<byte> privKey = opts.SigningPrivateKey.GetValueOrDefault().Span;
             byte[] transcript = HepPqcSigner.BuildSigningTranscript(headerBuffer, opts.HashAlgorithm, digest);
-            signature = HepPqcSigner.Sign(transcript, privKey, opts.PqcBackend);
+            signature = opts.SignTranscript?.Invoke(transcript) ?? HepPqcSigner.Sign(transcript, privKey, opts.PqcBackend);
 
             if (!string.IsNullOrEmpty(opts.SigningKeyId))
             {

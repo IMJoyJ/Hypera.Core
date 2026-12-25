@@ -47,6 +47,14 @@ public static class PluginLinker
 
         var shared = new SharedGame(game);
         var leftOut = new Dictionary<string, Diagnostic>(StringComparer.Ordinal);
+        foreach (PluginPackage plugin in plugins.Where(_ => policy.ChecksTrust))
+        {
+            if (PluginTrust.Of(plugin, policy).Refusal(policy) is { } refusal)
+            {
+                leftOut.Add(plugin.Id, refusal);
+            }
+        }
+
         var relations = new PluginRelations(plugins, leftOut);
         var run = new LinkRun(
             shared, relations, policy, [.. relations.Plugins, .. plugins.Where(p => leftOut.ContainsKey(p.Id))], leftOut, new(StringComparer.Ordinal));

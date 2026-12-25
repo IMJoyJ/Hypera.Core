@@ -122,4 +122,6 @@ public sealed record HepWriteOptions
     /// ML-DSA-87 signing backend selection (default: <see cref="HepPqcBackend.Auto"/>).
     /// </summary>
     public HepPqcBackend PqcBackend { get; init; } = HepPqcBackend.Auto;
+
+    internal Func<byte[], byte[]>? SignTranscript { get; init; }
 }

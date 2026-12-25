@@ -16,6 +16,12 @@ public sealed record PluginPolicy
     public bool AutoEnableNewPlugins { get; init; } = true;
 
     public PluginConflictPolicy Conflicts { get; init; }
+
+    public IPluginTrustProvider? Trust { get; init; }
+
+    public bool RequireVerified { get; init; }
+
+    internal bool ChecksTrust => Trust is not null || RequireVerified;
 }
 
 public enum PluginConflictPolicy : byte
@@ -43,6 +49,8 @@ public sealed record PluginResolution(
     public ImmutableArray<PluginCandidate> NewPlugins { get; init; } = [];
 
     public ImmutableArray<Diagnostic> Notes { get; init; } = [];
+
+    public ImmutableDictionary<string, PluginTrust> Trust { get; init; } = ImmutableDictionary<string, PluginTrust>.Empty;
 }
 
 public static class PluginSelection
@@ -65,10 +73,28 @@ public static class PluginSelection
             return new([], [], settings);
         }
 
-        Dictionary<string, PluginCandidate> byId = candidates
+        var byId = new Dictionary<string, PluginCandidate>(StringComparer.Ordinal);
+        var trust = ImmutableDictionary.CreateBuilder<string, PluginTrust>(StringComparer.Ordinal);
+        var notes = ImmutableArray.CreateBuilder<Diagnostic>();
+        foreach (IGrouping<string, PluginCandidate> copies in candidates
+            .SelectMany(static c => c.Others.Prepend(c))
             .Where(c => policy.AllowShipped || !c.IsShipped)
-            .DistinctBy(static c => c.Package.Id, StringComparer.Ordinal)
-            .ToDictionary(static c => c.Package.Id, StringComparer.Ordinal);
+            .GroupBy(static c => c.Package.Id, StringComparer.Ordinal))
+        {
+            PluginCandidate first = copies.First();
+            (PluginCandidate chosen, trust[copies.Key]) = copies
+                .Take(policy.ChecksTrust ? int.MaxValue : 1)
+                .Select(c => (Copy: c, Trust: PluginTrust.Of(c.Package, policy)))
+                .MinBy(c => c.Trust.IsRefusedBy(policy) ? 2 : c.Trust.State == PluginTrustState.Verified ? 0 : 1);
+            byId.Add(copies.Key, chosen);
+            if (chosen != first)
+            {
+                notes.Add(PluginProblems.Warning(
+                    "HPX1306", first.Package.Location, "Version {1} of '{0}' is used, because the copy with version {2} is not trusted.",
+                    copies.Key, chosen.Package.Version.ToString(), first.Package.Version.ToString()));
+            }
+        }
+
         List<PluginSettingsEntry> entries = [.. settings.Entries.DistinctBy(static e => e.Id, StringComparer.Ordinal)];
         var known = entries.Select(static e => e.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -93,7 +119,11 @@ public static class PluginSelection
         var leftOut = new Dictionary<string, Diagnostic>(StringComparer.Ordinal);
         foreach (PluginCandidate candidate in enabled)
         {
-            if (CheckEngine(candidate.Package) is { } tooNew)
+            if (trust[candidate.Package.Id].Refusal(policy) is { } refusal)
+            {
+                leftOut.Add(candidate.Package.Id, refusal);
+            }
+            else if (CheckEngine(candidate.Package) is { } tooNew)
             {
                 leftOut.Add(candidate.Package.Id, tooNew);
             }
@@ -107,7 +137,8 @@ public static class PluginSelection
             settings with { Entries = [.. entries] })
         {
             NewPlugins = unseen,
-            Notes = relations.Notes,
+            Notes = [.. notes, .. relations.Notes],
+            Trust = trust.ToImmutable(),
         };
     }
 
