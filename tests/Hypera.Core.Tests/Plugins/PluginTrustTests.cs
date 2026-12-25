@@ -610,28 +610,49 @@ public sealed class PluginTrustTests : IDisposable
             Document(payload.Replace(text, changed, StringComparison.Ordinal), Root), [Root.PublicKey]).Problem?.Code);
     }
 
-    [Fact]
-    public void JunkSignatures_CostOneCheckPerRootKey()
+    private static string? ProblemWithSignatures(Func<JsonNode, IEnumerable<JsonNode?>> signatures)
     {
         JsonObject document = JsonNode.Parse(Document(Payload().ToJsonString(), Root))!.AsObject();
-        JsonArray signatures = document["signatures"]!.AsArray();
-        JsonNode genuine = signatures[0]!.DeepClone();
-        JsonObject junk = new() { ["keyid"] = Root.KeyId, ["sig"] = Convert.ToBase64String(new byte[HepPqcSigner.MlDsa87SignatureBytes]) };
-        string? Problem() => PluginTrustBundle.Open(Encoding.UTF8.GetBytes(document.ToJsonString()), [Root.PublicKey]).Problem?.Code;
+        JsonNode genuine = document["signatures"]![0]!.DeepClone();
+        document["signatures"] = new JsonArray([.. signatures(genuine)]);
+        return PluginTrustBundle.Open(Encoding.UTF8.GetBytes(document.ToJsonString()), [Root.PublicKey]).Problem?.Code;
+    }
 
-        Assert.Null(Problem());
-        signatures.Insert(0, junk);
-        Assert.Equal("HPX1311", Problem());
-        signatures.Clear();
-        for (int i = 0; i < PluginTrustBundle.MaxSignatures; i++)
+    [Theory]
+    [InlineData("""{"keyid":"UNKNOWN","sig":"AA=="}""", null)]
+    [InlineData("""{"keyid":"UNKNOWN","sig":"AA==","later":1}""", null)]
+    [InlineData("""{"keyid":"ROOT","sig":"AA=="}""", "HPX1310")]
+    [InlineData("""{"keyid":"ROOT","sig":"NOT_BASE64!!!"}""", "HPX1310")]
+    [InlineData("""{"keyid":"UNKNOWN","sig":"NOT_BASE64!!!"}""", "HPX1310")]
+    [InlineData("""{"keyid":"UNKNOWN","sig":"AA"}""", "HPX1310")]
+    [InlineData("""{"keyid":"UNKNOWN","sig":null}""", "HPX1310")]
+    [InlineData("""{"keyid":"UNKNOWN"}""", "HPX1310")]
+    [InlineData("""{"keyid":"root","sig":"AA=="}""", "HPX1310")]
+    [InlineData("""{"keyid":7,"sig":"AA=="}""", "HPX1310")]
+    [InlineData("""{"sig":"AA=="}""", "HPX1310")]
+    [InlineData("null", "HPX1310")]
+    public void EverySignatureEntry_CountsForTheFormat_WhereverItStands(string entry, string? code)
+    {
+        entry = entry.Replace("ROOT", Root.KeyId, StringComparison.Ordinal).Replace("UNKNOWN", Bob.KeyId, StringComparison.Ordinal);
+
+        Assert.Equal(code, ProblemWithSignatures(genuine => [genuine, JsonNode.Parse(entry)]));
+        Assert.Equal(code, ProblemWithSignatures(genuine => [JsonNode.Parse(entry), genuine]));
+    }
+
+    [Fact]
+    public void OneGoodSignature_IsEnough_AmongOnesOfOtherKeys()
+    {
+        static JsonNode Junk(int key) => new JsonObject { ["keyid"] = key.ToString("x128", CultureInfo.InvariantCulture), ["sig"] = "AA==" };
+        IEnumerable<JsonNode> others = Enumerable.Range(1, PluginTrustBundle.MaxSignatures - 1).Select(Junk);
+        JsonNode forged = new JsonObject
         {
-            signatures.Add(new JsonObject { ["keyid"] = Bob.KeyId, ["sig"] = "AA==" });
-        }
+            ["keyid"] = Root.KeyId,
+            ["sig"] = Convert.ToBase64String(new byte[HepPqcSigner.MlDsa87SignatureBytes]),
+        };
 
-        signatures[^1] = genuine;
-        Assert.Null(Problem());
-        signatures.Insert(0, junk.DeepClone());
-        Assert.Equal("HPX1310", Problem());
+        Assert.Null(ProblemWithSignatures(genuine => [.. others, genuine]));
+        Assert.Equal("HPX1310", ProblemWithSignatures(genuine => [Junk(0), .. others, genuine]));
+        Assert.Equal("HPX1311", ProblemWithSignatures(_ => [forged]));
         Assert.ThrowsAny<Exception>(() => PluginTrustBundle.Open(new byte[4], [new byte[] { 1, 2, 3 }]));
     }
 

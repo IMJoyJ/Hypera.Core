@@ -201,9 +201,9 @@ The document is a [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/
 
 The signed message is `DSSEv1 40 application/vnd.hypera.plugin-trust+json N ` followed by the `N` bytes of the payload. `N` is a decimal number without leading zeros. It is signed with pure ML-DSA-87 and the context string `hypera-plugin-trust-v1`. The other context keeps a signature for a package from ever counting as one for a trust document.
 
-This is stricter than DSSE itself: `keyid` is required, Base64 is the standard alphabet with padding, and there are at most 16 signatures and one per key.
+This is stricter than DSSE itself: `keyid` is a `KeyId` and required, Base64 is the standard alphabet with padding, and there are at most 16 signatures and one per key. A reader refuses the document when any entry breaks these rules, also an entry of a key that it does not know.
 
-A document is authentic when at least one signature is valid for a root key that the host trusts. Signatures of other keys are ignored.
+A document is authentic when at least one signature is valid for a root key that the host trusts. Whether signatures of other keys are valid does not matter.
 
 ### Payload
 

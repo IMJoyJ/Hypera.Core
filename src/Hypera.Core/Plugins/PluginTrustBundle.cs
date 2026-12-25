@@ -290,16 +290,14 @@ public sealed class PluginTrustBundle : IPluginTrustProvider
     private static bool IsSigned(JsonElement envelope, byte[] message, Dictionary<string, byte[]> roots)
     {
         Require(Property(envelope, "signatures", "signatures").GetArrayLength() <= MaxSignatures, "signatures");
+        var signatures = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach ((JsonElement signature, string field) in Items(envelope, "signatures", ""))
         {
-            if (roots.Remove(Text(signature, "keyid", field + ".keyid"), out byte[]? root)
-                && HepPqcSigner.Verify(message, Base64(signature, "sig", field + ".sig"), root, SignatureContext))
-            {
-                return true;
-            }
+            string keyId = Hex(signature, "keyid", field + ".keyid", SHA512.HashSizeInBytes);
+            Require(signatures.TryAdd(keyId, Base64(signature, "sig", field + ".sig")), field + ".keyid");
         }
 
-        return false;
+        return signatures.Any(s => roots.TryGetValue(s.Key, out byte[]? root) && HepPqcSigner.Verify(message, s.Value, root, SignatureContext));
     }
 
     private static byte[] Encoded(byte[] payload) =>
