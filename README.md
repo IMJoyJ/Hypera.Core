@@ -130,6 +130,83 @@ using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaG
 
 Store `resolution.Settings` with `PluginSettings.ToUtf8Json()` when it differs from `settings`, so that the order stays fixed. `catalog.Broken`, `resolution.LeftOut` and `host.Binding` say what was not used and why. A server that must not run code from game packages sets `PluginPolicy.AllowShipped` to `false`. Authors ship a plugin inside a game as `plugins/<folder>`, which `PluginPackageWriter.PackShipped` checks and compiles.
 
+## Plugins That Build on Others (interface 6.1)
+
+With `"engine": "6.1"` a plugin can put its own code around instructions and game functions, need or replace another plugin, and share the data of one. This one changes the lantern above, `bob.candle/plugin.json`:
+
+```json
+{
+  "schema": 1,
+  "id": "bob.candle",
+  "version": "1.0.0",
+  "engine": "6.1",
+  "requires": { "alice.lantern": "1.0" },
+  "wraps": [
+    { "target": "MOOD_NAME", "handler": "CANDLE_MOOD" },
+    { "target": "PRINTL", "handler": "CANDLE_PRINT" }
+  ]
+}
+```
+
+and `ERB/CANDLE.ERB`:
+
+```erb
+@CANDLE_MOOD(LEVEL)
+#FUNCTIONS
+#DIM LEVEL
+HPR_CALL_BASE LEVEL + 1
+RETURNF RESULTS + " by candlelight"
+
+@CANDLE_PRINT
+HPR_CALL_BASE
+PRINTL (A candle flickers.)
+```
+
+The game now prints `The guest feels at ease by candlelight.` and then `(A candle flickers.)`.
+
+### Wrapping
+
+| Written | Meaning |
+| --- | --- |
+| `"target": "PRINTL"` | A built-in action such as printing, colors, sound, pictures and `TRYCALLFORM`, or an instruction that a plugin serves. `PRINTFORML` and `PRINTVL` run as `PRINTL`, and an error names the right target for such a form |
+| `"target": "@SHOP_OPEN"` | A function or event of the game |
+| `"optional": true` | Leaves the wrap out when the game does not have the target. Without it the whole plugin is left out |
+| `HPR_CALL_BASE` | Runs what is wrapped, with the values that the caller gave |
+| `HPR_CALL_BASE a, b` | Runs it with other values |
+| `HPR_CALL_BASE_AS name` | For `CALLFORM`, `TRYCALLFORM` and `TRYCCALLFORM`: calls another function, with the arguments of the caller. The name means the same as anywhere else in the plugin: its own function first, then the game's |
+
+- Several plugins can wrap one target. The first in the player's order is the outermost, and each `HPR_CALL_BASE` runs the next one inside.
+- The parameters of a handler receive the values of the call, for `TRYCALLFORM` the name of the function. A handler without parameters is fine.
+- A wrap of `TRYCALLFORM` also gets `TRYCALL` and `TRYCALLLIST`, one of `TRYCCALLFORM` also `TRYCCALL`. When such a call has a fixed name that the game does not have, the name is empty. A `CALLFORM` with a fixed name is a plain `CALL` and is not wrapped.
+- While `SKIPDISP` hides what is printed, wrappers of printing do not run either.
+- `RESULT` and `RESULTS` stay as the game expects them, whatever a handler does. A handler of an expression function is itself a `#FUNCTION` or `#FUNCTIONS`, finds the value of the base in `RESULT` or `RESULTS`, and returns the final one.
+- What a handler does itself goes through the wrappers below it, never through its own.
+- `IF`, `FOR`, `SELECTCASE`, `GOTO`, `RETURN`, `JUMP`, calculations and variables cannot be wrapped.
+- A game without a wrapped target runs exactly the code it runs without plugins.
+
+### Other plugins
+
+| Field | Meaning |
+| --- | --- |
+| `"requires": {"alice.lantern": "1.2"}` | Needs version 1.2 or a later 1.x, and comes above it, so that its instructions and wraps go first. `{"version": "1.2", "order": "any"}` leaves the order to the player |
+| `"after": ["carol.sound"]` | Comes above it when it is there |
+| `"replaces": {"alice.lantern": "1.4"}` | Stands in for that version: plugins that need `alice.lantern` accept it, and it continues with the saved data. When that plugin has a `state` of its own or replaces another one itself, name the same `state` as it does. Only one of the two can be on |
+| `"state": "alice.lantern"` | Uses the global variables, saves, canvases, sprites, maps, XML documents and data tables of that plugin. The default is the first plugin in `replaces`, else the plugin itself. What an earlier version saved without it stays in the save files, but is not read |
+
+A plugin that shares a state declares the variables that it uses in a header, exactly like their owner. When kind, size, `SAVEDATA` or `GLOBAL` differ, it is left out and the reason shows both declarations. Constants, functions and the variables inside functions are never shared. A patch may serve one instruction of a `group` when it shares the state of the plugin that has the group.
+
+### For hosts
+
+| `PluginPolicy` | Meaning |
+| --- | --- |
+| `AutoEnableNewPlugins = false` | A plugin seen for the first time stays off. `PluginResolution.NewPlugins` lists them |
+| `Conflicts = PluginConflictPolicy.Refuse` | Leaves out a plugin that would keep another one from running, unless its manifest names that plugin. The default lets the first in the order win |
+| `Trust`, `RequireVerified` | Who may publish what, see below |
+
+Pass the same policy to `PluginSelection.Resolve` and to `HyperaGameLoadOptions.PluginPolicy`. `PluginResolution.LoadOrder` has the plugins from the lowest to the topmost, `Plugins` from the topmost down. `PluginSettings` keeps only the order that the player chose; what `requires` and `after` add is worked out again each time. `BindingReport.Conflicts`, `.Wraps` and `.CrossStateAccess` tell what takes what from whom, and `BindingReport.ToText` prints all of it.
+
+`PluginPackageWriter.ToSignedBytes` signs a `.hpx`, `PluginPackage.VerifySignature` checks one without a network, and `PluginTrustBundle` reads the signed list of authors, keys and revoked plugins. With it in the policy, `PluginResolution.Trust` says for each plugin who signed it and, in `ForeignIds`, whose data or place it takes without belonging to them. Revoked and changed plugins never run. [docs/plugin-trust-api-contract.md](docs/plugin-trust-api-contract.md) describes the formats and the service behind them. The engine contains no keys and no addresses.
+
 ## Commands of Modified Engines
 
 Some games come with a changed Emuera and use commands of their own without declaring them. A plugin can provide those. The host turns this on with `DeclarePluginInstructions = true` in `HyperaGameLoadOptions`, beside `Plugins`. When the game is then compiled from source, it may use every instruction and expression function of those plugins as if it had declared it with `#HPR_INSTR`, `#HPR_FUNC` or `#HPR_FUNCS`.

@@ -15,15 +15,17 @@ public sealed class ReadmePluginExampleTests
     private static string Readme([CallerFilePath] string path = "") => File.ReadAllText(
         Path.Combine(Path.GetDirectoryName(path)!, "..", "..", "..", "README.md"));
 
-    private static string[] Blocks(string language) =>
+    private const string BuildingOnOthers = "## Plugins That Build on Others (interface 6.1)";
+
+    private static string[] Blocks(string language, string title = "## Plugins (`.hpx`)") =>
     [
-        .. Regex.Matches(Section(), $"```{language}\r?\n(.*?)```", RegexOptions.Singleline).Select(m => m.Groups[1].Value),
+        .. Regex.Matches(Section(title), $"```{language}\r?\n(.*?)```", RegexOptions.Singleline).Select(m => m.Groups[1].Value),
     ];
 
-    private static string Section()
+    private static string Section(string title)
     {
         string readme = Readme();
-        int start = readme.IndexOf("## Plugins (`.hpx`)", StringComparison.Ordinal);
+        int start = readme.IndexOf(title, StringComparison.Ordinal);
         return readme[start..readme.IndexOf("\n## ", start + 1, StringComparison.Ordinal)];
     }
 
@@ -53,8 +55,8 @@ public sealed class ReadmePluginExampleTests
             HostEnvironment = new HyperaEnvironment("desktop", PluginsAllowed: true),
         });
 
-        Assert.Empty(catalog.Broken);
-        Assert.Empty(resolution.LeftOut);
+        string problems = string.Join('\n', catalog.Broken.SelectMany(b => b.Problems).Concat(resolution.LeftOut.Select(l => l.Reason)));
+        Assert.True(problems.Length == 0, problems);
         for (int i = 0; i < 100 && host.Engine.Status is EngineStepStatus.Running or EngineStepStatus.Yielded; i++)
         {
             host.Engine.Step(500_000);
@@ -88,6 +90,13 @@ public sealed class ReadmePluginExampleTests
             (printed, overlay, status) = Play(game, installed);
             Assert.Contains("The guest feels at ease.", printed, StringComparison.Ordinal);
             Assert.Equal(300, overlay!.DurationMs);
+            Assert.Equal(EngineStepStatus.Completed, status);
+
+            Write(installed, "bob.candle/plugin.json", Assert.Single(Blocks("json", BuildingOnOthers)));
+            Write(installed, "bob.candle/ERB/CANDLE.ERB", Assert.Single(Blocks("erb", BuildingOnOthers)));
+
+            (printed, _, status) = Play(game, installed);
+            Assert.Contains("The guest feels at ease by candlelight.\n(A candle flickers.)", printed, StringComparison.Ordinal);
             Assert.Equal(EngineStepStatus.Completed, status);
         }
         finally
