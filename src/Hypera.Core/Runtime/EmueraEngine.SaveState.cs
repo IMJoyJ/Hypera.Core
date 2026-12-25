@@ -192,6 +192,18 @@ public sealed partial class EmueraEngine
                         SaveStateCallStackMapper.RestoreCallFrames(modal.SavedCallStack, targets, Module),
                         SaveStateCallStackMapper.RestoreEventCursors(modal.SavedEventStack, Module));
                 }
+
+                failure = SaveStateRestoreFailureReason.CorruptPayload;
+                if (!Enum.IsDefined(payload.Engine.Status))
+                {
+                    return SaveStateRestoreResult.Failure(failure, $"Undefined engine status {(int)payload.Engine.Status}.", state.Metadata);
+                }
+
+                if (!FramesMatchFunctions(payload.CallStack, out validationError) ||
+                    !FramesMatchFunctions(modalFrames, out validationError))
+                {
+                    return SaveStateRestoreResult.Failure(failure, validationError!, state.Metadata);
+                }
             }
             catch (Exception ex)
             {
@@ -434,6 +446,68 @@ public sealed partial class EmueraEngine
         }
 
         error = null;
+        return true;
+    }
+
+    private bool FramesMatchFunctions(CallFrameSaveState[] frames, out string? error)
+    {
+        for (int i = 0; i < frames.Length; i++)
+        {
+            CallFrameSaveState frame = frames[i];
+            PluginUnit? owner = frame.Owner < 0 ? null : Module.Linked!.Units[frame.Owner];
+            FunctionDescriptor function = Module.Functions[frame.FunctionId + (owner?.FunctionBase ?? 0)];
+            SharedFunctionBindingPlan plan = GetOrCreateFunctionPlan(function).Shared;
+
+            bool host = frame.EntryPc == Module.Instructions.Length;
+            bool fits = host
+                ? frame.ProgramCounter == frame.EntryPc && frame.IntRegisters.Length > 0 && frame.StrRegisters.Length > 0
+                    && (frame.LocalSlots.Length == 0 || LocalsFit(frame.LocalSlots, plan))
+                : frame.ProgramCounter >= function.EntryPc && frame.ProgramCounter <= function.EntryPc + function.InstructionCount
+                    && frame.IntRegisters.Length == plan.IntRegCount && frame.StrRegisters.Length == plan.StrRegCount
+                    && LocalsFit(frame.LocalSlots, plan);
+            if (!fits)
+            {
+                error = $"Call frame {i} ('{EngineText.Shown(frame.FunctionName)}') does not have the shape of its function.";
+                return false;
+            }
+        }
+
+        error = null;
+        return true;
+    }
+
+    private static bool LocalsFit(FrameLocalSaveState[] saved, SharedFunctionBindingPlan plan)
+    {
+        if (saved.Length != plan.FrameLocalCount)
+        {
+            return false;
+        }
+
+        foreach (VariableSlotDescriptor local in plan.DynamicLocals)
+        {
+            FrameLocalSaveState state = saved[local.SlotId];
+            long length = 1;
+            foreach (int dimension in local.Dimensions)
+            {
+                length *= Math.Max(1, dimension);
+            }
+
+            int? held = local.ValueKind == VariableValueKind.Str ? state.StrArray?.Length : state.IntArray?.Length;
+            if (state.Scope != local.Scope || state.ValueKind != local.ValueKind || state.TotalLength != length || held != length)
+            {
+                return false;
+            }
+        }
+
+        foreach (VariableSlotDescriptor local in plan.RefLocals)
+        {
+            FrameLocalSaveState state = saved[local.SlotId];
+            if (state.Scope != local.Scope || state.ValueKind != local.ValueKind)
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 

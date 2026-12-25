@@ -51,6 +51,41 @@ public sealed class GlyphRasterizerTests
     }
 
     [Fact]
+    public void NewFontsAskedForFromTwoThreads_AreBothAnswered()
+    {
+        using var fonts = new FontRegistry();
+        Exception? failure = null;
+        void Ask(string prefix)
+        {
+            try
+            {
+                for (int i = 0; i < 400 && Volatile.Read(ref failure) is null; i++)
+                {
+                    fonts.ResolveTypeface(prefix + i);
+                    fonts.ResolveCharacterFallback(0x4E00 + (prefix[0] * 1000) + i);
+                }
+            }
+            catch (Exception ex)
+            {
+                Volatile.Write(ref failure, ex);
+            }
+        }
+
+        var threads = "abcd".Select(c => new Thread(() => Ask(c.ToString()))).ToArray();
+        foreach (Thread thread in threads)
+        {
+            thread.Start();
+        }
+
+        foreach (Thread thread in threads)
+        {
+            thread.Join();
+        }
+
+        Assert.Null(failure);
+    }
+
+    [Fact]
     public void RoomComesFromTheCharacterNotFromTheHost()
     {
         foreach (bool answers in new[] { true, false })

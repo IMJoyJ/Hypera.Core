@@ -8,24 +8,42 @@ internal static class StreamReads
     /// </summary>
     public static byte[]? Bytes(Stream stream, int length)
     {
-        byte[] buffer = new byte[Math.Min(length, 64 * 1024)];
-        int filled = 0;
-        while (filled < length)
+        const int First = 64 * 1024;
+        if (length <= First || (stream.CanSeek && stream.Length - stream.Position >= length))
         {
-            if (filled == buffer.Length)
-            {
-                Array.Resize(ref buffer, (int)Math.Min(length, buffer.Length * 2L));
-            }
-
-            int read = stream.Read(buffer, filled, buffer.Length - filled);
-            if (read <= 0)
-            {
-                return null;
-            }
-
-            filled += read;
+            byte[] exact = new byte[length];
+            return stream.ReadAtLeast(exact, length, throwOnEndOfStream: false) == length ? exact : null;
         }
 
-        return buffer;
+        var pool = System.Buffers.ArrayPool<byte>.Shared;
+        byte[] buffer = pool.Rent(First);
+        try
+        {
+            int filled = 0;
+            while (filled < length)
+            {
+                if (filled == buffer.Length)
+                {
+                    byte[] bigger = pool.Rent((int)Math.Min(length, buffer.Length * 2L));
+                    buffer.AsSpan(0, filled).CopyTo(bigger);
+                    pool.Return(buffer);
+                    buffer = bigger;
+                }
+
+                int read = stream.Read(buffer, filled, Math.Min(buffer.Length, length) - filled);
+                if (read <= 0)
+                {
+                    return null;
+                }
+
+                filled += read;
+            }
+
+            return buffer.AsSpan(0, length).ToArray();
+        }
+        finally
+        {
+            pool.Return(buffer);
+        }
     }
 }

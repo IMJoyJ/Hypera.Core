@@ -5,6 +5,7 @@ using Hypera.Rendering;
 using Hypera.Tests.Plugins;
 using Hypera.VirtualFs;
 using Xunit;
+using Hypera.Tests.Compiler;
 using Hypera.Runtime;
 using Hypera.Runtime.Replay;
 
@@ -46,6 +47,102 @@ public sealed class DamagedFileTests
         }
 
         return host;
+    }
+
+    private const string SavingScript = """
+        @MAIN
+        FLAG:1 = 5
+        SAVEDATA 0, "x"
+        SAVEGLOBAL
+        FLAG:1 = 77
+        GLOBAL:0 = 88
+        ADDVOIDCHARA
+        INPUT
+        """;
+
+    [Theory]
+    [InlineData(false, "xml")]
+    [InlineData(false, "table")]
+    [InlineData(true, "xml")]
+    [InlineData(true, "table")]
+    public void ASaveWhoseDocumentOrTableCannotBeBuilt_IsRefused_AndChangesNothing(bool global, string damage)
+    {
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERB/MAIN.ERB", SavingScript);
+        vfs.AddFile("CSV/VarExtS.csv", "SAVE_XMLS,sx\nSAVE_DTS,sd\nGLOBAL_XMLS,gx\nGLOBAL_DTS,gd\n");
+        var storage = new InMemoryWritableStorage();
+        using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaGameLoadOptions { WritableStorage = storage });
+        LinkerTestKit.Start(host);
+        bool folder = host.Engine.Options.UseSaveFolder;
+        string path = global ? storage.GetGlobalSaveVirtualPath(folder) : storage.GetSaveSlotVirtualPath(0, folder);
+        EraSaveSnapshot snap = EraSaveSerializer.Load(storage.ReadAllBytes(path));
+        if (damage == "xml")
+        {
+            snap.VarExtVariables[global ? "gx" : "sx"] = EraSaveValue.FromXml("<a");
+        }
+        else
+        {
+            var table = new EraDataTableSnapshot
+            {
+                Columns = [new EraDataColumnDefinition("id", "long"), new EraDataColumnDefinition("v", "string")],
+            };
+            table.Rows.Add([1L, "x"]);
+            table.Rows.Add([1L, "y"]);
+            snap.VarExtVariables[global ? "gd" : "sd"] = EraSaveValue.FromDataTable(table);
+        }
+
+        storage.WriteAllBytes(path, EraSaveSerializer.Save(snap, EraSaveFormat.Binary));
+        string before = host.Engine.ComputeDeterministicStateDigestHex();
+
+        Assert.False(global ? host.Engine.LoadGlobal() : host.Engine.LoadFromSlot(0));
+
+        Assert.Equal(before, host.Engine.ComputeDeterministicStateDigestHex());
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("counter")]
+    [InlineData("registers")]
+    [InlineData("local")]
+    [InlineData("locals")]
+    public void ASaveState_WhoseFrameOrStatusNoEngineMakes_IsRefused_AndChangesNothing(string damage)
+    {
+        using HyperaGameHost host = LinkerTestKit.Game("@MAIN\n#DIM DYNAMIC DL, 8\nDL:2 = 3\nINPUT\nPRINTFORML {DL:5}\n@OTHER\nPRINTL b\nPRINTL c\n");
+        LinkerTestKit.Start(host);
+        using EngineSaveState taken = host.Engine.CaptureSaveState();
+        EngineSaveStatePayload payload = taken.RequirePayload();
+        using var state = new EngineSaveState(
+            taken.Metadata,
+            new EngineSaveStatePayload
+            {
+                Variables = payload.Variables,
+                Characters = payload.Characters,
+                CallStack =
+                [
+                    .. payload.CallStack.Select(f => damage switch
+                    {
+                        "counter" => f with { ProgramCounter = host.Engine.Module.Instructions.Length },
+                        "registers" => f with { IntRegisters = [], StrRegisters = [] },
+                        "local" => f with { LocalSlots = [.. f.LocalSlots.Select(l => l with { IntArray = [1] })] },
+                        "locals" => f with { LocalSlots = [] },
+                        _ => f,
+                    }),
+                ],
+                EventStack = payload.EventStack,
+                SystemFlow = payload.SystemFlow,
+                Console = payload.Console,
+                Graphics = payload.Graphics,
+                Sprites = payload.Sprites,
+                ObjectOwners = payload.ObjectOwners,
+                Engine = damage == "status" ? payload.Engine with { Status = (EngineStepStatus)255 } : payload.Engine,
+            });
+        string before = host.Engine.ComputeDeterministicStateDigestHex();
+
+        SaveStateRestoreResult result = host.Engine.ImportSaveState(SaveStateCodec.Serialize(state, 1));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(SaveStateRestoreFailureReason.CorruptPayload, result.FailureReason);
+        Assert.Equal(before, host.Engine.ComputeDeterministicStateDigestHex());
     }
 
     [Fact]

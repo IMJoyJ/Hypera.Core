@@ -37,7 +37,7 @@ public sealed partial class VariableStore
             public string?[]?[]? StrPages;
         }
 
-        private readonly Dictionary<VariableSlotStorage, Planned> _bySlot = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<VariableSlotStorage, Planned> _bySlot = new(snapshot.AllocatedSlots.Length, ReferenceEqualityComparer.Instance);
         private readonly Dictionary<string, Planned> _created = new(store._identComparer);
         private readonly HashSet<int> _takenIds = [];
         private readonly DataTableStore _tables = new();
@@ -246,12 +246,12 @@ public sealed partial class VariableStore
             bool ofPlugin = entry.Owner >= 0;
             if (_created.TryGetValue(entry.Name, out Planned? created))
             {
-                return Matches(created.Target) ? created : null;
+                return Matches(created.Target, entry, ofPlugin) ? created : null;
             }
 
             if (store.TryResolveExistingSlot(entry.Name, out int id) && store.TryGetSlot(id) is { } slot)
             {
-                return Matches(slot) && slot.IsUndoTrackable ? Plan(slot) : null;
+                return Matches(slot, entry, ofPlugin) && slot.IsUndoTrackable ? Plan(slot) : null;
             }
 
             // A variable of a plugin that is not linked is dropped.
@@ -281,7 +281,7 @@ public sealed partial class VariableStore
             };
             return storage.IsUndoTrackable ? Create(storage) : null;
 
-            bool Matches(VariableSlotStorage target) =>
+            static bool Matches(VariableSlotStorage target, VariableSlotSaveStateEntry entry, bool ofPlugin) =>
                 ofPlugin == (target.SlotId >= Plugins.LinkedPlugins.FirstPluginSlot)
                 && target.ValueKind == entry.ValueKind && target.Rank == entry.Rank;
         }
@@ -379,21 +379,24 @@ public sealed partial class VariableStore
             int pageSize = target.PageSizeElements;
             int pageCount = sound ? (int)(((long)length + pageSize - 1) / pageSize) : 0;
 
-            if (sound && entry.Encoding == VariableSlotStorageEncoding.PagedInt)
+            if (sound && entry.Encoding is VariableSlotStorageEncoding.PagedInt or VariableSlotStorageEncoding.PagedStr)
             {
-                sound = entry.IntPageCount == pageCount && (entry.IntPages ?? []).All(p =>
-                    (uint)p.PageIndex < (uint)pageCount && Fits(p.PageIndex, p.Values.Length));
-            }
-            else if (sound && entry.Encoding == VariableSlotStorageEncoding.PagedStr)
-            {
-                sound = entry.StrPageCount == pageCount && (entry.StrPages ?? []).All(p =>
-                    (uint)p.PageIndex < (uint)pageCount && Fits(p.PageIndex, p.Values.Length));
+                sound = PagesFit(entry, length, pageSize, pageCount);
             }
 
             if (!sound)
             {
                 throw new InvalidDataException($"Variable '{entry.Name}' has a shape that its values do not have.");
             }
+        }
+
+        private static bool PagesFit(VariableSlotSaveStateEntry entry, int length, int pageSize, int pageCount)
+        {
+            return entry.Encoding == VariableSlotStorageEncoding.PagedInt
+                ? entry.IntPageCount == pageCount && (entry.IntPages ?? []).All(p =>
+                    (uint)p.PageIndex < (uint)pageCount && Fits(p.PageIndex, p.Values.Length))
+                : entry.StrPageCount == pageCount && (entry.StrPages ?? []).All(p =>
+                    (uint)p.PageIndex < (uint)pageCount && Fits(p.PageIndex, p.Values.Length));
 
             bool Fits(int page, int values) => values <= pageSize && values >= Math.Min(pageSize, length - (page * pageSize));
         }

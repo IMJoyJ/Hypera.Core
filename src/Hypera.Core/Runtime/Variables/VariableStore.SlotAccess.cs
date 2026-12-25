@@ -288,29 +288,25 @@ public sealed partial class VariableStore
         long largest = 0;
         long globals = 0;
         long character = 0;
-        var counted = new HashSet<int>();
-
-        void Global(int slotId, long length)
+        void Global(long length)
         {
-            if (counted.Add(slotId))
-            {
-                largest = Math.Max(largest, length);
-                globals += length;
-            }
+            largest = Math.Max(largest, length);
+            globals += length;
         }
 
         foreach (VariableSlotStorage slot in EnumerateMaterializedSlots())
         {
             if (!slot.IsCharaData)
             {
-                Global(slot.SlotId, slot.TotalLength);
+                Global(slot.TotalLength);
             }
         }
 
         // A variable that no code has touched has no storage yet.
         foreach (VariableSlotDescriptor declared in _module?.StaticVariables ?? [])
         {
-            if (!declared.IsCharaData && declared.Scope != VariableScopeKind.CharacterDim)
+            if (!declared.IsCharaData && declared.Scope != VariableScopeKind.CharacterDim
+                && TryGetMaterializedSlot(declared.SlotId) is not { IsCharaData: false })
             {
                 long length = 1;
                 foreach (int dimension in declared.Dimensions)
@@ -318,7 +314,7 @@ public sealed partial class VariableStore
                     length *= Math.Max(1, dimension);
                 }
 
-                Global(declared.SlotId, length);
+                Global(length);
             }
         }
 

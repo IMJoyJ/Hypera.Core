@@ -39,7 +39,9 @@ public sealed partial class VariableStore
                 }
 
                 VariableSlotDescriptor desc = module.StaticVariables[i];
-                if (desc.IsGameDefined && IsBuiltinName(desc.Name))
+                if (desc.IsGameDefined
+                    && !desc.Name.Contains('@')
+                    && IsBuiltinName(desc.Name))
                 {
                     (gameOwnedBuiltinNames ??= new HashSet<string>(_identComparer)).Add(desc.Name);
                 }

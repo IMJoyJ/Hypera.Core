@@ -56,6 +56,7 @@ public sealed class FontRegistry : IDisposable
 
     private readonly Dictionary<string, List<SKTypeface>> _customFamilies = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _customTileFamilies = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _lookupGate = new();
     private readonly Dictionary<StyleCacheKey, SKTypeface> _systemTypefaces = [];
     private readonly Dictionary<CharFallbackKey, SKTypeface?> _fallbackTypefaces = [];
     private readonly Dictionary<StyleCacheKey, SKTypeface> _fallbackOwnedByStyle = [];
@@ -441,6 +442,14 @@ public sealed class FontRegistry : IDisposable
 
     public SKTypeface ResolveTypeface(string? familyName, FontStyleFlags style, out bool isCustomTileFont)
     {
+        lock (_lookupGate)
+        {
+            return ResolveTypefaceUnlocked(familyName, style, out isCustomTileFont);
+        }
+    }
+
+    private SKTypeface ResolveTypefaceUnlocked(string? familyName, FontStyleFlags style, out bool isCustomTileFont)
+    {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         bool wantBold = (style & FontStyleFlags.Bold) != 0;
@@ -519,6 +528,14 @@ public sealed class FontRegistry : IDisposable
     /// or Unicode symbols rendered with a Latin-only default font). Deduplicates native handles.
     /// </summary>
     public SKTypeface? ResolveCharacterFallback(int codePoint, FontStyleFlags style = FontStyleFlags.Regular)
+    {
+        lock (_lookupGate)
+        {
+            return ResolveCharacterFallbackUnlocked(codePoint, style);
+        }
+    }
+
+    private SKTypeface? ResolveCharacterFallbackUnlocked(int codePoint, FontStyleFlags style)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (codePoint < 0x20)

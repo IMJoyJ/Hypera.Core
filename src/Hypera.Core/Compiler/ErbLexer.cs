@@ -539,6 +539,21 @@ public sealed partial class ErbLexer
         int lineNo,
         DiagnosticBag diagnostics)
     {
+        bool anyMacro = false;
+        foreach (ErbToken token in tokens)
+        {
+            if (token.Kind == ErbTokenKind.Identifier && !string.IsNullOrEmpty(token.Text) && _macroResolver!(token.Text) is not null)
+            {
+                anyMacro = true;
+                break;
+            }
+        }
+
+        if (!anyMacro)
+        {
+            return tokens;
+        }
+
         // Tokens still to read, the next one on top: a replacement is read again for macros of its own.
         var pending = new Stack<ErbToken>(tokens.Length);
         for (int k = tokens.Length - 1; k >= 0; k--)

@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Xml;
 using Hypera.Bytecode;
 using Hypera.Data;
 using Hypera.Persistence;
@@ -37,12 +39,13 @@ public sealed partial class EmueraEngine
             string relPath = _writableStorage.GetSaveSlotVirtualPath(slotNo, Options.UseSaveFolder);
             if (_writableStorage.FileExists(relPath))
             {
-                if (!TryLoadSaveData(_writableStorage.ReadAllBytes(relPath), relPath, out EraSaveSnapshot? loaded))
+                if (!TryLoadSaveData(_writableStorage.ReadAllBytes(relPath), relPath, out EraSaveSnapshot? loaded)
+                    || !TryParseVarExt(vars, loaded, isGlobal: false, relPath, out ParsedVarExt? parsed))
                 {
                     return false;
                 }
 
-                ApplyEraSaveSnapshot(vars, loaded, slotNo);
+                ApplyEraSaveSnapshot(vars, loaded, parsed, slotNo);
                 vars.UnlinkedSaveValues = UnlinkedValues(loaded);
                 ClearUndoHistory();
                 return true;
@@ -151,20 +154,22 @@ public sealed partial class EmueraEngine
             string rel = _writableStorage.GetGlobalSaveVirtualPath(Options.UseSaveFolder);
             if (_writableStorage.FileExists(rel))
             {
-                if (!TryLoadSaveData(_writableStorage.ReadAllBytes(rel), rel, out EraSaveSnapshot? loaded))
+                if (!TryLoadSaveData(_writableStorage.ReadAllBytes(rel), rel, out EraSaveSnapshot? loaded)
+                    || !TryParseVarExt(vars, loaded, isGlobal: true, rel, out ParsedVarExt? parsed))
                 {
                     return false;
                 }
 
-                ApplyGlobalSnapshot(vars, loaded);
+                ApplyGlobalSnapshot(vars, loaded, parsed);
                 vars.UnlinkedGlobalsDropped = false;
                 return true;
             }
         }
 
-        if (_memoryGlobalSnapshot is not null)
+        if (_memoryGlobalSnapshot is not null
+            && TryParseVarExt(vars, _memoryGlobalSnapshot, isGlobal: true, "global", out ParsedVarExt? kept))
         {
-            ApplyGlobalSnapshot(vars, _memoryGlobalSnapshot);
+            ApplyGlobalSnapshot(vars, _memoryGlobalSnapshot, kept);
             vars.UnlinkedGlobalsDropped = false;
             return true;
         }
@@ -262,7 +267,7 @@ public sealed partial class EmueraEngine
         return snap;
     }
 
-    private static void ApplyEraSaveSnapshot(VariableStore vars, EraSaveSnapshot snap, int slotNo)
+    private static void ApplyEraSaveSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed, int slotNo)
     {
         vars.ResetNonGlobalVariables();
 
@@ -292,7 +297,7 @@ public sealed partial class EmueraEngine
         }
 
         // 3. Restore VarExt containers (Map / Xml / DataTable)
-        ApplyVarExtSnapshot(vars, snap.VarExtVariables, isGlobal: false);
+        ApplyVarExtSnapshot(vars, snap.VarExtVariables, parsed, isGlobal: false);
 
         vars.LastLoadNo = slotNo;
         vars.LastLoadVersion = snap.Header.ScriptVersion;
@@ -315,7 +320,7 @@ public sealed partial class EmueraEngine
         return sameKind && Math.Max(1, (int)val.DataType & 3) == Math.Max(1, slot.Rank);
     }
 
-    private static void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap)
+    private static void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed)
     {
         foreach ((string name, EraSaveValue val) in snap.Variables)
         {
@@ -331,7 +336,7 @@ public sealed partial class EmueraEngine
             UnpackSaveValueIntoSlot(slot, val);
         }
 
-        ApplyVarExtSnapshot(vars, snap.VarExtVariables, isGlobal: true);
+        ApplyVarExtSnapshot(vars, snap.VarExtVariables, parsed, isGlobal: true);
     }
 
     private static void ApplyCharacterVarDict(CharacterStore chars, int charaIdx, Dictionary<string, EraSaveValue> dict)
@@ -549,7 +554,40 @@ public sealed partial class EmueraEngine
         }
     }
 
-    private static void ApplyVarExtSnapshot(VariableStore vars, Dictionary<string, EraSaveValue> varExt, bool isGlobal)
+    private sealed record ParsedVarExt(Dictionary<string, XmlDocument> Xmls, DataTableStore Tables);
+
+    private bool TryParseVarExt(
+        VariableStore vars, EraSaveSnapshot snap, bool isGlobal, string name, [NotNullWhen(true)] out ParsedVarExt? parsed)
+    {
+        var result = new ParsedVarExt(new Dictionary<string, XmlDocument>(StringComparer.Ordinal), new DataTableStore());
+        foreach ((string key, EraSaveValue val) in snap.VarExtVariables)
+        {
+            try
+            {
+                if (val.DataType == EraSaveDataType.Xml && (isGlobal ? vars.Xmls.IsGlobal(key) : vars.Xmls.IsSavedata(key)))
+                {
+                    result.Xmls[key] = XmlStore.ParseXml(val.AsXml());
+                }
+                else if (val.DataType == EraSaveDataType.DataTable
+                    && (isGlobal ? vars.DataTables.IsGlobal(key) : vars.DataTables.IsSavedata(key)))
+                {
+                    result.Tables.ImportSnapshot(key, val.AsDataTable());
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                RecordDiagnostic("IO", $"Cannot read '{name}': {ex.Message}");
+                parsed = null;
+                return false;
+            }
+        }
+
+        parsed = result;
+        return true;
+    }
+
+    private static void ApplyVarExtSnapshot(
+        VariableStore vars, Dictionary<string, EraSaveValue> varExt, ParsedVarExt parsed, bool isGlobal)
     {
         foreach ((string key, EraSaveValue val) in varExt)
         {
@@ -565,14 +603,14 @@ public sealed partial class EmueraEngine
                 case EraSaveDataType.Xml:
                     if (isGlobal ? vars.Xmls.IsGlobal(key) : vars.Xmls.IsSavedata(key))
                     {
-                        vars.Xmls.SetDocumentFromSnapshot(key, val.AsXml());
+                        vars.Xmls.SetDocument(key, parsed.Xmls[key]);
                     }
 
                     break;
                 case EraSaveDataType.DataTable:
                     if (isGlobal ? vars.DataTables.IsGlobal(key) : vars.DataTables.IsSavedata(key))
                     {
-                        vars.DataTables.ImportSnapshot(key, val.AsDataTable());
+                        vars.DataTables.Adopt(key, parsed.Tables);
                     }
 
                     break;
