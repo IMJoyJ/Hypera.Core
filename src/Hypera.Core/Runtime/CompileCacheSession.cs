@@ -9,6 +9,7 @@ using Hypera.Configuration;
 using Hypera.Diagnostics;
 using Hypera.Localization;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.VirtualFs;
 
 namespace Hypera.Runtime;
@@ -69,12 +70,13 @@ internal sealed class CompileCacheSession
     public bool TryLoad(
         CompilerOptions options,
         bool isDebugMode,
+        ImmutableArray<PluginInstruction> provided,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out BytecodeModule? module,
         out ImmutableArray<Diagnostic> diagnostics)
     {
         module = null;
         diagnostics = [];
-        _manifestKey = ManifestKey(options, isDebugMode);
+        _manifestKey = ManifestKey(options, isDebugMode, provided);
         try
         {
             if (!TryReadEnvelope(_manifestKey, out ArraySegment<byte> manifest))
@@ -143,7 +145,7 @@ internal sealed class CompileCacheSession
         }
     }
 
-    private string ManifestKey(CompilerOptions options, bool isDebugMode) => Hash(writer =>
+    private string ManifestKey(CompilerOptions options, bool isDebugMode, ImmutableArray<PluginInstruction> provided) => Hash(writer =>
     {
         writer.Write(Magic);
         writer.Write(_engineBuild.ToByteArray());
@@ -155,6 +157,12 @@ internal sealed class CompileCacheSession
         writer.Write(_limits.ToString());
         writer.Write(string.Join('\n', _limits.SupportedFeatures.Order(StringComparer.Ordinal)));
         writer.Write(isDebugMode);
+        writer.Write(provided.Length);
+        foreach (PluginInstruction instruction in provided)
+        {
+            writer.Write(new ExtensionDeclaration(instruction.Signature, instruction.IsForm, default, null).DeclaredForm);
+        }
+
         WriteAnswers(writer, _data.Answers());
     });
 

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "example.signboard",
+  "version": "1.0.0",
+  "name": "Signboard",
+  "author": "Hypera",
+  "engine": "6.0",
+  "priority": 10,
+  "instructions": [
+    { "name": "TEXT_BGC_ON", "params": ["INT color", "INT percent"], "handler": "SIGN_BGC_ON" },
+    { "name": "TEXT_BGC_OFF", "params": [], "handler": "SIGN_BGC_OFF" },
+    { "name": "UNCHECKED_ADD", "params": ["INT a", "INT b"], "returns": "INT", "handler": "SIGN_ADD" },
+    { "name": "UNCHECKED_MUL", "params": ["INT a", "INT b"], "returns": "INT", "handler": "SIGN_MUL" }
+  ]
+}

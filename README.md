@@ -130,6 +130,18 @@ using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaG
 
 Store `resolution.Settings` with `PluginSettings.ToUtf8Json()` when it differs from `settings`, so that the order stays fixed. `catalog.Broken`, `resolution.LeftOut` and `host.Binding` say what was not used and why. A server that must not run code from game packages sets `PluginPolicy.AllowShipped` to `false`. Authors ship a plugin inside a game as `plugins/<folder>`, which `PluginPackageWriter.PackShipped` checks and compiles.
 
+## Commands of Modified Engines
+
+Some games come with a changed Emuera and use commands of their own without declaring them. A plugin can provide those. The host turns this on with `DeclarePluginInstructions = true` in `HyperaGameLoadOptions`, beside `Plugins`. When the game is then compiled from source, it may use every instruction and expression function of those plugins as if it had declared it with `#HPR_INSTR`, `#HPR_FUNC` or `#HPR_FUNCS`.
+
+- A name that the engine has, or that the game uses for a function, variable or macro, keeps that meaning.
+- Where two plugins provide one name, the first in the player's order decides how it is written.
+- Only names that stand in the game's scripts are taken over. A plugin that the game does not use changes nothing, and save states stay valid.
+- The compiled `.heb` is a normal v5 file that lists these names in its import table, so the same plugins serve it without the option.
+- Bytecode that was compiled before, a `SharedPackage` or a `game.heb` in the package, stays as it is.
+
+[`ProvidedPlugin`](tests/Hypera.Core.Tests/Fixtures/ProvidedPlugin) is an example: a game that uses `TEXT_BGC_ON`, `TEXT_BGC_OFF`, `UNCHECKED_ADD` and `UNCHECKED_MUL` without a declaration, and the plugin that provides them. A plugin is ERB, so it can provide what ERB and the `HPR_*` effects can do. A command that needs something else from the engine or the host, such as new layout, the state of the audio or input devices, or a call by a whole expression in a string, cannot be done this way. DLL plugins that a game calls with `CALLSHARP` are host code too.
+
 ## Screen and Audio Effects (`HPR_*`)
 
 Games and plugins can use these without a plugin. Colors are `0xRRGGBB`, opacity is 0 to 255, times are milliseconds. Every argument is required, and a value out of range is an error at that line.

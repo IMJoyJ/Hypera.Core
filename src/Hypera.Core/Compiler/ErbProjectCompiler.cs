@@ -1,8 +1,10 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Diagnostics;
+using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
 
@@ -74,6 +76,9 @@ public sealed partial class ErbProjectCompiler
         get;
         init => field = value ?? throw new ArgumentNullException(nameof(BytecodeLimits));
     } = BytecodeReadOptions.Default;
+
+    /// <summary>Instructions of plugins that the game may use without declaring them.</summary>
+    public ImmutableArray<PluginInstruction> ProvidedInstructions { get; init; }
 
     /// <summary>
     /// Compiles an entire Emuera game directory or VFS into a <see cref="BytecodeModule"/>.
@@ -219,6 +224,7 @@ public sealed partial class ErbProjectCompiler
 
         erhCompiler.FinalizeGlobalDimDeclarations(diagnostics);
         symbols.ValidateExtensionNames(diagnostics);
+        symbols.DeclareProvidedInstructions(NamedByTheGame(ProvidedInstructions, parsedUnits, symbols));
         if (_options.CompatiErrorLine && diagnostics.HasErrors)
         {
             diagnostics.DowngradeErrorsFrom(0);
@@ -419,6 +425,33 @@ public sealed partial class ErbProjectCompiler
 
         var result = new CompilationResult(module, symbols, diagnostics.ToImmutableArray());
         return ThroughFile.Value is { } throughFile ? throughFile(result, external) : result;
+    }
+
+    /// <summary>
+    /// Leaves out what the game's text does not contain, so that a plugin the game has nothing to do with does not
+    /// change its bytecode, on which its save states depend.
+    /// </summary>
+    private static ImmutableArray<PluginInstruction> NamedByTheGame(
+        ImmutableArray<PluginInstruction> provided, List<ParsedFunctionUnit> units, SymbolTable symbols)
+    {
+        if (provided.IsDefaultOrEmpty)
+        {
+            return [];
+        }
+
+        SearchValues<string> names = SearchValues.Create([.. provided.Select(static p => p.Signature.Name)], StringComparison.OrdinalIgnoreCase);
+        var named = new HashSet<PluginInstruction>();
+        foreach (string text in units
+            .SelectMany(static u => u.BodyLines.Select(static l => l.Text).Prepend(u.RawArgsTail))
+            .Concat(symbols.Macros.Values.Select(static m => m.Body)))
+        {
+            if (text.AsSpan().ContainsAny(names))
+            {
+                named.UnionWith(provided.Where(p => text.Contains(p.Signature.Name, StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        return [.. provided.Where(named.Contains)];
     }
 
     private sealed class ParsedFunctionUnit(

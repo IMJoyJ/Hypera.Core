@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
+using Hypera.Plugins;
 
 namespace Hypera.Compiler;
 
@@ -252,6 +253,35 @@ public sealed partial class SymbolTable
         {
             _extensions[i].Index = i;
         }
+    }
+
+    internal void DeclareProvidedInstructions(ImmutableArray<PluginInstruction> provided)
+    {
+        if (provided.IsDefaultOrEmpty || External.IsPluginUnit)
+        {
+            return;
+        }
+
+        HashSet<string> taken = new(_macros.Keys, StringComparer.OrdinalIgnoreCase);
+        taken.UnionWith(_globalVariables.Keys);
+        taken.UnionWith(_funcRefs.Keys);
+        taken.UnionWith(_allFunctions.Select(f => f.Name));
+        taken.UnionWith(_allFunctions.SelectMany(f => f.PrivateVariables.Keys));
+
+        foreach (PluginInstruction instruction in provided)
+        {
+            var declaration = new ExtensionDeclaration(instruction.Signature, instruction.IsForm, default, null);
+            string name = declaration.Name;
+            if (!HasReservedPrefix(name)
+                && !_extensionsByName.ContainsKey(name)
+                && !taken.Contains(name)
+                && BuiltinKindOf(name, declaration.IsStatement) is null)
+            {
+                AddExtension(declaration);
+            }
+        }
+
+        SortExtensions();
     }
 
     /// <summary>Checks against names that are only known after all sources have been scanned.</summary>

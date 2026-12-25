@@ -110,6 +110,12 @@ public sealed class HyperaGameLoadOptions
     public ImmutableArray<PluginPackage> Plugins { get; init; }
 
     /// <summary>
+    /// When the game is compiled from source, it may use what <see cref="Plugins"/> provide without declaring it.
+    /// A name of the engine or of the game wins. Has no effect with <see cref="SharedPackage"/> or prebuilt bytecode.
+    /// </summary>
+    public bool DeclarePluginInstructions { get; init; }
+
+    /// <summary>
     /// Optional pluggable <see cref="IWritableUserStorage"/> backend (e.g. <see cref="InMemoryWritableStorage"/>
     /// for Web/Server IndexedDB sync, or custom quota-enforced storage). Takes precedence over
     /// <see cref="WritableSaveDirectory"/> and <see cref="SaveDirectory"/>.
@@ -667,6 +673,9 @@ public sealed class HyperaGameHost : IDisposable
         BytecodeCompatibilityException? fallback = null;
         bool loadedFromCache = false;
         ImmutableArray<Diagnostic> compilationDiagnostics = [];
+        ImmutableArray<PluginInstruction> provided = opts.DeclarePluginInstructions
+            ? [.. plugins.SelectMany(static p => p.Manifest.Instructions)]
+            : [];
         CompileCacheSession? cache = opts.SharedPackage is not null || preloadedModule is not null
             ? null
             : CompileCacheSession.Open(opts, vfs, ct);
@@ -674,7 +683,7 @@ public sealed class HyperaGameHost : IDisposable
         BytecodeModule CompileOrReadCache()
         {
             if (cache is not null
-                && cache.TryLoad(compilerOptions, opts.IsDebugMode, out BytecodeModule? cached, out compilationDiagnostics))
+                && cache.TryLoad(compilerOptions, opts.IsDebugMode, provided, out BytecodeModule? cached, out compilationDiagnostics))
             {
                 loadedFromCache = true;
                 return cached;
@@ -687,6 +696,7 @@ public sealed class HyperaGameHost : IDisposable
             var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData)
             {
                 BytecodeLimits = opts.BytecodeReadOptions ?? BytecodeReadOptions.Default,
+                ProvidedInstructions = provided,
             };
             compilation = compiler.CompileProject(cache?.CompilerFiles ?? vfs, throwOnError: true);
             compilationDiagnostics = compilation.Diagnostics;
