@@ -150,23 +150,25 @@ public sealed class GlyphRasterizerTests
     {
         var host = new BlockRasterizer();
         using var fonts = new FontRegistry();
-        using var glyphs = new GlyphMeasurer(fonts) { Rasterizer = host };
+        using var glyphs = new GlyphMeasurer(fonts) { Rasterizer = host, TreatAsMissing = static _ => true };
         string Character(int i) => char.ConvertFromUtf32(0x100000 + i);
+        using var bitmap = new SKBitmap(64, 64);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Scale(4);
 
         for (int i = 0; i < 20_000; i++)
         {
             // Sixteen times the size, so that 20,000 of them are far more than the limit.
-            using var bitmap = new SKBitmap(64, 64);
-            using var canvas = new SKCanvas(bitmap);
-            canvas.Scale(4);
             glyphs.DrawText(canvas, Character(i), 0, 0, Size, "MS Gothic", FontStyleFlags.Regular, SKColors.White);
             Assert.True(glyphs.GlyphMaskBytes <= GlyphMeasurer.MaxGlyphMaskBytes);
         }
 
         Assert.Equal(20_000, host.Runs.Count);
-        using SKBitmap recent = Draw(glyphs, Character(19_999), SKColors.White);
-        using SKBitmap old = Draw(glyphs, Character(0), SKColors.White);
-        Assert.Equal(20_002, host.Runs.Count);
+        // The most recent mask is still cached; the oldest was evicted to stay within MaxGlyphMaskBytes.
+        glyphs.DrawText(canvas, Character(19_999), 0, 0, Size, "MS Gothic", FontStyleFlags.Regular, SKColors.White);
+        Assert.Equal(20_000, host.Runs.Count);
+        glyphs.DrawText(canvas, Character(0), 0, 0, Size, "MS Gothic", FontStyleFlags.Regular, SKColors.White);
+        Assert.Equal(20_001, host.Runs.Count);
     }
 
     private static GlyphMeasurer WithEverythingMissing(FontRegistry fonts) =>
