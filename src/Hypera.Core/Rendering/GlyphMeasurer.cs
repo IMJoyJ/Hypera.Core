@@ -16,6 +16,7 @@ public sealed partial class GlyphMeasurer : IDisposable
     private const int MaxWidthCacheEntries = 4096;
     private const int MaxDrawPlanCacheEntries = 2048;
     private const int MaxCachedStringLength = 512;
+    private const int MaxRunWidthCacheEntries = 4096;
 
     private readonly object _sync = new();
     private readonly object _frameGate = new();
@@ -33,6 +34,7 @@ public sealed partial class GlyphMeasurer : IDisposable
     private readonly HarfBuzzSharp.Buffer _reusableHbBuffer = new();
     private readonly SKPaint _reusableFillPaint = new() { Style = SKPaintStyle.Fill };
     private readonly SKPaint _reusableStrokePaint = new() { Style = SKPaintStyle.Stroke };
+    private int _runWidthCount;
     private bool _disposed;
 
     public GlyphMeasurer(FontRegistry fontRegistry)

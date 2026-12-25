@@ -90,6 +90,7 @@ public sealed partial class GlyphMeasurer
         public required SKFontMetrics Metrics { get; init; }
         public required float BaselineOffset { get; init; }
         public float FullWidthAdvance { get; set; } = -1f;
+        public Dictionary<string, float> RunWidths { get; } = new(StringComparer.Ordinal);
 
         public void Dispose() => Font.Dispose();
     }

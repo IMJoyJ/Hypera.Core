@@ -33,6 +33,7 @@ public sealed partial class GlyphMeasurer
                 _rasterizer = value;
                 _widthCache.Clear();
                 _widthCacheOrder.Clear();
+                ClearRunWidthsLocked();
                 foreach (CachedDrawPlan plan in _drawPlanCache.Values)
                 {
                     plan.Dispose();

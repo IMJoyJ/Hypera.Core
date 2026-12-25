@@ -41,6 +41,40 @@ public sealed partial class GlyphMeasurer
 
     private float MeasureRunWithEntryLocked(ReadOnlySpan<char> text, CachedFontEntry entry, FontStyleFlags style)
     {
+        if (text.Length > MaxCachedStringLength)
+        {
+            return MeasureRunUncachedLocked(text, entry, style);
+        }
+
+        Dictionary<string, float>.AlternateLookup<ReadOnlySpan<char>> widths = entry.RunWidths.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (widths.TryGetValue(text, out float cached))
+        {
+            return cached;
+        }
+
+        float width = MeasureRunUncachedLocked(text, entry, style);
+        if (_runWidthCount >= MaxRunWidthCacheEntries)
+        {
+            ClearRunWidthsLocked();
+        }
+
+        widths[text] = width;
+        _runWidthCount++;
+        return width;
+    }
+
+    private void ClearRunWidthsLocked()
+    {
+        foreach (CachedFontEntry entry in _fontCache.Values)
+        {
+            entry.RunWidths.Clear();
+        }
+
+        _runWidthCount = 0;
+    }
+
+    private float MeasureRunUncachedLocked(ReadOnlySpan<char> text, CachedFontEntry entry, FontStyleFlags style)
+    {
         if (entry.IsCrispTileMode)
         {
             return MeasureCrispTileRunWidthLocked(text, entry);
