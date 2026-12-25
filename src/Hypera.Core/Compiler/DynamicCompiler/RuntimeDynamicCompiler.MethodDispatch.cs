@@ -44,7 +44,9 @@ public sealed partial class RuntimeDynamicCompiler
         }
 
         BuildScratchBuiltinCall(bm, engine, frame, out CallFrame scratchFrame, out Instruction insn);
-        return VmBuiltinExecutor.ExecuteBuiltinMethodInt(engine, scratchFrame, insn);
+        return engine.TryRunWrappedMethod(scratchFrame, insn)
+            ? scratchFrame.IntRegisters[0]
+            : VmBuiltinExecutor.ExecuteBuiltinMethodInt(engine, scratchFrame, insn);
     }
 
     private string EvalBuiltinMethodStr(BuiltinMethodCallExpr bm, EmueraEngine engine, CallFrame? frame)
@@ -68,7 +70,9 @@ public sealed partial class RuntimeDynamicCompiler
         }
 
         BuildScratchBuiltinCall(bm, engine, frame, out CallFrame scratchFrame, out Instruction insn);
-        return VmBuiltinExecutor.ExecuteBuiltinMethodStr(engine, scratchFrame, insn);
+        return engine.TryRunWrappedMethod(scratchFrame, insn)
+            ? scratchFrame.StrRegisters[0] ?? string.Empty
+            : VmBuiltinExecutor.ExecuteBuiltinMethodStr(engine, scratchFrame, insn);
     }
 
     private void BuildScratchBuiltinCall(

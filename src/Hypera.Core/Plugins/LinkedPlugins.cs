@@ -103,6 +103,8 @@ internal sealed class LinkedPlugins
     /// <summary>Which plugin has the function of a linked name.</summary>
     public required IReadOnlyDictionary<string, PluginUnit> FunctionOwners { get; init; }
 
+    public WrapTable Wraps { get; init; } = WrapTable.None;
+
     public VariableSlotDescriptor? TryGetDescriptor(int slotId)
     {
         int index = slotId - FirstPluginSlot;

@@ -755,6 +755,19 @@ public static partial class BytecodeVerifier
                     return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
                 }
 
+                case OpCode.CallBase:
+                {
+                    const int known = 0xFFFF | BytecodeAbi.DynamicCallTryBit | BytecodeAbi.DynamicCallHasRefWindowBit;
+                    if ((insn.Immediate & ~known) != 0)
+                    {
+                        localError = $"Function '{fn.Name}' PC {pc} ({insn.Op}): unknown flags in Immediate=0x{insn.Immediate:X8}.";
+                        return false;
+                    }
+
+                    if ((insn.Immediate & BytecodeAbi.DynamicCallTryBit) != 0 && !CheckStr((ushort)(insn.Immediate & 0xFFFF), "Immediate(nameStrReg)")) return false;
+                    return CheckUserCallWindow(fn, pc, insn, intRegs, strRegs, ref maxInt, ref maxStr, out localError);
+                }
+
                 case OpCode.CallEventGroup:
                 case OpCode.CallSharpPlugin:
                     return (uint)insn.Immediate < (uint)strConstCount || CheckStr(insn.A, "A");
@@ -923,7 +936,7 @@ public static partial class BytecodeVerifier
             }
         }
 
-        if (argCount > 0 && BytecodeAbi.HasDynamicCallRefWindow(in insn))
+        if (argCount > 0 && BytecodeAbi.HasRefWindow(in insn))
         {
             int refBase = BytecodeAbi.GetDynamicCallRefWindowBase(insn.B, argCount);
             int lastRefReg = refBase + argCount - 1;

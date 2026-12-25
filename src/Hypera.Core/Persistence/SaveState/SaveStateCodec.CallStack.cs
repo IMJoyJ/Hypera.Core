@@ -8,6 +8,7 @@ public static partial class SaveStateCodec
 
     // A frame of a function from a game or plugin file. An engine that pushes frames of its own adds a kind.
     private const byte ScriptFrameKind = 0;
+    private const byte WrapLayerFrameKind = 2;
     private const int GameOwner = -1;
 
     private static void WriteCallStackSection(
@@ -36,7 +37,7 @@ public static partial class SaveStateCodec
         for (int f = 0; f < frames.Length; f++)
         {
             CallFrameSaveState fr = frames[f];
-            w.Write(ScriptFrameKind);
+            w.Write(fr.IsWrapLayer ? WrapLayerFrameKind : ScriptFrameKind);
             w.Write(fr.Owner);
             w.Write(fr.FunctionId);
             WriteString(w, fr.FunctionName);
@@ -89,7 +90,8 @@ public static partial class SaveStateCodec
         var frames = new CallFrameSaveState[count];
         for (int f = 0; f < count; f++)
         {
-            if (r.ReadByte() != ScriptFrameKind)
+            byte kind = r.ReadByte();
+            if (kind is not (ScriptFrameKind or WrapLayerFrameKind))
             {
                 throw NewerVersion();
             }
@@ -155,7 +157,8 @@ public static partial class SaveStateCodec
                 NestedStrForms: nestedStrForms,
                 LocalSlots: locals,
                 ArgumentCount: argumentCount,
-                Owner: owner);
+                Owner: owner,
+                IsWrapLayer: kind == WrapLayerFrameKind);
         }
 
         return frames;

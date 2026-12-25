@@ -332,7 +332,8 @@ internal sealed record CallFrameSaveState(
     string[] NestedStrForms,
     FrameLocalSaveState[] LocalSlots,
     int ArgumentCount = 0,
-    int Owner = -1);
+    int Owner = -1,
+    bool IsWrapLayer = false);
 
 internal sealed record EventDispatchCursorSaveState(
     string EventName,

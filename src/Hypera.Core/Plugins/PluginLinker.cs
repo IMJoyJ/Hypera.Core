@@ -94,14 +94,45 @@ public static class PluginLinker
         [
             .. plugins.Select(p => failed.TryGetValue(p.Id, out Diagnostic failure)
                 ? new BindingCandidate(p.Id, [], [], failure)
-                : new BindingCandidate(p.Id, p.Manifest.Instructions, p.Module.ExtensionImports, Obstacle(shared, p))),
+                : new BindingCandidate(p.Id, p.Manifest.Instructions, p.Module.ExtensionImports, Obstacle(shared, p))
+                {
+                    IsAlwaysLinked = p.Manifest.Wraps.Any(w => WrapLinker.IsPresent(game, w)),
+                }),
         ];
         BindingReport report = PluginBinder.Bind(game.ExtensionImports, candidates);
 
         ImmutableHashSet<string> linked = [.. report.Plugins.Where(static p => p.State == PluginBindingState.Linked).Select(static p => p.Id)];
-        return linked.IsEmpty
-            ? new(game, report)
-            : new(Merge(shared, [.. plugins.Where(p => linked.Contains(p.Id))], report), report);
+        if (linked.IsEmpty)
+        {
+            return new(game, report);
+        }
+
+        FunctionDescriptor? HandlerOf(string instruction) =>
+            plugins.FirstOrDefault(p => p.Id == ProviderOf(report, instruction)) is { } provider
+                ? HandlerFunction(provider, instruction)
+                : null;
+
+        foreach (PluginPackage plugin in plugins.Where(p => linked.Contains(p.Id)))
+        {
+            if (WrapLinker.InstructionObstacle(plugin, plugins, HandlerOf) is { } obstacle)
+            {
+                failed.Add(plugin.Id, obstacle);
+                return LinkSet(shared, plugins, failed);
+            }
+        }
+
+        BytecodeModule module = Merge(shared, [.. plugins.Where(p => linked.Contains(p.Id))], report);
+        return new(module, module.Linked!.Report);
+    }
+
+    private static string? ProviderOf(BindingReport report, string instruction) =>
+        report.Plugins.FirstOrDefault(p => p.Serves.Contains(instruction, StringComparer.OrdinalIgnoreCase))?.Id;
+
+    private static FunctionDescriptor HandlerFunction(PluginPackage plugin, string instruction)
+    {
+        string handler = plugin.Manifest.Instructions.First(
+            i => string.Equals(i.Signature.Name, instruction, StringComparison.OrdinalIgnoreCase)).Handler;
+        return plugin.Module.Functions[plugin.Module.GetEngineFunctionNameMap()[handler]];
     }
 
     /// <summary>Why a plugin cannot run together with a game.</summary>
@@ -133,7 +164,7 @@ public static class PluginLinker
             }
         }
 
-        return null;
+        return WrapLinker.Obstacle(game, plugin);
     }
 
     /// <summary>Why a plugin could not be linked into any game.</summary>
@@ -160,6 +191,16 @@ public static class PluginLinker
                 return PluginProblems.Error(
                     "HPX2106", plugin.Location, "'{0}' cannot be used, because it lacks the function '@{1}' of its instruction '{2}'.",
                     plugin.Id, instruction.Handler, instruction.Signature.Name);
+            }
+        }
+
+        foreach (PluginWrap wrap in plugin.Manifest.Wraps)
+        {
+            if (!module.GetEngineFunctionNameMap().ContainsKey(wrap.Handler))
+            {
+                return PluginProblems.Error(
+                    "HPX2106", plugin.Location, "'{0}' cannot be used, because it lacks the function '@{1}' of its instruction '{2}'.",
+                    plugin.Id, wrap.Handler, wrap.Target);
             }
         }
 
@@ -305,13 +346,30 @@ public static class PluginLinker
             Bindings(unit.Id, unit.Package.Module.ExtensionImports.Length).CopyTo(unit.Bindings, 0);
         }
 
+        (WrapTable wraps, ImmutableArray<Instruction> gameInstructions) = WrapLinker.Build(
+            game,
+            all,
+            functions,
+            builtins,
+            instruction => ProviderOf(report, instruction) is { } provider && all.FirstOrDefault(u => u.Id == provider) is { } unit
+                ? unit.FunctionBase + HandlerFunction(unit.Package, instruction).FunctionId
+                : -1);
+        report = report with
+        {
+            Wraps =
+            [
+                .. wraps.Chains.Select(static c => new WrapBinding(
+                    c.Target, [.. c.Layers.Reverse().Where(static l => !l.IsBase).Select(static l => l.Owner!.Id)])),
+            ],
+        };
+
         return new BytecodeModule
         {
             Header = game.Header,
             ModuleFlags = game.ModuleFlags,
             CompilerOptions = game.CompilerOptions,
             ReplaceConfig = game.ReplaceConfig,
-            Instructions = game.Instructions,
+            Instructions = gameInstructions,
             DenseIntJumpTables = game.DenseIntJumpTables,
             SparseIntJumpTables = game.SparseIntJumpTables,
             StringJumpTables = game.StringJumpTables,
@@ -330,11 +388,12 @@ public static class PluginLinker
             {
                 Game = game,
                 Units = all,
-                GameBindings = Bindings(null, game.ExtensionImports.Length),
+                GameBindings = [.. Bindings(null, game.ExtensionImports.Length).Select(wraps.TopOf)],
                 Report = report,
                 Variables = variables.ToImmutable(),
                 SlotsByName = slotsByName,
                 FunctionOwners = functionOwners,
+                Wraps = wraps,
             },
         };
     }

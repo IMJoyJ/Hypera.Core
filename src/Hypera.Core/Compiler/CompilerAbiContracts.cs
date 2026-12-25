@@ -296,6 +296,9 @@ public static class BytecodeAbi
         insn.Op is OpCode.CallDynamic or OpCode.JumpFuncDynamic
         && (insn.Immediate & DynamicCallHasRefWindowBit) != 0;
 
+    internal static bool HasRefWindow(in Instruction insn) =>
+        HasDynamicCallRefWindow(in insn) || (insn.Op == OpCode.CallBase && (insn.Immediate & DynamicCallHasRefWindowBit) != 0);
+
     public static int GetDynamicCallRefWindowBase(ushort intBase, int argCount) =>
         intBase + (argCount > MaxInlineUserCallArgs ? argCount * 2 : argCount);
 

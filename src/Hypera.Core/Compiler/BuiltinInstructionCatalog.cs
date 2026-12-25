@@ -394,6 +394,8 @@ public static class BuiltinInstructionCatalog
         list.Add(new(BuiltinInstructionKind.HPR_TEXT_BGCOLOR, "HPR_TEXT_BGCOLOR", InstructionArgumentPattern.IntExprList, SafeExt));
         list.Add(new(BuiltinInstructionKind.HPR_LAYER_TRANSFORM, "HPR_LAYER_TRANSFORM", InstructionArgumentPattern.IntExprList, SafeExt));
         list.Add(new(BuiltinInstructionKind.HPR_AUDIO_FADE, "HPR_AUDIO_FADE", InstructionArgumentPattern.IntExprList, SafeExt));
+        list.Add(new(BuiltinInstructionKind.HPR_CALL_BASE, "HPR_CALL_BASE", InstructionArgumentPattern.CallLike, SafeExt));
+        list.Add(new(BuiltinInstructionKind.HPR_CALL_BASE_AS, "HPR_CALL_BASE_AS", InstructionArgumentPattern.StrExpr, SafeExt));
 
         // Bit, Array, String, Math & RNG Statement Instructions
         list.Add(new(BuiltinInstructionKind.STRLEN, "STRLEN", InstructionArgumentPattern.RawStringNullable, SafeExt));

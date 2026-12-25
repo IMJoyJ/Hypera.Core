@@ -1,7 +1,9 @@
+using System.Runtime.CompilerServices;
 using Hypera.Localization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Data;
+using Hypera.Diagnostics;
 
 namespace Hypera.Runtime;
 
@@ -90,15 +92,38 @@ public sealed partial class EmueraEngine
     /// <exception cref="FlowChangedException">The function left nothing for the caller to return to.</exception>
     internal void RunSynchronousCall(CallFrame host, Instruction call)
     {
+        string name = call.Op == OpCode.Call ? Module.Functions[call.Immediate].Name : ((BuiltinMethodKind)call.Immediate).ToString();
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.nested_too_deep", name));
+        }
+
         int depthBefore = _callStack.Count;
         int eventsBefore = _eventStack.Count;
         string? outer = _synchronousCall;
+        CodeSegment? hostCode = host.Code;
+        int hostPc = host.ProgramCounter;
         bool flowChanged = false;
         _callStack.Add(host);
         try
         {
-            _synchronousCall = Module.Functions[(int)call.Immediate].Name;
-            InvokeStaticCall(host, call, isTry: false, isJump: false);
+            _synchronousCall = name;
+            Instruction woven = Wraps.Weave(call);
+            if (woven.Op == Plugins.LinkOpCode.WrapSite || Wraps.LayerOf(woven.Immediate) is not null)
+            {
+                host.Code = new CodeSegment(host.Owner, [woven], [], [], [], [], [], SourceMap.Empty) { Source = [call] };
+                host.ProgramCounter = 1;
+            }
+
+            if (woven.Op == Plugins.LinkOpCode.WrapSite)
+            {
+                RunWrapSite(host, woven.Immediate);
+            }
+            else
+            {
+                InvokeStaticCall(host, woven, isTry: false, isJump: false);
+            }
+
             while (_callStack.Count > depthBefore + 1)
             {
                 EngineStepStatus step = VmDispatcher.ExecuteStep(this, 100_000, minCallDepth: depthBefore + 1);
@@ -122,6 +147,8 @@ public sealed partial class EmueraEngine
         finally
         {
             _synchronousCall = outer;
+            host.Code = hostCode;
+            host.ProgramCounter = hostPc;
             if (!flowChanged)
             {
                 while (_callStack.Count > depthBefore)
@@ -210,6 +237,20 @@ public sealed partial class EmueraEngine
 
     internal bool TryPushEventGroup(string eventName, Plugins.PluginUnit? asker = null)
     {
+        if (Wraps.Events.Count > 0
+            && !(asker?.Events.ContainsKey(eventName) ?? false)
+            && Wraps.Events.TryGetValue(eventName, out Plugins.WrapChain? chain))
+        {
+            _callStack.Add(AcquireActivationFrame(
+                GetOrCreateFunctionPlan(Module.Functions[chain.Top.FrameFunctionId]), 0, expectsStrReturn: false, discardReturnReg: true));
+            return true;
+        }
+
+        return TryPushOwnEventGroup(eventName, asker);
+    }
+
+    private bool TryPushOwnEventGroup(string eventName, Plugins.PluginUnit? asker)
+    {
         if (EventGroup(asker, eventName) is not { } grp || grp.OrderedHandlers.IsEmpty)
         {
             return false;
@@ -284,6 +325,12 @@ public sealed partial class EmueraEngine
             targetName = targetName[1..];
         }
 
+        InvokeNamedCall(caller, insn, targetName, isTry, isMethodCall, isJump);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void InvokeNamedCall(CallFrame caller, Instruction insn, string targetName, bool isTry, bool isMethodCall, bool isJump)
+    {
         // Fast path: check normal functions FIRST (99.9%+ of CALLFORM/TRYCALLFORM calls),
         // only touching _eventGroupsByName if not found in _functionsByName.
         Plugins.PluginUnit? asker = caller.Owner;
@@ -377,8 +424,7 @@ public sealed partial class EmueraEngine
 
         if (isJump)
         {
-            _callStack[^1] = callee;
-            ReturnFrameToPool(caller);
+            EnterByJump(caller, callee);
         }
         else
         {

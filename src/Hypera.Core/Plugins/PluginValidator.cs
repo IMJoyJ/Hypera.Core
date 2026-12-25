@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
@@ -47,7 +48,99 @@ internal static class PluginValidator
             CheckHandler(module, instruction, manifest.Positions, index, PluginPackage.ManifestPath(location), problems);
         }
 
+        CheckWraps(manifest, module, location, problems);
         return problems.ToImmutable();
+    }
+
+    private static void CheckWraps(
+        PluginManifest manifest, BytecodeModule module, string location, ImmutableArray<Diagnostic>.Builder problems)
+    {
+        string manifestPath = PluginPackage.ManifestPath(location);
+        var handlers = new HashSet<int>();
+        for (int index = 0; index < manifest.Wraps.Length; index++)
+        {
+            PluginWrap wrap = manifest.Wraps[index];
+            string field = string.Create(CultureInfo.InvariantCulture, $"wraps[{index}]");
+            SourceSpan handlerAt = manifest.Positions.Find(field + ".handler");
+            if (!TryGetHandler(module, wrap.Target, wrap.Handler, out FunctionDescriptor? handler, out Diagnostic problem))
+            {
+                problems.Add(problem with { FilePath = manifestPath, Span = handlerAt });
+                continue;
+            }
+
+            handlers.Add(handler.FunctionId);
+            if (wrap.IsFunction)
+            {
+                continue;
+            }
+
+            SourceSpan targetAt = manifest.Positions.Find(field + ".target");
+            if (WrapTargets.Find(wrap.Target) is { } target)
+            {
+                problems.AddRange(WrapShape.Of(target).Check(module, handler, location, handlerAt)
+                    .Select(p => p.FilePath == location ? p with { FilePath = manifestPath } : p));
+            }
+            else if (WrapTargets.RunsAs(wrap.Target) is { } runsAs)
+            {
+                problems.Add(PluginProblems.Error("HPX1141", manifestPath, "'{0}' runs as '{1}', so wrap '{1}' instead.", wrap.Target, runsAs) with { Span = targetAt });
+            }
+            else if (BuiltinInstructionCatalog.TryGet(wrap.Target, ignoreCase: true, allowScopedVarInstructions: true, out _)
+                || BuiltinMethodCatalog.TryGet(wrap.Target, ignoreCase: true, skiaRealProfile: true, out _))
+            {
+                problems.Add(PluginProblems.Error(
+                    "HPX1140", manifestPath, "'{0}' always runs as it is and cannot be wrapped. Plugins can wrap calls by name, printing, colors, fonts, pictures and sound.", wrap.Target)
+                    with { Span = targetAt });
+            }
+            else if (manifest.Provides(wrap.Target))
+            {
+                problems.Add(PluginProblems.Error("HPX1144", manifestPath, "The plugin provides '{0}' itself, so it cannot wrap it.", wrap.Target) with { Span = targetAt });
+            }
+        }
+
+        for (int pc = 0; pc < module.Instructions.Length; pc++)
+        {
+            if (module.Instructions[pc].Op != OpCode.CallBase
+                || module.Functions.FirstOrDefault(f => pc >= f.EntryPc && pc < f.EntryPc + f.InstructionCount) is not { } function
+                || !handlers.Add(function.FunctionId))
+            {
+                continue;
+            }
+
+            bool mapped = module.SourceMap.TryLookup(pc, out SourceLocation source);
+            problems.Add(PluginProblems.Error(
+                "HPX1143", mapped ? source.VirtualPath : location, "HPR_CALL_BASE only works in a function that 'wraps' in plugin.json names as a handler, and '@{0}' is not one.",
+                PluginProblems.Shorten(function.Name))
+                with { Span = mapped ? SourceSpan.SingleLine(0, source.LineNo, 1, 1) : default });
+        }
+    }
+
+    private static bool TryGetHandler(
+        BytecodeModule module,
+        string name,
+        string handler,
+        [NotNullWhen(true)] out FunctionDescriptor? function,
+        out Diagnostic problem)
+    {
+        function = null;
+        problem = default;
+        if (module.GetEventGroupMap().ContainsKey(handler))
+        {
+            problem = PluginProblems.Error("HPX1122", null, "'{0}': handler '@{1}' is an event function.", name, handler);
+        }
+        else if (!module.TryGetFunctionByName(handler, out FunctionDescriptor? found) || found is null)
+        {
+            problem = PluginProblems.Error("HPX1120", null, "'{0}': handler '@{1}' does not exist.", name, handler);
+        }
+        else if (found.Attributes.HasFlag(FunctionAttributes.BodyOmitted))
+        {
+            problem = PluginProblems.Error("HPX1121", null, "'{0}': handler '@{1}' was compiled without its body.", name, handler);
+        }
+        else
+        {
+            function = found;
+        }
+
+        return function is not null;
     }
 
     private static Diagnostic? CheckSize(string id, BytecodeModule module, string location)
@@ -190,21 +283,9 @@ internal static class PluginValidator
         void Error(string code, string format, params string[] args) =>
             problems.Add(PluginProblems.Error(code, manifestPath, format, args) with { Span = handlerAt });
 
-        if (module.GetEventGroupMap().ContainsKey(handler))
+        if (!TryGetHandler(module, name, handler, out FunctionDescriptor? function, out Diagnostic unusable))
         {
-            Error("HPX1122", "'{0}': handler '@{1}' is an event function.", name, handler);
-            return;
-        }
-
-        if (!module.TryGetFunctionByName(handler, out FunctionDescriptor? function) || function is null)
-        {
-            Error("HPX1120", "'{0}': handler '@{1}' does not exist.", name, handler);
-            return;
-        }
-
-        if (function.Attributes.HasFlag(FunctionAttributes.BodyOmitted))
-        {
-            Error("HPX1121", "'{0}': handler '@{1}' was compiled without its body.", name, handler);
+            problems.Add(unusable with { FilePath = manifestPath, Span = handlerAt });
             return;
         }
 

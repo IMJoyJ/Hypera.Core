@@ -167,7 +167,7 @@ public sealed partial class EmueraEngine : IDisposable
         ConsoleBuffer.AutoButtonDetected = (caption, intValue) => RegisterButtonDescriptor(caption, isInt: true, intValue);
         SystemFlow = new SystemFlowController(this);
 
-        _functionsByName = module.GetEngineFunctionNameMap();
+        _functionsByName = Wraps.FunctionsByName ?? module.GetEngineFunctionNameMap();
         _eventGroupsByName = module.GetEventGroupMap();
         _functionPlans = new FunctionRuntimePlan?[module.Functions.Length];
     }
@@ -453,6 +453,11 @@ public sealed partial class EmueraEngine : IDisposable
         using var language = EngineText.Use(Language, Module);
         ArgumentNullException.ThrowIfNull(entryFunction);
 
+        if (Wraps.TopOf(entryFunction.FunctionId) is var top && top != entryFunction.FunctionId)
+        {
+            entryFunction = Module.Functions[top];
+        }
+
         FunctionRuntimePlan plan = GetOrCreateFunctionPlan(entryFunction);
         _callStack.Add(AcquireActivationFrame(plan, callerReturnReg: 0, expectsStrReturn: false, discardReturnReg: true));
         Status = EngineStepStatus.Running;
@@ -519,14 +524,15 @@ public sealed partial class EmueraEngine : IDisposable
 
     /// <summary>A fault that happens in the code of a plugin says so; one of the game stays as it is.</summary>
     private Exception AttributeToPlugin(Exception fault) =>
-        fault is not PluginFaultException && _callStack.Count > 0 && _callStack[^1].Owner is { } plugin
-            ? new PluginFaultException(
-                fault,
-                plugin.Id,
-                plugin.Package.Version.ToString(),
-                ResolveCurrentSourceFile(),
-                ResolveCurrentSourceLine())
+        fault is not PluginFaultException && _callStack.Count > 0 && CurrentStatement() is var (frame, pc) && frame.Owner is { } plugin
+            ? FaultOf(plugin, fault, frame, pc)
             : fault;
+
+    private PluginFaultException FaultOf(Plugins.PluginUnit plugin, Exception fault, CallFrame frame, int pc)
+    {
+        SourceLocation at = SourceOf(frame, pc);
+        return new(fault, plugin.Id, plugin.Package.Version.ToString(), at.DisplayName ?? string.Empty, at.LineNo);
+    }
 
     private bool TryRecoverFromPassiveDebugPrintFault(Exception ex)
     {
@@ -717,6 +723,14 @@ public sealed partial class EmueraEngine : IDisposable
     public IReadOnlyList<SourceLocation> GetSourceStackTrace()
     {
         var locations = new List<SourceLocation>(_callStack.Count);
+        if (_callStack.Count > 0
+            && CurrentStatement() is var (current, at)
+            && current != _callStack[^1]
+            && CodeOf(current).SourceMap.TryLookup(at, out SourceLocation statement))
+        {
+            locations.Add(statement);
+        }
+
         for (int i = _callStack.Count - 1; i >= 0; i--)
         {
             CallFrame frame = _callStack[i];
@@ -738,34 +752,19 @@ public sealed partial class EmueraEngine : IDisposable
     private string ResolveCurrentSourceFile()
     {
         if (_callStack.Count == 0) return string.Empty;
-        CallFrame frame = _callStack[^1];
-        int pc = Math.Max(0, frame.ProgramCounter - 1);
-        SourceMap sourceMap = CodeOf(frame).SourceMap;
-        if (sourceMap.TryLookup(pc, out SourceLocation loc))
-        {
-            return loc.DisplayName;
-        }
-
-        return TryResolveFunctionHeaderLocation(frame, out SourceLocation headerLoc)
-            ? headerLoc.DisplayName
-            : string.Empty;
+        (CallFrame frame, int pc) = CurrentStatement();
+        return SourceOf(frame, pc).DisplayName ?? string.Empty;
     }
 
     private long ResolveCurrentSourceLine()
     {
         if (_callStack.Count == 0) return 0L;
-        CallFrame frame = _callStack[^1];
-        int pc = Math.Max(0, frame.ProgramCounter - 1);
-        SourceMap sourceMap = CodeOf(frame).SourceMap;
-        if (sourceMap.TryLookup(pc, out SourceLocation loc))
-        {
-            return loc.LineNo;
-        }
-
-        return TryResolveFunctionHeaderLocation(frame, out SourceLocation headerLoc)
-            ? headerLoc.LineNo
-            : 0L;
+        (CallFrame frame, int pc) = CurrentStatement();
+        return SourceOf(frame, pc).LineNo;
     }
+
+    private SourceLocation SourceOf(CallFrame frame, int pc) =>
+        CodeOf(frame).SourceMap.TryLookup(pc, out SourceLocation at) || TryResolveFunctionHeaderLocation(frame, out at) ? at : default;
 
     private bool TryResolveFunctionHeaderLocation(CallFrame frame, out SourceLocation location)
     {

@@ -24,7 +24,10 @@ internal sealed record CodeSegment(
     ImmutableArray<DenseIntJumpTable> DenseIntJumpTables,
     ImmutableArray<SparseIntJumpTable> SparseIntJumpTables,
     ImmutableArray<StringJumpTable> StringJumpTables,
-    SourceMap SourceMap);
+    SourceMap SourceMap)
+{
+    public ImmutableArray<Instruction> Source { get; init; } = Instructions;
+}
 
 /// <summary>A side console block: a function of its own with its own code, compiled while the game runs.</summary>
 internal sealed record TransientCodeOverlay(FunctionDescriptor Function, CodeSegment Code);

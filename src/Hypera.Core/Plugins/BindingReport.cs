@@ -13,7 +13,10 @@ public sealed record BindingCandidate(
     string Id,
     ImmutableArray<PluginInstruction> Instructions,
     ImmutableArray<ExtensionImport> Imports,
-    Diagnostic? Obstacle = null);
+    Diagnostic? Obstacle = null)
+{
+    public bool IsAlwaysLinked { get; init; }
+}
 
 /// <summary>Who runs one instruction that the game or a linked plugin names.</summary>
 /// <param name="ImporterId">The plugin that names the instruction, or null for the game.</param>
@@ -53,6 +56,8 @@ public sealed record PluginBinding(
     ImmutableArray<string> Serves,
     ImmutableArray<Diagnostic> Notes);
 
+public sealed record WrapBinding(string Target, ImmutableArray<string> Plugins);
+
 /// <summary>Which plugin runs which instruction, and why.</summary>
 /// <param name="Instructions">The game's imports in their order, then those of each linked plugin in the player's order.</param>
 /// <param name="Plugins">Every enabled plugin in the player's order.</param>
@@ -60,5 +65,7 @@ public sealed record BindingReport(
     ImmutableArray<InstructionBinding> Instructions,
     ImmutableArray<PluginBinding> Plugins)
 {
+    public ImmutableArray<WrapBinding> Wraps { get; init; } = [];
+
     public static BindingReport Empty { get; } = new([], []);
 }

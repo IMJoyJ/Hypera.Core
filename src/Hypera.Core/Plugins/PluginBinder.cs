@@ -74,6 +74,11 @@ public static class PluginBinder
             _joined = new bool[plugins.Count];
             for (int i = 0; i < plugins.Count; i++)
             {
+                if (plugins[i] is { IsAlwaysLinked: true, Obstacle: null })
+                {
+                    Join(i);
+                }
+
                 List<Group> groups = _groups[i] = [];
                 var named = new Dictionary<string, Group>(StringComparer.Ordinal);
                 foreach (PluginInstruction instruction in plugins[i].Instructions)
@@ -216,11 +221,16 @@ public static class PluginBinder
 
             _claims++;
 
-            if (!_joined[group.Plugin])
+            Join(group.Plugin);
+        }
+
+        private void Join(int plugin)
+        {
+            if (!_joined[plugin])
             {
-                _joined[group.Plugin] = true;
-                _used.Enqueue(group.Plugin);
-                _declared.Enqueue(group.Plugin);
+                _joined[plugin] = true;
+                _used.Enqueue(plugin);
+                _declared.Enqueue(plugin);
             }
         }
 

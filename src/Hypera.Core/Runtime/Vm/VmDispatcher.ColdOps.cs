@@ -54,6 +54,24 @@ internal static partial class VmDispatcher
         }
     }
 
+    internal static void FormatInto(EmueraEngine engine, CallFrame site, Instruction insn, string[] target, ushort register)
+    {
+        BytecodeAbi.UnpackFormatStr1Aux(insn.Aux, out FormatStr1ValueKind kind, out _, out _);
+        if (kind == FormatStr1ValueKind.Str)
+        {
+            target[register] = site.StrRegisters[insn.B] ?? string.Empty;
+            insn = insn with { B = register };
+        }
+
+        ExecuteFormatStr1(
+            engine,
+            site,
+            insn with { A = register, Aux = BytecodeAbi.PackFormatStr1Aux(kind, directPrint: false, default) },
+            site.IntRegisters,
+            target,
+            engine.CodeOf(site).StringConstants.AsSpan());
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static EngineStepStatus? ExecuteColdOp(
         EmueraEngine engine,
@@ -365,9 +383,32 @@ internal static partial class VmDispatcher
 
             default:
                 frame.ProgramCounter = pc;
-                throw new NotSupportedException(EngineText.Of("diag.runtime.unsupported_opcode", insn.Op, ((ushort)insn.Op).ToString("X4", CultureInfo.InvariantCulture)));
+                return ExecuteWrapOp(engine, frame, insn);
         }
 
         return null;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static EngineStepStatus ExecuteWrapOp(EmueraEngine engine, CallFrame frame, Instruction insn)
+    {
+        switch (insn.Op)
+        {
+            case OpCode.CallBase:
+                return engine.CallBase(frame, insn);
+
+            case Plugins.LinkOpCode.WrapSite:
+                return engine.RunWrapSite(frame, insn.Immediate);
+
+            case Plugins.LinkOpCode.WrapEnter:
+                return engine.EnterWrap(frame, insn.Immediate);
+
+            case Plugins.LinkOpCode.WrapLeave:
+                engine.LeaveWrap(frame);
+                return EngineStepStatus.Running;
+
+            default:
+                throw new NotSupportedException(EngineText.Of("diag.runtime.unsupported_opcode", insn.Op, ((ushort)insn.Op).ToString("X4", CultureInfo.InvariantCulture)));
+        }
     }
 }

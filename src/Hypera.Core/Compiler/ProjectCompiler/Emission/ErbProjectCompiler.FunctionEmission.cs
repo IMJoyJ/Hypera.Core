@@ -229,7 +229,9 @@ public sealed partial class ErbProjectCompiler
         // and stops it at the line.
         private bool IsNeverPutOff(int prevDiagCount) =>
             !_options.CompatiErrorLine
-            && _diagnostics.AnyFrom(prevDiagCount, static d => d.MessageKey == ExpressionParser.TooManyArgumentsKey);
+            && _diagnostics.AnyFrom(prevDiagCount, static d => d.MessageKey == ExpressionParser.TooManyArgumentsKey || d.Code == PluginOnlyCode);
+
+        private const string PluginOnlyCode = "ERA1939";
 
         private static bool IsForceSetArgOrStructuralInstruction(BuiltinInstructionSpec spec) =>
             (spec.Traits & InstructionTraitFlags.ForceSetArg) != 0

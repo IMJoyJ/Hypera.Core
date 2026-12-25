@@ -25,21 +25,26 @@ internal sealed class LinkerTestKit : IDisposable
 
     /// <param name="instructions">Declarations such as <c>SCREEN(INT a, STR b?)=HANDLER</c>, with an optional
     /// leading <c>INT </c> or <c>STR </c> return type.</param>
-    public PluginPackage Plugin(string id, string script, string[]? instructions = null, string? header = null, string? config = null, string version = "1.0.0")
+    public PluginPackage Plugin(string id, string script, string[]? instructions = null, string? header = null, string? config = null, string version = "1.0.0", string[]? wraps = null)
+    {
+        PluginLoadResult loaded = Open(id, script, instructions, header, version, wraps);
+        Assert.True(loaded.Package is not null, string.Join("\n", loaded.Problems.Select(p => p.ToString())));
+        return loaded.Package;
+    }
+
+    public PluginLoadResult Open(string id, string script, string[]? instructions = null, string? header = null, string version = "1.0.0", string[]? wraps = null)
     {
         string root = PluginTestDirectory.Plugin(
             _dir.Root,
             (++_folders).ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Manifest(id, version, instructions: string.Join(",", (instructions ?? []).Select(Instruction))),
+            Manifest(id, version, instructions: string.Join(",", (instructions ?? []).Select(Instruction)), wraps: wraps),
             script);
         if (header is not null)
         {
             File.WriteAllText(Path.Combine(root, "ERB", "main.ERH"), header, new UTF8Encoding(true));
         }
 
-        PluginLoadResult loaded = PluginPackage.Open(root);
-        Assert.True(loaded.Package is not null, string.Join("\n", loaded.Problems.Select(p => p.ToString())));
-        return loaded.Package;
+        return PluginPackage.Open(root);
     }
 
     /// <summary>A plugin compiled with other options than a folder gets, as the bytes of a <c>.hpx</c> file.</summary>
@@ -83,6 +88,19 @@ internal sealed class LinkerTestKit : IDisposable
             includesPrebuiltBytecode: true,
             prebuiltBytecodeVirtualPath: PluginPackage.BytecodeFileName);
         return output.ToArray();
+    }
+
+    private static string Manifest(string id, string version = "1.0.0", string instructions = "", string[]? wraps = null)
+    {
+        string manifest = PluginTestDirectory.Manifest(id, version, engine: wraps is null ? "6.0" : "6.1", instructions: instructions);
+        return wraps is null ? manifest : manifest.Replace(
+            "\"schema\":1,", $"\"schema\":1,\"wraps\":[{string.Join(",", wraps.Select(Wrap))}],", StringComparison.Ordinal);
+    }
+
+    private static string Wrap(string wrap)
+    {
+        string[] parts = wrap.TrimEnd('?').Split('=');
+        return $$"""{"target":"{{parts[0]}}","handler":"{{parts[1]}}"{{(wrap.EndsWith('?') ? ",\"optional\":true" : "")}}}""";
     }
 
     private static string Instruction(string declaration)

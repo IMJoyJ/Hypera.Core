@@ -12,7 +12,7 @@ internal static partial class VmBuiltinExecutor
         PrintModifierFlags.ConstString | PrintModifierFlags.FromStrForm;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string ResolveConsolePrintText(
+    internal static string ResolveConsolePrintText(
         EmueraEngine engine,
         CallFrame frame,
         Instruction insn,

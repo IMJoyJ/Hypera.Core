@@ -491,6 +491,7 @@ internal static class BytecodePostLinkOptimizer
                             break;
 
                         case OpCode.CallExtension:
+                        case OpCode.CallBase:
                             // A plugin can reach game variables by name, and call game functions with arguments.
                             anyDynamicCallWithArgs = true;
                             RecordUnconstrained(fn.Name);
@@ -1018,7 +1019,7 @@ internal static class BytecodePostLinkOptimizer
         return preds;
     }
 
-    private static bool DefinesStrReg(in Instruction insn, ushort reg)
+    internal static bool DefinesStrReg(in Instruction insn, ushort reg)
     {
         switch (insn.Op)
         {
@@ -1051,6 +1052,7 @@ internal static class BytecodePostLinkOptimizer
             case OpCode.Call:
             case OpCode.CallExtension:
             case OpCode.CallDynamic:
+            case OpCode.CallBase:
             case OpCode.TryCall:
                 return (insn.Aux & BytecodeAbi.CallExpectsStringReturnBit) != 0 && insn.A == reg;
 

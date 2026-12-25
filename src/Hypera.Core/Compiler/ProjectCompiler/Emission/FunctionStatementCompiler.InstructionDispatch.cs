@@ -611,6 +611,23 @@ public sealed partial class ErbProjectCompiler
                     return;
                 }
 
+                case BuiltinInstructionKind.HPR_CALL_BASE:
+                case BuiltinInstructionKind.HPR_CALL_BASE_AS:
+                    if (!_symbols.External.IsPluginUnit)
+                    {
+                        _diagnostics.ReportError(PluginOnlyCode, $"{spec.Name} only works in a plugin.", lineSpan, _fn.FilePath, null, [spec.Name]);
+                    }
+                    else if (spec.Kind == BuiltinInstructionKind.HPR_CALL_BASE_AS)
+                    {
+                        _emitter.EmitCallBase(ParseCommaExprList(line, argSpan, argCol, lineSpan, 1, 1, static _ => VariableValueKind.Str)[0], []);
+                    }
+                    else
+                    {
+                        _emitter.EmitCallBase(null, ParseCallRawArgsList(line, argSpan.IsWhiteSpace() ? string.Empty : "," + argSpan.ToString(), argCol - 1, targetFn: null, lineSpan));
+                    }
+
+                    return;
+
                 case BuiltinInstructionKind.HPR_OVERLAY:
                     EmitEffectInstruction(spec, 3, line, argSpan, argCol, lineSpan);
                     return;

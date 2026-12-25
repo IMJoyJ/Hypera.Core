@@ -2205,6 +2205,7 @@ internal static class BytecodeCfgOptimizer
             or OpCode.Call
             or OpCode.TryCall
             or OpCode.CallDynamic
+            or OpCode.CallBase
             or OpCode.CallEventGroup
             or OpCode.CallSharpPlugin
             or OpCode.CallExtension
@@ -2275,6 +2276,7 @@ internal static class BytecodeCfgOptimizer
             case OpCode.CallExtension:
             case OpCode.TryCall:
             case OpCode.CallDynamic:
+            case OpCode.CallBase:
             case OpCode.WaitInput:
             case OpCode.GraphicsCreate:
             case OpCode.GraphicsDispose:
@@ -3055,7 +3057,7 @@ internal static class BytecodeCfgOptimizer
                     {
                         OpCode.CatchEnter => 1UL << catchTargetIndex![last.Immediate],
                         OpCode.CatchLeave => 0UL,
-                        OpCode.Call or OpCode.CallExtension or OpCode.TryCall or OpCode.CallDynamic => 0UL,
+                        OpCode.Call or OpCode.CallExtension or OpCode.TryCall or OpCode.CallDynamic or OpCode.CallBase => 0UL,
                         _ => inC,
                     };
 
@@ -3836,6 +3838,7 @@ internal static class BytecodeCfgOptimizer
                 break;
 
             case OpCode.CallDynamic:
+            case OpCode.CallBase:
             case OpCode.JumpFuncDynamic:
                 MarkStrLive(live, (ushort)(insn.Immediate & 0xFFFF), intWords, strRegCount);
                 MarkUserCallWindowLive(in insn, live, intRegCount, strRegCount, intWords);
@@ -4058,7 +4061,7 @@ internal static class BytecodeCfgOptimizer
             }
         }
 
-        if (BytecodeAbi.HasDynamicCallRefWindow(in insn))
+        if (BytecodeAbi.HasRefWindow(in insn))
         {
             int refBase = BytecodeAbi.GetDynamicCallRefWindowBase(insn.B, argCount);
             for (int i = 0; i < argCount; i++)

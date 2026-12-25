@@ -1057,3 +1057,6 @@ BuiltinInstructionKind, HPR_AUDIO_FADE, 313
 BuiltinMethodKind, HPR_HASINSTR, 308
 BuiltinMethodKind, HPR_AUDIO_STATE, 309
 BuiltinMethodKind, HPR_ARGCOUNT, 310
+BuiltinInstructionKind, HPR_CALL_BASE, 314
+BuiltinInstructionKind, HPR_CALL_BASE_AS, 315
+OpCode, CallBase, 164

@@ -287,6 +287,19 @@ internal sealed partial class FunctionBytecodeEmitter
         ReleaseTempRegs(mark);
     }
 
+    public void EmitCallBase(ExprNode? newName, ImmutableArray<ExprNode?> args)
+    {
+        args = TrimTrailingNullArgs(args);
+        var mark = MarkTempRegs();
+        int imm = newName is null ? 0 : EmitExprToStrReg(newName) | BytecodeAbi.DynamicCallTryBit;
+        PrepareDynamicUserCallArgumentWindow(args, out ushort intBase, out ushort strBase, out CallArgTag[] tags, out bool hasRefWindow);
+        _module.Emit(Instruction.Reg4(
+            OpCode.CallBase, 0, intBase, strBase, (ushort)args.Length,
+            imm | (hasRefWindow ? BytecodeAbi.DynamicCallHasRefWindowBit : 0),
+            BytecodeAbi.PackUserCallAux(tags, expectsStringReturn: false, isMethodCall: false)));
+        ReleaseTempRegs(mark);
+    }
+
     private static bool CanBeDynamicByRefCandidate(VariableAccessExpr va)
     {
         ResolvedVariable v = va.Variable;

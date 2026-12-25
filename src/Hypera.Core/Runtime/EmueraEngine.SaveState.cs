@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Hypera.Localization;
 using Hypera.Audio;
 using Hypera.Bytecode;
@@ -53,7 +54,7 @@ public sealed partial class EmueraEngine
         CharacterStoreSaveStateSnapshot charSnap = FastCharacters is not null
             ? FastCharacters.CaptureSaveStateSnapshot()
             : new CharacterStoreSaveStateSnapshot([], [], []);
-        CallFrameSaveState[] callStackSnap = SaveStateCallStackMapper.CaptureCallFrames(_callStack, liveArrayToTarget);
+        CallFrameSaveState[] callStackSnap = SaveStateCallStackMapper.CaptureCallFrames(_callStack, liveArrayToTarget, Wraps);
         EventDispatchCursorSaveState[] eventStackSnap = SaveStateCallStackMapper.CaptureEventCursors(_eventStack);
         SystemFlowSaveStateSnapshot flowSnap = SystemFlow.CaptureSaveStateSnapshot(liveArrayToTarget);
         VirtualConsoleBuffer.ConsoleBufferUndoSnapshot consoleSnap = ConsoleBuffer.CaptureSaveStateSnapshot();
@@ -420,6 +421,16 @@ public sealed partial class EmueraEngine
         for (int i = 0; i < frames.Length; i++)
         {
             CallFrameSaveState fr = frames[i];
+            if (fr.IsWrapLayer)
+            {
+                if (!IsRestorableLayer(frames, i))
+                {
+                    error = $"Call frame {i} ('{EngineText.Shown(fr.FunctionName)}') is not a layer that the enabled plugins put there.";
+                    return false;
+                }
+
+                continue;
+            }
 
             // A frame's number is the one its function has in its owner's own file.
             PluginUnit? owner = fr.Owner >= 0 && fr.Owner < Module.Linked?.Units.Length ? Module.Linked.Units[fr.Owner] : null;
@@ -449,11 +460,86 @@ public sealed partial class EmueraEngine
         return true;
     }
 
+    private bool IsRestorableLayer(CallFrameSaveState[] frames, int index)
+    {
+        CallFrameSaveState saved = frames[index];
+        if (Wraps.Find(saved.FunctionName, saved.Owner) is not { } layer)
+        {
+            return false;
+        }
+
+        SharedFunctionBindingPlan plan = GetOrCreateFunctionPlan(Module.Functions[layer.FrameFunctionId]).Shared;
+        if (saved.EntryPc != 0
+            || saved.ProgramCounter is not (0 or WrapFrame.EnteredPc)
+            || saved.IntRegisters.Length != plan.IntRegCount
+            || saved.StrRegisters.Length != plan.StrRegCount
+            || saved.LocalSlots.Length != 0)
+        {
+            return false;
+        }
+
+        long[] state = saved.IntRegisters;
+        if (saved.ProgramCounter == 0)
+        {
+            return state[WrapFrame.Flags] is 0 or WrapFrame.Jumped;
+        }
+
+        if (state[WrapFrame.NamedBy] < 0 || state[WrapFrame.NamedBy] > Module.Linked!.Units.Length
+            || state[WrapFrame.Entry] < layer.Index || state[WrapFrame.Entry] >= layer.Chain.Layers.Length
+            || state[WrapFrame.Depth] is < 1 or > MaxWrapNesting)
+        {
+            return false;
+        }
+
+        bool PointsAtCode(int frameRegister, int pcRegister)
+        {
+            long at = state[frameRegister];
+            if (at < 0)
+            {
+                return layer.Chain.Kind is WrapKind.Function or WrapKind.Event;
+            }
+
+            return at < index
+                && !frames[at].IsWrapLayer
+                && CodeOfSaved(frames[at]) is { } code
+                && state[pcRegister] >= 0
+                && state[pcRegister] < code.Length
+                && ((frameRegister == WrapFrame.Source && code[(int)state[pcRegister]].Op == OpCode.CallBase)
+                    || Wraps.IsSiteOf(layer.Chain, code, (int)state[pcRegister]));
+        }
+
+        if (!PointsAtCode(WrapFrame.Origin, WrapFrame.OriginPc) || !PointsAtCode(WrapFrame.Source, WrapFrame.SourcePc))
+        {
+            return false;
+        }
+
+        long flags = state[WrapFrame.Flags];
+        return (flags & WrapFrame.Nested) == 0
+            ? (flags & WrapFrame.Jumped) == 0 || index > 0
+            : index >= 2
+                && frames[index - 2].IsWrapLayer
+                && Wraps.Find(frames[index - 2].FunctionName, frames[index - 2].Owner) is { } outer
+                && outer.Chain == layer.Chain
+                && outer.Index == layer.Index + 1;
+    }
+
+    private ImmutableArray<Instruction>? CodeOfSaved(CallFrameSaveState saved)
+    {
+        PluginUnit? owner = saved.Owner >= 0 && saved.Owner < Module.Linked?.Units.Length ? Module.Linked.Units[saved.Owner] : null;
+        int id = saved.FunctionId + (owner?.FunctionBase ?? 0);
+        return (uint)id < (uint)Module.Functions.Length ? (Module.Functions[id].Segment ?? Module.OwnCode).Source : null;
+    }
+
     private bool FramesMatchFunctions(CallFrameSaveState[] frames, out string? error)
     {
         for (int i = 0; i < frames.Length; i++)
         {
             CallFrameSaveState frame = frames[i];
+            if (frame.IsWrapLayer)
+            {
+                continue;
+            }
+
             PluginUnit? owner = frame.Owner < 0 ? null : Module.Linked!.Units[frame.Owner];
             FunctionDescriptor function = Module.Functions[frame.FunctionId + (owner?.FunctionBase ?? 0)];
             SharedFunctionBindingPlan plan = GetOrCreateFunctionPlan(function).Shared;

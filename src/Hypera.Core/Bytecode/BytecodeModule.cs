@@ -316,7 +316,10 @@ public sealed class BytecodeModule
             DenseIntJumpTables,
             SparseIntJumpTables,
             StringJumpTables,
-            SourceMap));
+            SourceMap)
+        {
+            Source = GameModule.Instructions,
+        });
 
     public required BytecodeModuleHeader Header { get; init; }
     public BytecodeModuleFlags ModuleFlags { get; init; }

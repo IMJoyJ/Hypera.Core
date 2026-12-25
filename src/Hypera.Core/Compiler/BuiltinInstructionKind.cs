@@ -322,4 +322,7 @@ public enum BuiltinInstructionKind : ushort
     HPR_TEXT_BGCOLOR = 311,
     HPR_LAYER_TRANSFORM = 312,
     HPR_AUDIO_FADE = 313,
+
+    HPR_CALL_BASE = 314,
+    HPR_CALL_BASE_AS = 315,
 }

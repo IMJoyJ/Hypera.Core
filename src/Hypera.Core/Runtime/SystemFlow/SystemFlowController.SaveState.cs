@@ -100,7 +100,7 @@ public sealed partial class SystemFlowController
         SuspendedModalSaveState? modalSaved = null;
         if (_suspendedModalState is { } modal)
         {
-            CallFrameSaveState[] savedFrames = SaveStateCallStackMapper.CaptureCallFrames(modal.SavedCallStack, liveArrayToTarget);
+            CallFrameSaveState[] savedFrames = SaveStateCallStackMapper.CaptureCallFrames(modal.SavedCallStack, liveArrayToTarget, _engine.Wraps);
             EventDispatchCursorSaveState[] savedEvents = SaveStateCallStackMapper.CaptureEventCursors(modal.SavedEventStack);
             modalSaved = new SuspendedModalSaveState(modal.FlowState, modal.CurrentPhase, savedFrames, savedEvents);
         }
@@ -161,7 +161,8 @@ internal static class SaveStateCallStackMapper
 {
     public static CallFrameSaveState[] CaptureCallFrames(
         IReadOnlyList<CallFrame> frames,
-        Dictionary<object, BoundRefTargetSaveState> externalArrayToTarget)
+        Dictionary<object, BoundRefTargetSaveState> externalArrayToTarget,
+        WrapTable wraps)
     {
         if (frames.Count == 0)
         {
@@ -255,9 +256,10 @@ internal static class SaveStateCallStackMapper
                 }
             }
 
+            WrapLayer? layer = wraps.LayerOf(frame.FunctionId);
             result[f] = new CallFrameSaveState(
-                FunctionId: frame.FunctionId - (frame.Owner?.FunctionBase ?? 0),
-                FunctionName: frame.Owner?.ShortName(frame.FunctionName) ?? frame.FunctionName,
+                FunctionId: layer is null ? frame.FunctionId - (frame.Owner?.FunctionBase ?? 0) : 0,
+                FunctionName: layer?.Chain.Target ?? frame.Owner?.ShortName(frame.FunctionName) ?? frame.FunctionName,
                 EntryPc: frame.EntryPc,
                 ProgramCounter: frame.ProgramCounter,
                 IntRegisters: frame.IntRegisters.Length > 0 ? [.. frame.IntRegisters] : [],
@@ -273,7 +275,8 @@ internal static class SaveStateCallStackMapper
                 NestedStrForms: nestedStrForms,
                 LocalSlots: localStates,
                 ArgumentCount: frame.ArgumentCount,
-                Owner: frame.Owner?.Index ?? -1);
+                Owner: (layer is null ? frame.Owner : layer.Owner)?.Index ?? -1,
+                IsWrapLayer: layer is not null);
         }
 
         return result;
@@ -337,7 +340,9 @@ internal static class SaveStateCallStackMapper
 
             // The file numbers and names a plugin's functions as the plugin does.
             PluginUnit? owner = s.Owner < 0 ? null : module?.Linked?.Units[s.Owner];
-            int functionId = s.FunctionId + (owner?.FunctionBase ?? 0);
+            int functionId = s.IsWrapLayer
+                ? module!.Linked!.Wraps.Find(s.FunctionName, s.Owner)!.FrameFunctionId
+                : s.FunctionId + (owner?.FunctionBase ?? 0);
             var frame = new CallFrame(
                 functionId,
                 owner?.LinkedName(s.FunctionName) ?? s.FunctionName,
@@ -361,6 +366,10 @@ internal static class SaveStateCallStackMapper
             {
                 frame.Code = module.Functions[functionId].Segment;
                 frame.Owner = frame.Code?.Owner;
+                if (s.IsWrapLayer && s.Owner < 0 && s.IntRegisters[WrapFrame.Origin] >= 0)
+                {
+                    frame.Owner = restored[(int)s.IntRegisters[WrapFrame.Origin]].Owner;
+                }
             }
 
             s.IntRegisters.AsSpan().CopyTo(frame.IntRegisters);

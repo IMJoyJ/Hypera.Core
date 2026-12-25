@@ -135,6 +135,7 @@ public enum OpCode : ushort
     /// <summary>Operands as <see cref="Call"/> with an import index; see <see cref="Compiler.BytecodeAbi"/>.</summary>
     CallExtension = 0x00A2,
     LoadByRefTarget = 0x00A3,
+    CallBase = 0x00A4,
 
     // Stackless Suspension & Input
     WaitInput = 0x00B0,

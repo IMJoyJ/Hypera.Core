@@ -13,11 +13,14 @@ internal sealed record FeatureTable(
     FrozenDictionary<BuiltinMethodKind, string> Methods,
     FrozenDictionary<OpCode, string> OpCodes)
 {
-    /// <summary>Everything in v6.0 is baseline, so the tables are empty.</summary>
     public static FeatureTable Current { get; } = new(
-        FrozenDictionary<BuiltinInstructionKind, string>.Empty,
+        new Dictionary<BuiltinInstructionKind, string>
+        {
+            [BuiltinInstructionKind.HPR_CALL_BASE] = BytecodeFeatures.PluginWraps,
+            [BuiltinInstructionKind.HPR_CALL_BASE_AS] = BytecodeFeatures.PluginWraps,
+        }.ToFrozenDictionary(),
         FrozenDictionary<BuiltinMethodKind, string>.Empty,
-        FrozenDictionary<OpCode, string>.Empty);
+        new Dictionary<OpCode, string> { [OpCode.CallBase] = BytecodeFeatures.PluginWraps }.ToFrozenDictionary());
 
     public ImmutableArray<string> Derive(ImmutableArray<Instruction> code)
     {

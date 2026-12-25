@@ -79,6 +79,7 @@ public sealed class HebCorpusTests
         OpCode.StoreCharaInt1DImm,
         OpCode.BindRefSlot,
         OpCode.CallSharpPlugin,
+        OpCode.CallBase,
         OpCode.YieldFrame,
         OpCode.GraphicsCreate,
         OpCode.GraphicsDispose,

@@ -16,6 +16,13 @@ namespace Hypera.Plugins;
 /// <param name="Group">Instructions of one group share state and are bound together.</param>
 public sealed record PluginInstruction(ExtensionSignature Signature, bool IsForm, string Handler, string? Group);
 
+public sealed record PluginWrap(string Target, string Handler)
+{
+    public bool IsOptional { get; init; }
+
+    internal bool IsFunction => Target.StartsWith('@');
+}
+
 /// <summary>A validated <c>plugin.json</c>.</summary>
 public sealed record PluginManifest
 {
@@ -23,6 +30,7 @@ public sealed record PluginManifest
 
     internal const int MaxBytes = 256 * 1024;
     internal const int MaxInstructions = 1024;
+    internal const int MaxWraps = 1024;
     internal const int MaxParameters = 64;
     private const int MaxIdLength = 64;
     private const int MaxNameLength = 128;
@@ -42,6 +50,11 @@ public sealed record PluginManifest
 
     public int Priority { get; init; }
     public ImmutableArray<PluginInstruction> Instructions { get; init; } = [];
+
+    public ImmutableArray<PluginWrap> Wraps { get; init; } = [];
+
+    internal bool Provides(string instruction) =>
+        Instructions.Any(i => string.Equals(i.Signature.Name, instruction, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>For problems that the code of the plugin shows later.</summary>
     internal ManifestPositions Positions { get; init; } = ManifestPositions.Unknown;
@@ -70,6 +83,9 @@ public sealed record PluginManifest
     private sealed class Reader(string? path)
     {
         public ImmutableArray<Diagnostic>.Builder Problems { get; } = ImmutableArray.CreateBuilder<Diagnostic>();
+
+        private static readonly System.Version Since61 = new(6, 1);
+        private static readonly string[] FieldsSince61 = ["wraps"];
 
         private ManifestPositions _positions = ManifestPositions.Unknown;
 
@@ -128,7 +144,7 @@ public sealed record PluginManifest
             Dictionary<string, JsonElement> fields = Fields(
                 root,
                 string.Empty,
-                "schema", "id", "version", "name", "author", "engine", "priority", "instructions");
+                "schema", "id", "version", "name", "author", "engine", "priority", "instructions", "wraps");
 
             if (Require(fields, "schema") is { } schema
                 && (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int number) || number != 1))
@@ -167,6 +183,15 @@ public sealed record PluginManifest
             }
 
             ImmutableArray<PluginInstruction> instructions = ReadInstructions(fields);
+            ImmutableArray<PluginWrap> wraps = ReadWraps(fields);
+            if (engineText is not null && PluginVersion.TryParseNumbers(engineText, engine) && new System.Version(engine[0], engine[1]) < Since61)
+            {
+                foreach (string field in FieldsSince61.Where(fields.ContainsKey))
+                {
+                    Error("HPX1019", "Field '{0}' needs plugin interface {1}, but 'engine' says {2}. Write \"engine\": \"{1}\".", field, Since61.ToString(), engineText);
+                }
+            }
+
             if (Problems.HasErrors()
                 && engineText is not null
                 && PluginVersion.TryParseNumbers(engineText, engine)
@@ -192,6 +217,7 @@ public sealed record PluginManifest
                 Engine = new Version(engine[0], engine[1]),
                 Priority = priority,
                 Instructions = instructions,
+                Wraps = wraps,
                 Positions = _positions,
             };
         }
@@ -223,6 +249,61 @@ public sealed record PluginManifest
                     }
 
                     result.Add(instruction);
+                }
+            }
+
+            return result.ToImmutable();
+        }
+
+        private ImmutableArray<PluginWrap> ReadWraps(Dictionary<string, JsonElement> fields)
+        {
+            if (!fields.TryGetValue("wraps", out JsonElement array) || !IsArray(array, "wraps", MaxWraps))
+            {
+                return [];
+            }
+
+            var result = ImmutableArray.CreateBuilder<PluginWrap>();
+            var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int index = 0;
+            foreach (JsonElement element in array.EnumerateArray())
+            {
+                string field = string.Create(CultureInfo.InvariantCulture, $"wraps[{index++}]");
+                if (element.ValueKind != JsonValueKind.Object)
+                {
+                    TypeError(field, "Object", "an object");
+                    continue;
+                }
+
+                Dictionary<string, JsonElement> own = Fields(element, field + ".", "target", "handler", "optional");
+                string? target = String(own, "target", field + ".target", required: true, MaxNameLength);
+                string? handler = String(own, "handler", field + ".handler", required: true, MaxNameLength);
+                bool optional = false;
+                if (own.TryGetValue("optional", out JsonElement flag))
+                {
+                    if (flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        optional = flag.GetBoolean();
+                    }
+                    else
+                    {
+                        TypeError(field + ".optional", "Boolean", "true or false");
+                    }
+                }
+
+                if (target is not null && !IsWrapTarget(target))
+                {
+                    Error("HPX1018", "Field '{0}': '{1}' is not a name. Write an instruction, or '@' and the name of a function of the game.", field + ".target", target);
+                    continue;
+                }
+
+                if (target is not null && !targets.Add(target))
+                {
+                    Error("HPX1017", "Field '{0}': '{1}' is listed twice.", field + ".target", target);
+                }
+
+                if (target is not null && handler is not null)
+                {
+                    result.Add(new(target, handler) { IsOptional = optional });
                 }
             }
 
@@ -506,5 +587,9 @@ public sealed record PluginManifest
 
         private static bool IsIdentifier(string name) =>
             !char.IsDigit(name[0]) && name.All(static c => char.IsLetterOrDigit(c) || c == '_');
+
+        private static bool IsWrapTarget(string target) => target.StartsWith('@')
+            ? target.Length > 1 && !target.AsSpan(1).ContainsAny("@!:,()\" \t\u3000")
+            : IsIdentifier(target);
     }
 }
