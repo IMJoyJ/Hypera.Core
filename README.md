@@ -139,11 +139,11 @@ Games and plugins can use these without a plugin. Colors are `0xRRGGBB`, opacity
 | `HPR_TEXT_OUTLINE color, width` | Outlines the text printed from now on, 0 to 16 pixels wide; 0 turns it off |
 | `HPR_TEXT_BGCOLOR color, opacity` | Paints behind the text printed from now on; opacity 0 turns it off |
 | `HPR_LAYER_TRANSFORM depth, x, y, scale, degrees, opacity` | Moves, scales (percent, 0 to 10000), turns and fades the background images at this depth |
-| `HPR_AUDIO_FADE channel, volume, ms` | Fades a channel to a volume of 0 to 100; channel 0 is the music, 1 to 10 are the sound effects |
+| `HPR_AUDIO_FADE channel, volume, ms` | Fades a channel to a volume of 0 to 100; channel 0 is the music, 1 to 10 are the sound effects, so channel 0 of `PLAYSOUND` is 1 here |
 
 | Read | Value |
 | --- | --- |
-| `HPR_AUDIO_STATE(channel)` | 1 while the channel plays, else 0 |
+| `HPR_AUDIO_STATE(channel)` | 1 while the channel plays, else 0; channels are numbered as in `HPR_AUDIO_FADE` |
 | `HPR_HASINSTR("NAME")` | 1 when the engine or an enabled plugin runs this instruction, else 0 |
 | `HPR_ENV_HOST` | `desktop`, `server`, `browser`, `libretro`, `mobile`, `cli`, `tool`, or empty |
 | `HPR_ENV_PLUGINS`, `HPR_ENV_NETWORK` | 1 when the host allows plugins or network access, else 0 |
