@@ -27,6 +27,10 @@ public interface IAudioBackend : IDisposable
     public const int MaxVolume = 100;
 
     void PlaySoundEffect(int channelIndex, string virtualPath, int volume = MaxVolume, bool loop = false);
+    void PlaySoundEffect(int channelIndex, ReadOnlyMemory<byte> audio, int volume = MaxVolume)
+    {
+    }
+
     void StopSoundEffect(int channelIndex);
     void StopAllSoundEffects();
     void SetSoundEffectVolume(int channelIndex, int volume);
@@ -78,6 +82,25 @@ public sealed class NullAudioBackend : IAudioBackend
             ".m4a" or ".aac" or ".mp4" => AudioContainerFormat.M4a,
             _ => AudioContainerFormat.Unknown,
         };
+    }
+
+    public static AudioContainerFormat DetectFormatFromData(ReadOnlySpan<byte> data) => data switch
+    {
+        [(byte)'R', (byte)'I', (byte)'F', (byte)'F', ..] => AudioContainerFormat.Wav,
+        [(byte)'O', (byte)'g', (byte)'g', (byte)'S', ..] => AudioContainerFormat.Ogg,
+        [(byte)'f', (byte)'L', (byte)'a', (byte)'C', ..] => AudioContainerFormat.Flac,
+        [_, _, _, _, (byte)'f', (byte)'t', (byte)'y', (byte)'p', ..] => AudioContainerFormat.M4a,
+        [(byte)'I', (byte)'D', (byte)'3', ..] => AudioContainerFormat.Mp3,
+        [0xFF, var second, ..] when (second & 0xF6) == 0xF0 => AudioContainerFormat.M4a,
+        [0xFF, >= 0xE0, ..] => AudioContainerFormat.Mp3,
+        _ => AudioContainerFormat.Unknown,
+    };
+
+    public void PlaySoundEffect(int channelIndex, ReadOnlyMemory<byte> audio, int volume = IAudioBackend.MaxVolume)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ValidateChannelIndex(channelIndex);
+        _seChannels[channelIndex] = new AudioChannelSnapshot(false, null, ClampVolume(volume), false);
     }
 
     public void PlaySoundEffect(int channelIndex, string virtualPath, int volume = IAudioBackend.MaxVolume, bool loop = false)

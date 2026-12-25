@@ -408,6 +408,7 @@ public static class BuiltinInstructionCatalog
         {
             (BuiltinInstructionKind.HPR_PRINT_STREAM, "S", "", false),
             (BuiltinInstructionKind.HPR_PRINT_STREAM_END, "", "", false),
+            (BuiltinInstructionKind.HPR_AUDIO_PLAY, "IS", "", false),
         })
         {
             list.Add(new(kind, kind.ToString(), InstructionArgumentPattern.ExprList, waits ? Ext : SafeExt)

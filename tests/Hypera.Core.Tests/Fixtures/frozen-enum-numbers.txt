@@ -1075,4 +1075,5 @@ BuiltinInstructionKind, HPR_CALL_BASE, 314
 BuiltinInstructionKind, HPR_CALL_BASE_AS, 315
 BuiltinInstructionKind, HPR_PRINT_STREAM, 329
 BuiltinInstructionKind, HPR_PRINT_STREAM_END, 330
+BuiltinInstructionKind, HPR_AUDIO_PLAY, 331
 OpCode, CallBase, 164

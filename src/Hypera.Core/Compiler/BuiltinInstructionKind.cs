@@ -328,4 +328,5 @@ public enum BuiltinInstructionKind : ushort
 
     HPR_PRINT_STREAM = 329,
     HPR_PRINT_STREAM_END = 330,
+    HPR_AUDIO_PLAY = 331,
 }

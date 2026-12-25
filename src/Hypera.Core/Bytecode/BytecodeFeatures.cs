@@ -14,7 +14,8 @@ internal static class BytecodeFeatures
     public const string PluginWraps = "plugin-wraps";
     public const string TextLibrary = "text-library";
     public const string PrintStream = "print-stream";
+    public const string AudioData = "audio-data";
 
     public static FrozenSet<string> Supported { get; } =
-        new[] { PluginWraps, TextLibrary, PrintStream }.ToFrozenSet(StringComparer.Ordinal);
+        new[] { PluginWraps, TextLibrary, PrintStream, AudioData }.ToFrozenSet(StringComparer.Ordinal);
 }

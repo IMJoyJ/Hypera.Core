@@ -1171,6 +1171,7 @@ instruction name GETTIME
 instruction name GOTO
 instruction name GOTOFORM
 instruction name HPR_AUDIO_FADE
+instruction name HPR_AUDIO_PLAY
 instruction name HPR_CALL_BASE
 instruction name HPR_CALL_BASE_AS
 instruction name HPR_LAYER_TRANSFORM

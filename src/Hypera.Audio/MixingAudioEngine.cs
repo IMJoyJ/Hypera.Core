@@ -155,6 +155,19 @@ public sealed class MixingAudioEngine : IDisposable
         }
     }
 
+    public void PlaySoundEffect(int channelIndex, ReadOnlyMemory<byte> audio, int volume = IAudioBackend.MaxVolume)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ValidateChannel(channelIndex);
+
+        DecodedAudioClip? clip = Decode($"({audio.Length} bytes)", NullAudioBackend.DetectFormatFromData(audio.Span), audio.ToArray);
+
+        lock (_sync)
+        {
+            Start(_seVoices[channelIndex], null, clip, volume, loop: false);
+        }
+    }
+
     /// <summary>
     /// Allocates an SE slot using a 10-slot ring policy (prefers the next idle slot from the ring cursor;
     /// if all 10 slots are busy, steals the oldest active slot) and starts playback.
@@ -368,7 +381,7 @@ public sealed class MixingAudioEngine : IDisposable
         _outputSink.WriteFloat32Interleaved(temp);
     }
 
-    private void Start(ActiveVoice voice, string path, DecodedAudioClip? clip, int volume, bool loop)
+    private void Start(ActiveVoice voice, string? path, DecodedAudioClip? clip, int volume, bool loop)
     {
         voice.IsPlaying = true;
         voice.VirtualPath = path;
@@ -482,21 +495,27 @@ public sealed class MixingAudioEngine : IDisposable
             return (normalized, null);
         }
 
+        return (
+            resolvedPath,
+            Decode(resolvedPath, NullAudioBackend.DetectFormatFromPath(resolvedPath), () => SoundAssetResolver.ReadUnlockedBytes(_vfs, resolvedPath)));
+    }
+
+    private DecodedAudioClip? Decode(string name, AudioContainerFormat format, Func<byte[]> read)
+    {
         // A file that cannot be played (unknown container, no decoder, damaged data) gives no clip. It must not
         // stop the script.
-        AudioContainerFormat format = NullAudioBackend.DetectFormatFromPath(resolvedPath);
         string reason = "Unknown audio container.";
         if (format != AudioContainerFormat.Unknown)
         {
             reason = $"No decoder accepts this {format} data.";
             try
             {
-                byte[] unlockedBytes = SoundAssetResolver.ReadUnlockedBytes(_vfs, resolvedPath);
+                byte[] unlockedBytes = read();
                 foreach (IAudioStreamDecoder decoder in _decoders)
                 {
                     if (decoder.CanDecode(format, unlockedBytes))
                     {
-                        return (resolvedPath, decoder.Decode(unlockedBytes, SampleRate));
+                        return decoder.Decode(unlockedBytes, SampleRate);
                     }
                 }
             }
@@ -506,8 +525,8 @@ public sealed class MixingAudioEngine : IDisposable
             }
         }
 
-        ReportLoadFailure(resolvedPath, reason);
-        return (resolvedPath, null);
+        ReportLoadFailure(name, reason);
+        return null;
     }
 
     private void ReportLoadFailure(string path, string reason)

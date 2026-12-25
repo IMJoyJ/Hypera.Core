@@ -302,6 +302,7 @@ internal static partial class VmBuiltinExecutor
             case BuiltinInstructionKind.HPR_TEXT_BGCOLOR:
             case BuiltinInstructionKind.HPR_LAYER_TRANSFORM:
             case BuiltinInstructionKind.HPR_AUDIO_FADE:
+            case BuiltinInstructionKind.HPR_AUDIO_PLAY:
                 ExecuteEffectInstruction(engine, kind, w);
                 return null;
 
