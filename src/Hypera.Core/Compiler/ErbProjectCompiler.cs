@@ -445,14 +445,52 @@ public sealed partial class ErbProjectCompiler
             .SelectMany(static u => u.BodyLines.Select(static l => l.Text).Prepend(u.RawArgsTail))
             .Concat(symbols.Macros.Values.Select(static m => m.Body)))
         {
-            if (text.AsSpan().ContainsAny(names))
+            ReadOnlySpan<char> span = text.AsSpan().TrimStart();
+            if (span.IsEmpty || span[0] == ';' || !span.ContainsAny(names))
             {
-                named.UnionWith(provided.Where(p => text.Contains(p.Signature.Name, StringComparison.OrdinalIgnoreCase)));
+                continue;
+            }
+
+            foreach (PluginInstruction p in provided)
+            {
+                if (!named.Contains(p) && ContainsIdentifier(span, p.Signature.Name))
+                {
+                    named.Add(p);
+                }
             }
         }
 
         return [.. provided.Where(named.Contains)];
     }
+
+    private static bool ContainsIdentifier(ReadOnlySpan<char> text, string identifier)
+    {
+        ReadOnlySpan<char> needle = identifier.AsSpan();
+        int offset = 0;
+        while (offset <= text.Length - needle.Length)
+        {
+            int idx = text[offset..].IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            int start = offset + idx;
+            int end = start + needle.Length;
+            bool leftOk = start == 0 || !IsIdentifierChar(text[start - 1]);
+            bool rightOk = end == text.Length || !IsIdentifierChar(text[end]);
+            if (leftOk && rightOk)
+            {
+                return true;
+            }
+
+            offset = start + 1;
+        }
+
+        return false;
+    }
+
+    private static bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     private sealed class ParsedFunctionUnit(
         UserFunctionSymbol symbol,

@@ -106,6 +106,9 @@ public sealed class ProvidedPluginTests
         WithGame("@SYSTEM_TITLE\nPRINTL sign\nQUIT\n", vfs => Assert.Equal(
             BytecodeSerializer.Serialize(new ErbProjectCompiler().CompileProject(vfs).Module),
             BytecodeSerializer.Serialize(new ErbProjectCompiler { ProvidedInstructions = provided }.CompileProject(vfs).Module)));
+        WithGame("@SYSTEM_TITLE\n; UNCHECKED_ADD comment\nPRINTL MY_UNCHECKED_ADD_LABEL\nQUIT\n", vfs => Assert.Equal(
+            BytecodeSerializer.Serialize(new ErbProjectCompiler().CompileProject(vfs).Module),
+            BytecodeSerializer.Serialize(new ErbProjectCompiler { ProvidedInstructions = provided }.CompileProject(vfs).Module)));
         WithGame("@SYSTEM_TITLE\nPRINTFORML {SUM(1, 2)}\nQUIT\n", vfs => Assert.Equal(
             ["UNCHECKED_ADD"],
             new ErbProjectCompiler { ProvidedInstructions = provided }.CompileProject(vfs).Module.ExtensionImports.Select(i => i.Signature.Name)),

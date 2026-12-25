@@ -240,6 +240,7 @@ public sealed class CompileCacheTests : IDisposable
     [InlineData("empty", 0)]
     [InlineData("foreign", 0)]
     [InlineData("refused", 0)]
+    [InlineData("oversized_heb", 0)]
     [InlineData("endless", 1)]
     public void AnEntryThatCannotBeUsed_IsCompiledAgain_AndReplaced(string damage, int which)
     {
@@ -258,6 +259,7 @@ public sealed class CompileCacheTests : IDisposable
             "flip" => [.. bytes[..^40], (byte)(bytes[^40] ^ 1), .. bytes[^39..]],
             "empty" => [],
             "foreign" => _cache.Entries[_cache.Written[1]],
+            "oversized_heb" => Resealed(bytes, 0, bytes.Length),
             "endless" => Resealed(bytes, 0, int.MaxValue),
             _ => Resealed(bytes, 4, 0),
         };

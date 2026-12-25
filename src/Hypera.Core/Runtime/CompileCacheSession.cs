@@ -93,6 +93,11 @@ internal sealed class CompileCacheSession
             using var input = new MemoryStream(entry.Array!, entry.Offset, entry.Count, writable: false);
             using var reader = new BinaryReader(input, Encoding.UTF8);
             int length = reader.ReadInt32();
+            if (length < 0 || length > entry.Count - sizeof(int))
+            {
+                return false;
+            }
+
             var heb = new MemoryStream(entry.Array!, entry.Offset + sizeof(int), length, writable: false);
             BytecodeModule read = BytecodeSerializer.Deserialize(
                 heb, _limits, verify: _limits.VerifyBytecode, cancellationToken: _cancellation);
