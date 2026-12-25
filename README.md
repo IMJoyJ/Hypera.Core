@@ -185,6 +185,22 @@ Archive reading (`HepReadOptions`) and bytecode loading (`BytecodeReadOptions`) 
 
 `Directory.Build.props` and `Directory.Packages.props` are intentionally standalone and do not import parent directory files. This allows `Hypera.Core` to be embedded directly as a git submodule inside parent solutions without inheriting conflicting properties or Central Package Management settings.
 
+## Compile Cache
+
+A loose game folder is compiled at every start. A host can keep the result:
+
+```csharp
+var options = new HyperaGameLoadOptions { CompileCache = new DirectoryCompileCache(cacheDirectory) };
+using var host = HyperaGameHost.LoadFromDirectory(gameDirectory, options);
+```
+
+The next start loads the compiled game while the engine build, the compiler options and configuration, the language
+and every file that the loader and the compiler read are unchanged. `LoadedFromCompileCache` says which happened, and
+`CompilationDiagnostics` holds the same warnings both times. An entry that is damaged or cannot be read is compiled
+again, and a cache that cannot be written is ignored. Implement `ICompileCache` to store entries elsewhere.
+`DirectoryCompileCache` never deletes old entries, so the host decides when to clear its directory. Entries hold
+compiled game text and are not authenticated: use a directory that only the player can write.
+
 ## Build & Test
 
 Requires **.NET 10 SDK**:
