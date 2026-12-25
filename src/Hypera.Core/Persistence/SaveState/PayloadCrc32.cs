@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using Hypera.VirtualFs;
 
 namespace Hypera.Persistence;
@@ -9,8 +12,15 @@ internal static class PayloadCrc32
 
     public static uint Compute(ReadOnlySpan<byte> data)
     {
-        uint[] t = Tables;
         uint crc = Crc32Helper.Initial;
+        if (data.Length >= 64 && Pclmulqdq.IsSupported && BitConverter.IsLittleEndian)
+        {
+            int whole = data.Length & ~15;
+            crc = Fold(data[..whole]);
+            data = data[whole..];
+        }
+
+        uint[] t = Tables;
         while (data.Length >= 8)
         {
             uint low = BinaryPrimitives.ReadUInt32LittleEndian(data) ^ crc;
@@ -24,6 +34,45 @@ internal static class PayloadCrc32
 
         return Crc32Helper.Finalize(Crc32Helper.Update(crc, data));
     }
+
+    private static uint Fold(ReadOnlySpan<byte> data)
+    {
+        Vector128<ulong> x0 = Block(data, 0) ^ Vector128.Create((ulong)Crc32Helper.Initial, 0UL);
+        Vector128<ulong> x1 = Block(data, 16);
+        Vector128<ulong> x2 = Block(data, 32);
+        Vector128<ulong> x3 = Block(data, 48);
+        data = data[64..];
+
+        Vector128<ulong> by64 = Vector128.Create(0x154442bd4UL, 0x1c6e41596UL);
+        while (data.Length >= 64)
+        {
+            x0 = Step(x0, by64, Block(data, 0));
+            x1 = Step(x1, by64, Block(data, 16));
+            x2 = Step(x2, by64, Block(data, 32));
+            x3 = Step(x3, by64, Block(data, 48));
+            data = data[64..];
+        }
+
+        Vector128<ulong> by16 = Vector128.Create(0x1751997d0UL, 0x0ccaa009eUL);
+        Vector128<ulong> x = Step(x0, by16, x1);
+        x = Step(x, by16, x2);
+        x = Step(x, by16, x3);
+        while (data.Length >= 16)
+        {
+            x = Step(x, by16, Block(data, 0));
+            data = data[16..];
+        }
+
+        Span<byte> last = stackalloc byte[16];
+        x.AsByte().CopyTo(last);
+        return Crc32Helper.Update(0u, last);
+    }
+
+    private static Vector128<ulong> Block(ReadOnlySpan<byte> data, int offset) =>
+        MemoryMarshal.Read<Vector128<ulong>>(data[offset..]);
+
+    private static Vector128<ulong> Step(Vector128<ulong> x, Vector128<ulong> keys, Vector128<ulong> next) =>
+        Pclmulqdq.CarrylessMultiply(x, keys, 0x00) ^ Pclmulqdq.CarrylessMultiply(x, keys, 0x11) ^ next;
 
     private static uint[] BuildTables()
     {
