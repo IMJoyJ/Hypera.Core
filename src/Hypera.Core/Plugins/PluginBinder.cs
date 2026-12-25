@@ -172,7 +172,7 @@ public static class PluginBinder
                 if (_owners.TryGetValue(name, out Offer owner))
                 {
                     // Of several owners in the way, the one that goes first matters to the player.
-                    if (owner.Group.Plugin != group.Plugin && owner.Group.Plugin < blockerOwner)
+                    if (!IsOneState(owner.Group, group) && owner.Group.Plugin < blockerOwner)
                     {
                         (blocker, blockerOwner) = (name, owner.Group.Plugin);
                     }
@@ -190,7 +190,8 @@ public static class PluginBinder
 
             foreach (PluginInstruction member in group.Members)
             {
-                if (named.TryGetValue(member.Signature.Name, out List<ExtensionImport>? imports)
+                if (!(_owners.TryGetValue(member.Signature.Name, out Offer owner) && IsOneState(owner.Group, group))
+                    && named.TryGetValue(member.Signature.Name, out List<ExtensionImport>? imports)
                     && imports.Find(i => !i.Signature.CanBeServedBy(member.Signature)) is { } import)
                 {
                     misfit = new(wanted, group.Plugin, unit, import, member, _claims);
@@ -216,13 +217,21 @@ public static class PluginBinder
             group.Claimed = true;
             foreach (PluginInstruction member in group.Members)
             {
-                _owners.TryAdd(member.Signature.Name, new(group, member, _claims));
+                if (needed.Contains(member.Signature.Name) || !IsPatched(group, member))
+                {
+                    _owners.TryAdd(member.Signature.Name, new(group, member, _claims));
+                }
             }
 
             _claims++;
 
             Join(group.Plugin);
         }
+
+        private bool IsOneState(Group one, Group other) => _plugins[one.Plugin].State == _plugins[other.Plugin].State;
+
+        private bool IsPatched(Group group, PluginInstruction member) => _offers[member.Signature.Name].Exists(
+            o => o.Group.Plugin < group.Plugin && IsOneState(o.Group, group) && _plugins[o.Group.Plugin].Obstacle is null);
 
         private void Join(int plugin)
         {

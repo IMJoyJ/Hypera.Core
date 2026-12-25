@@ -467,7 +467,8 @@ internal enum SavedObjectKind : byte
 
 /// <summary>
 /// The plugin that an object of the state belongs to, by its place in the plugin table. A canvas has its saved id
-/// and the number the plugin gave it, everything else the key it is stored under.
+/// and the number the plugin gave it, and as its name the plugin's state when that is not the plugin's id.
+/// Everything else has the key it is stored under.
 /// </summary>
 internal sealed record ObjectOwnerSaveState(
     SavedObjectKind Kind,

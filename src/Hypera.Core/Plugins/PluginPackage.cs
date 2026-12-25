@@ -114,6 +114,12 @@ public sealed class PluginPackage
             }
         }
 
+        if (manifest.State != manifest.Id)
+        {
+            writer.Write("state");
+            writer.Write(manifest.State);
+        }
+
         writer.Flush();
         return Convert.ToHexStringLower(SHA256.HashData(content.GetBuffer().AsSpan(0, (int)content.Length)));
     }
@@ -126,8 +132,8 @@ public sealed class PluginPackage
 
     /// <summary>
     /// Lowercase hexadecimal SHA-256 of what runs: <c>plugin.heb</c>, or the module compiled from a folder, and the
-    /// instructions and wraps of <c>plugin.json</c> in any order. Name, author, version, priority, relations to other
-    /// plugins and layout do not count.
+    /// instructions, wraps and state of <c>plugin.json</c> in any order. Name, author, version, priority, relations to
+    /// other plugins and layout do not count.
     /// </summary>
     public string Fingerprint { get; }
 

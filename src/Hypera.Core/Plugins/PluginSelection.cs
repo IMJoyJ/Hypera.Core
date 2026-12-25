@@ -100,7 +100,7 @@ public static class PluginSelection
         }
 
         var relations = new PluginRelations(
-            [.. enabled.OrderBy(static c => c.IsShipped).Select(static c => c.Package)], leftOut, byId.ContainsKey);
+            [.. enabled.OrderBy(static c => c.IsShipped).Select(static c => c.Package)], leftOut, id => byId.GetValueOrDefault(id)?.Package);
         return new(
             [.. relations.Plugins.Select(p => byId[p.Id])],
             [.. enabled.Where(c => leftOut.ContainsKey(c.Package.Id)).Select(c => new LeftOutPlugin(c, leftOut[c.Package.Id]))],

@@ -48,17 +48,23 @@ public sealed class PluginBinderModelTests
                     {
                         bool needed = group.Any(m => !Owners.ContainsKey(m.Signature.Name)
                             && imports.Any(x => x.IsUsed == (k == 0) && Same(x.Signature.Name, m.Signature.Name)));
-                        bool owned = group.Any(m => Owners.TryGetValue(m.Signature.Name, out var o) && o.Plugin != i);
-                        bool misfit = group.Any(m => imports.Any(x => Same(x.Signature.Name, m.Signature.Name)
+                        bool owned = group.Any(m => Owners.TryGetValue(m.Signature.Name, out var o) && plugins[o.Plugin].State != plugins[i].State);
+                        PluginInstruction[] open = [.. group.Where(m => !Owners.ContainsKey(m.Signature.Name))];
+                        bool misfit = open.Any(m => imports.Any(x => Same(x.Signature.Name, m.Signature.Name)
                             && !x.Signature.CanBeServedBy(m.Signature)));
                         if (!needed || owned || misfit)
                         {
                             continue;
                         }
 
-                        foreach (PluginInstruction member in group)
+                        foreach (PluginInstruction member in open)
                         {
-                            Owners[member.Signature.Name] = (i, member);
+                            bool isPatched = plugins.Take(i).Any(p => p.Obstacle is null && p.State == plugins[i].State
+                                && p.Instructions.Any(m => Same(m.Signature.Name, member.Signature.Name)));
+                            if (!isPatched || imports.Any(x => x.IsUsed == (k == 0) && Same(x.Signature.Name, member.Signature.Name)))
+                            {
+                                Owners[member.Signature.Name] = (i, member);
+                            }
                         }
 
                         if (!Joined.Contains(i))
@@ -106,13 +112,20 @@ public sealed class PluginBinderModelTests
         return (Imports(70), plugins);
     }
 
-    [Fact]
-    public void RandomCases_AgreeWithTheModel_AndEveryReasonIsTrue()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RandomCases_AgreeWithTheModel_AndEveryReasonIsTrue(bool isStateShared)
     {
         var codes = new HashSet<string>(StringComparer.Ordinal);
         for (int seed = 0; seed < Cases; seed++)
         {
             (ImmutableArray<ExtensionImport> game, BindingCandidate[] plugins) = Generate(seed);
+            if (isStateShared)
+            {
+                plugins = [.. plugins.Select((p, i) => p with { State = "s" + ((seed + (i * 7)) % 3) })];
+            }
+
             var model = new Model(game, plugins);
 
             BindingReport report = PluginBinder.Bind(game, plugins);
@@ -131,7 +144,9 @@ public sealed class PluginBinderModelTests
                         .Where(n => model.Owners.TryGetValue(n, out var o) && o.Plugin == i),
                     binding.Serves);
                 Assert.All(Groups(plugins[i]), group => Assert.True(
-                    group.All(m => binding.Serves.Contains(m.Signature.Name)) || !group.Any(m => binding.Serves.Contains(m.Signature.Name)),
+                    isStateShared
+                        || group.All(m => binding.Serves.Contains(m.Signature.Name))
+                        || !group.Any(m => binding.Serves.Contains(m.Signature.Name)),
                     at));
             }
 

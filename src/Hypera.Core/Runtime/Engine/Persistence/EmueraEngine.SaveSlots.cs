@@ -189,8 +189,8 @@ public sealed partial class EmueraEngine
             }
 
             int start = name.LastIndexOf('@', end) + 1;
-            string id = name[start..end];
-            if (Module.Linked?.Units.Any(u => u.Id == id) != true)
+            string state = name[start..end];
+            if (Module.Linked?.Units.Any(u => u.Id == state && u.State == state) != true && Module.Linked?.SlotsByName.ContainsKey(name) != true)
             {
                 unlinked[name] = val;
             }
@@ -267,7 +267,7 @@ public sealed partial class EmueraEngine
         return snap;
     }
 
-    private static void ApplyEraSaveSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed, int slotNo)
+    private void ApplyEraSaveSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed, int slotNo)
     {
         vars.ResetNonGlobalVariables();
 
@@ -306,7 +306,7 @@ public sealed partial class EmueraEngine
 
     // An update can change a plugin's variable. A value of another kind or rank leaves it as the declaration has it.
     // A game's variable takes whatever its file holds.
-    private static bool FitsSlot(VariableSlotStorage slot, EraSaveValue val)
+    private bool FitsSlot(VariableSlotStorage slot, EraSaveValue val)
     {
         if (slot.SlotId < Plugins.LinkedPlugins.FirstPluginSlot)
         {
@@ -317,10 +317,16 @@ public sealed partial class EmueraEngine
             : val.DataType >= EraSaveDataType.Float ? VariableValueKind.Real
             : VariableValueKind.Int;
         bool sameKind = kind == slot.ValueKind || (kind == VariableValueKind.Int && slot.ValueKind == VariableValueKind.Real);
-        return sameKind && Math.Max(1, (int)val.DataType & 3) == Math.Max(1, slot.Rank);
+        if (sameKind && Math.Max(1, (int)val.DataType & 3) == Math.Max(1, slot.Rank))
+        {
+            return true;
+        }
+
+        RecordDiagnostic("IO", $"'{slot.Name}' keeps its declared values, because the file has {val.DataType} for it.");
+        return false;
     }
 
-    private static void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed)
+    private void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed)
     {
         foreach ((string name, EraSaveValue val) in snap.Variables)
         {

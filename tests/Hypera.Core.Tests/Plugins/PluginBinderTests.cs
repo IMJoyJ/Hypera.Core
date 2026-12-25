@@ -52,6 +52,33 @@ public sealed class PluginBinderTests
         Assert.Equal(["b"], report.Instructions.Where(i => i.ImporterId == "a").Select(i => i.ProviderId));
     }
 
+    [Theory]
+    [InlineData("a", "p", "a", "Y Z", "X")]
+    [InlineData("p", null, null, "", "")]
+    public void APatch_TakesOneInstructionOutOfAGroupOfItsState(string state, string? x, string? y, string ofBase, string ofPatch)
+    {
+        BindingCandidate patch = Plugin("p", Offers("X")) with { State = state };
+        BindingCandidate whole = Plugin("a", Offers("X", group: "g"), Offers("Y", group: "g"), Offers("Z", group: "g"));
+
+        BindingReport both = PluginBinder.Bind([Used("Y"), Used("X")], [patch, whole]);
+        BindingReport lateX = PluginBinder.Bind([Used("Y"), Declared("X")], [patch, whole]);
+
+        Assert.Equal([y, x ?? "p"], both.Instructions.Select(i => i.ProviderId));
+        Assert.Equal([ofPatch.Length == 0 ? "X" : ofPatch, ofBase], both.Plugins.Select(p => string.Join(" ", p.Serves)));
+        Assert.Equal(["a", state == "a" ? "p" : "a"], lateX.Instructions.Select(i => i.ProviderId));
+    }
+
+    [Fact]
+    public void APatchThatDoesNotFit_LeavesTheInstructionToItsBase()
+    {
+        BindingReport report = PluginBinder.Bind(
+            [Used("Y"), Used("X", "INT a")],
+            [Plugin("p", Offers("X", "STR s")) with { State = "a" }, Plugin("a", Offers("X", "INT a", "g"), Offers("Y", group: "g"))]);
+
+        Assert.Equal(["a", "a"], report.Instructions.Select(i => i.ProviderId));
+        Check(report.Instructions[1].Notes, "HPX2002", "'p'");
+    }
+
     [Fact]
     public void NoPluginOffersIt()
     {

@@ -39,8 +39,8 @@ internal static class EngineText
     }
 
     /// <summary>
-    /// A text as a person reads it. A linked module stores what a plugin owns with the plugin's id, as in
-    /// <c>id!NAME</c> or <c>ARG@id!NAME</c>, and that is not what the script calls it.
+    /// A text as a person reads it. A linked module stores what a plugin owns with the plugin's id or state, as in
+    /// <c>state!NAME</c> or <c>ARG@id!NAME</c>, and that is not what the script calls it.
     /// </summary>
     public static string Shown(string text)
     {
@@ -48,7 +48,9 @@ internal static class EngineText
         {
             foreach (PluginUnit plugin in _plugins)
             {
-                text = text.Replace(plugin.LinkedName(string.Empty), string.Empty, StringComparison.OrdinalIgnoreCase);
+                text = text
+                    .Replace(plugin.LinkedName(string.Empty), string.Empty, StringComparison.OrdinalIgnoreCase)
+                    .Replace(plugin.StateName(string.Empty), string.Empty, StringComparison.OrdinalIgnoreCase);
             }
         }
 

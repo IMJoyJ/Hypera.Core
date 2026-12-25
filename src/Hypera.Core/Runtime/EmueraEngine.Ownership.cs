@@ -6,8 +6,9 @@ namespace Hypera.Runtime;
 /// <summary>
 /// Canvases, sprites, maps, XML documents and data tables belong to whoever's code creates them. The stores know
 /// nothing of this: what a script writes, a number or a name, is turned into the store's key here, for the owner of
-/// the running frame. The game's keys are what it writes. A plugin's name is stored as <c>id!name</c>, and its
-/// canvas number under an id of its own. Without linked plugins every method returns its argument.
+/// the running frame. The game's keys are what it writes. A plugin's name is stored as <c>state!name</c>, and its
+/// canvas number under an id of its own. Plugins of one state have the same objects. Without linked plugins every
+/// method returns its argument.
 /// </summary>
 public sealed partial class EmueraEngine
 {
@@ -23,7 +24,7 @@ public sealed partial class EmueraEngine
     private readonly List<(int Owner, int Number)> _pluginCanvases = [];
     private readonly Dictionary<(int Owner, int Number), int> _pluginCanvasIds = [];
 
-    /// <summary>The plugin whose object a store has under this key, or <see langword="null"/> for the game.</summary>
+    /// <summary>The first plugin of the state that a key belongs to, or <see langword="null"/> for the game.</summary>
     internal PluginUnit? OwnerOfObject(string? key)
     {
         if (Module.Linked is not { } linked || string.IsNullOrEmpty(key) || key[^1] == GameMark)
@@ -39,7 +40,7 @@ public sealed partial class EmueraEngine
 
         foreach (PluginUnit unit in linked.Units)
         {
-            if (unit.Id.Length == at && key.AsSpan(0, at).Equals(unit.Id, StringComparison.OrdinalIgnoreCase))
+            if (unit.State.Length == at && key.AsSpan(0, at).Equals(unit.State, StringComparison.OrdinalIgnoreCase))
             {
                 return unit;
             }
@@ -64,7 +65,7 @@ public sealed partial class EmueraEngine
             return named is null ? name : name + GameMark;
         }
 
-        return ReferenceEquals(named, plugin) ? name : plugin.LinkedName(name);
+        return named?.StateIndex == plugin.StateIndex ? name : plugin.StateName(name);
     }
 
     /// <summary>The key of the object that the running code reads or changes: its own, else the game's.</summary>
@@ -153,7 +154,7 @@ public sealed partial class EmueraEngine
             return html;
         }
 
-        string prefix = plugin.LinkedName(string.Empty);
+        string prefix = plugin.StateName(string.Empty);
         return Rendering.HtmlPrintEngine.RewriteImageSources(
             html,
             src => src.StartsWith(prefix, StringComparison.Ordinal) ? src[prefix.Length..] : src);
@@ -172,8 +173,8 @@ public sealed partial class EmueraEngine
             return;
         }
 
-        PluginUnit? owner = RunningPlugin;
-        Sprites.DisposeAll(onlyDynamic: true, key => ReferenceEquals(OwnerOfObject(key), owner));
+        int? owner = RunningPlugin?.StateIndex;
+        Sprites.DisposeAll(onlyDynamic: true, key => OwnerOfObject(key)?.StateIndex == owner);
     }
 
     /// <summary><c>REMOVEBGIMAGE</c>: a plugin removes what shows its own sprite, else what has the name.</summary>
@@ -197,7 +198,7 @@ public sealed partial class EmueraEngine
 
         // Every "no such canvas" means this id, so no script may create a surface there.
         Graphics.RefusedId = NoCanvas;
-        return RunningPlugin is { } plugin ? PluginCanvasId(plugin.Index, n) : GameCanvasId(n);
+        return RunningPlugin is { } plugin ? PluginCanvasId(plugin.StateIndex, n) : GameCanvasId(n);
     }
 
     /// <summary>The running owner's own canvas, without giving out an id: <c>GCREATED</c> and <c>GDISPOSE</c>.</summary>
@@ -214,7 +215,7 @@ public sealed partial class EmueraEngine
             return GameCanvasId(n);
         }
 
-        return _pluginCanvasIds.TryGetValue((plugin.Index, n), out int id) ? id : NoCanvas;
+        return _pluginCanvasIds.TryGetValue((plugin.StateIndex, n), out int id) ? id : NoCanvas;
     }
 
     /// <summary>The canvas that the running code reads or draws on: its own, else the game's.</summary>
@@ -260,7 +261,7 @@ public sealed partial class EmueraEngine
     {
         if (Module.Linked is not null && RunningPlugin is { } plugin)
         {
-            return (PluginCanvasId(plugin.Index, number), $"{plugin.Id}-img{number:D4}.png");
+            return (PluginCanvasId(plugin.StateIndex, number), $"{plugin.State}-img{number:D4}.png");
         }
 
         return (Module.Linked is null ? number : GameCanvasId(number), $"img{number:D4}.png");
@@ -300,7 +301,9 @@ public sealed partial class EmueraEngine
         for (int i = 0; i < _pluginCanvases.Count; i++)
         {
             (int owner, int number) = _pluginCanvases[i];
-            owners.Add(new ObjectOwnerSaveState(SavedObjectKind.Canvas, string.Empty, NoCanvas - 1 - i, owner, number));
+            PluginUnit unit = Module.Linked.Units[owner];
+            owners.Add(new ObjectOwnerSaveState(
+                SavedObjectKind.Canvas, unit.State == unit.Id ? string.Empty : unit.State, NoCanvas - 1 - i, owner, number));
         }
 
         void Add(SavedObjectKind kind, string key)
@@ -349,11 +352,14 @@ public sealed partial class EmueraEngine
         var canvasIds = new Dictionary<int, int>();
         foreach (ObjectOwnerSaveState entry in payload.ObjectOwners)
         {
-            string? pluginId = (uint)entry.Owner < (uint)saved.Count ? saved[entry.Owner].Id : null;
-            PluginUnit? unit = Module.Linked?.Units.FirstOrDefault(u => u.Id == pluginId);
+            string? state = entry.Kind != SavedObjectKind.Canvas ? entry.Name.Split('!')[0]
+                : entry.Name.Length > 0 ? entry.Name
+                : (uint)entry.Owner < (uint)saved.Count ? saved[entry.Owner].Id
+                : null;
+            PluginUnit? unit = Module.Linked?.Units.FirstOrDefault(u => string.Equals(u.State, state, StringComparison.OrdinalIgnoreCase));
             if (entry.Kind == SavedObjectKind.Canvas)
             {
-                canvasIds[entry.CanvasId] = unit is null ? NoCanvas : PluginCanvasId(unit.Index, entry.CanvasNumber);
+                canvasIds[entry.CanvasId] = unit is null ? NoCanvas : PluginCanvasId(unit.StateIndex, entry.CanvasNumber);
             }
             else if (unit is null)
             {

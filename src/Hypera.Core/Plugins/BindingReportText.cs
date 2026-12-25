@@ -27,6 +27,13 @@ public static class BindingReportText
             text.Append('\n');
         }
 
+        if (!report.CrossStateAccess.IsEmpty)
+        {
+            Table(text, T("states"), T("none"), [.. report.CrossStateAccess.Select(static a => (
+                a.PluginId, a.Variables.IsEmpty ? a.State : $"{a.State}: {string.Join(", ", a.Variables)}"))]);
+            text.Append('\n');
+        }
+
         Table(text, T("plugins"), T("none"), [.. report.Plugins.Select(p => (
             p.Id,
             T(p.State switch

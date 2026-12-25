@@ -18,6 +18,8 @@ public sealed record BindingCandidate(
     public bool IsAlwaysLinked { get; init; }
 
     public ImmutableArray<string> BuildsOn { get; init; } = [];
+
+    public string State { get; init; } = Id;
 }
 
 /// <summary>Who runs one instruction that the game or a linked plugin names.</summary>
@@ -65,6 +67,11 @@ public sealed record PluginConflict(string Target, string Winner, string Loser)
     public bool IsDeclared { get; init; }
 }
 
+public sealed record CrossStateAccess(string PluginId, string State)
+{
+    public ImmutableArray<string> Variables { get; init; } = [];
+}
+
 /// <summary>Which plugin runs which instruction, and why.</summary>
 /// <param name="Instructions">The game's imports in their order, then those of each linked plugin in the player's order.</param>
 /// <param name="Plugins">Every enabled plugin in the player's order.</param>
@@ -75,6 +82,8 @@ public sealed record BindingReport(
     public ImmutableArray<WrapBinding> Wraps { get; init; } = [];
 
     public ImmutableArray<PluginConflict> Conflicts { get; init; } = [];
+
+    public ImmutableArray<CrossStateAccess> CrossStateAccess { get; init; } = [];
 
     public static BindingReport Empty { get; } = new([], []);
 }

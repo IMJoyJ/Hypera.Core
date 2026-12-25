@@ -15,6 +15,10 @@ internal sealed class PluginUnit
 
     public string Id => Package.Id;
 
+    public string State => Package.Manifest.State;
+
+    public required int StateIndex { get; init; }
+
     /// <summary>The options the plugin was compiled with; its code runs with them.</summary>
     public CompilerOptions Options => Package.Module.CompilerOptions;
 
@@ -65,11 +69,13 @@ internal sealed class PluginUnit
 
     public string LinkedName(string name) => Id + "!" + name;
 
-    /// <summary>The name a variable is stored under: <c>id!NAME</c>, and <c>LOCAL@id!FUNC</c> for a function's own.</summary>
+    public string StateName(string name) => State + "!" + name;
+
+    /// <summary>The name a variable is stored under: <c>state!NAME</c>, and <c>LOCAL@id!FUNC</c> for a function's own.</summary>
     public string StoredName(string name)
     {
         int at = name.IndexOf('@');
-        return at < 0 ? LinkedName(name) : name[..(at + 1)] + LinkedName(name[(at + 1)..]);
+        return at < 0 ? StateName(name) : name[..(at + 1)] + LinkedName(name[(at + 1)..]);
     }
 }
 
@@ -115,11 +121,13 @@ internal sealed class LinkedPlugins
     /// <summary>Whether a script of <paramref name="asker"/>, or of the game, can name the variable stored under a name.</summary>
     public bool CanName(PluginUnit? asker, string storedName)
     {
-        PluginUnit? owner = SlotsByName.TryGetValue(storedName, out int slotId)
-            ? TryGetDescriptor(slotId)?.Owner
-            : OwnerOfFunctionStatic(storedName);
-        return owner is not null
-            ? owner == asker
+        if (OwnerOfFunctionStatic(storedName) is { } owner)
+        {
+            return owner == asker;
+        }
+
+        return SlotsByName.TryGetValue(storedName, out int slotId)
+            ? TryGetDescriptor(slotId)?.Owner?.StateIndex == asker?.StateIndex
             : asker is null || string.Equals(ScopeVariableName(asker, storedName), storedName, StringComparison.Ordinal);
     }
 

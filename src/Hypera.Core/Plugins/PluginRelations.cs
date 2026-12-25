@@ -18,12 +18,12 @@ internal sealed class PluginRelations
     private sealed record Holder(PluginPackage Plugin, PluginVersion Version);
 
     private readonly Dictionary<string, Holder> _holders = new(StringComparer.Ordinal);
-    private readonly Func<string, bool> _isInstalled;
+    private readonly Func<string, PluginPackage?>? _installed;
 
     public PluginRelations(
-        ImmutableArray<PluginPackage> enabled, Dictionary<string, Diagnostic> leftOut, Func<string, bool>? isInstalled = null)
+        ImmutableArray<PluginPackage> enabled, Dictionary<string, Diagnostic> leftOut, Func<string, PluginPackage?>? installed = null)
     {
-        _isInstalled = isInstalled ?? (static _ => true);
+        _installed = installed;
         ImmutableArray<PluginPackage> usable = Kept(enabled, leftOut);
         foreach (PluginPackage plugin in usable)
         {
@@ -46,7 +46,7 @@ internal sealed class PluginRelations
     public ImmutableArray<Diagnostic> Notes { get; private set; } = [];
 
     public bool BuildsOn(PluginPackage upper, PluginPackage lower) =>
-        upper.Manifest.Requires.Select(static r => r.Id).Concat(upper.Manifest.After)
+        upper != lower && upper.Manifest.Requires.Select(static r => r.Id).Concat(Wishes(upper.Manifest))
             .Any(id => _holders.TryGetValue(id, out Holder? holder) && holder.Plugin == lower);
 
     public void LeaveOutUnmet(ImmutableArray<PluginPackage> plugins, Dictionary<string, Diagnostic> leftOut)
@@ -99,7 +99,7 @@ internal sealed class PluginRelations
             if (!_holders.TryGetValue(needed.Id, out Holder? holder))
             {
                 return leftOut.ContainsKey(needed.Id) ? NeedsLeftOut(plugin, needed.Id)
-                    : _isInstalled(needed.Id) ? Problem(plugin, "HPX1204", "'{0}' needs '{1}', which is not switched on.", needed.Id)
+                    : _installed is null || _installed(needed.Id) is not null ? Problem(plugin, "HPX1204", "'{0}' needs '{1}', which is not switched on.", needed.Id)
                     : Problem(plugin, "HPX1203", "'{0}' needs '{1}' {2}, which is not installed.", needed.Id, needed.Version.ToString());
             }
 
@@ -174,14 +174,27 @@ internal sealed class PluginRelations
         return null;
     }
 
+    private static ImmutableArray<string> Wishes(PluginManifest manifest) =>
+        manifest.Requires.Any(r => r.Id == manifest.State) || manifest.After.Contains(manifest.State)
+            ? manifest.After
+            : manifest.After.Add(manifest.State);
+
     private ImmutableArray<PluginPackage> Arrange(ImmutableArray<PluginPackage> kept, Dictionary<string, Diagnostic> leftOut)
     {
         Dictionary<string, List<string>> below = RequiredBelow(kept);
         var notes = ImmutableArray.CreateBuilder<Diagnostic>();
         foreach (PluginPackage plugin in kept)
         {
+            PluginManifest manifest = plugin.Manifest;
+            if (manifest.Replaces.Any(r => r.Id == manifest.State) && _installed?.Invoke(manifest.State)?.Manifest.State is { } state && state != manifest.State)
+            {
+                notes.Add(Problem(
+                    plugin, "HPX1210", "'{0}' replaces '{1}', which keeps its data under '{2}'. To go on with that data, '{0}' needs \"state\": \"{2}\" in plugin.json.",
+                    manifest.State, state));
+            }
+
             List<string> own = below[plugin.Id];
-            foreach (string wish in plugin.Manifest.After)
+            foreach (string wish in Wishes(plugin.Manifest))
             {
                 if (!_holders.TryGetValue(wish, out Holder? holder) || holder.Plugin == plugin || leftOut.ContainsKey(holder.Plugin.Id))
                 {

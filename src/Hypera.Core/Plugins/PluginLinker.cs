@@ -113,6 +113,12 @@ public static class PluginLinker
         while (true)
         {
             run.Relations.LeaveOutUnmet(run.Plugins, run.LeftOut);
+            if (SharedStates.Obstacle([.. run.Plugins.Where(p => !run.LeftOut.ContainsKey(p.Id))], NameComparer(game)) is { } clash)
+            {
+                run.LeftOut.Add(clash.Id, clash.Reason);
+                continue;
+            }
+
             BindingReport report = PluginBinder.Bind(game.ExtensionImports, [.. run.Plugins.Select(p => Candidate(run, p))]);
             ImmutableHashSet<string> linked = [.. report.Plugins.Where(static p => p.State == PluginBindingState.Linked).Select(static p => p.Id)];
             if (linked.IsEmpty)
@@ -154,6 +160,7 @@ public static class PluginLinker
         {
             IsAlwaysLinked = plugin.Manifest.Wraps.Any(w => WrapLinker.IsPresent(run.Shared.Module, w)),
             BuildsOn = [.. run.Plugins.Where(p => run.Relations.BuildsOn(plugin, p)).Select(static p => p.Id)],
+            State = plugin.Manifest.State,
         };
     }
 
@@ -326,6 +333,7 @@ public static class PluginLinker
 
             Relocate(
                 0,
+                0,
                 plugin,
                 shared.Builtins,
                 ImmutableArray.CreateBuilder<FunctionDescriptor>(),
@@ -366,7 +374,8 @@ public static class PluginLinker
         {
             try
             {
-                units.Add(Relocate(units.Count, plugin, builtins, functions, variables, slotsByName, functionOwners));
+                int state = plugins.IndexOf(plugins.First(p => p.Manifest.State == plugin.Manifest.State));
+                units.Add(Relocate(units.Count, state, plugin, builtins, functions, variables, slotsByName, functionOwners));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !shared.Failed)
             {
@@ -412,15 +421,15 @@ public static class PluginLinker
                 IsDeclared = run.Relations.BuildsOn(o.Upper, o.Lower),
             }),
         ];
+        ImmutableArray<(string Id, Diagnostic Note)> notes =
+        [
+            .. overridden.Select(static o => (o.Loser, BindingProblems.NeverReached(o))),
+            .. SharedStates.Coincidences(plugins, NameComparer(game), run.Relations.BuildsOn),
+        ];
         report = report with
         {
-            Plugins =
-            [
-                .. report.Plugins.Select(p => p with
-                {
-                    Notes = [.. p.Notes, .. overridden.Where(o => o.Loser == p.Id).Select(BindingProblems.NeverReached)],
-                }),
-            ],
+            Plugins = [.. report.Plugins.Select(p => p with { Notes = [.. p.Notes, .. notes.Where(n => n.Id == p.Id).Select(static n => n.Note)] })],
+            CrossStateAccess = SharedStates.Accesses(plugins),
             Conflicts = [.. report.Conflicts, .. overridden],
             Wraps =
             [
@@ -466,6 +475,7 @@ public static class PluginLinker
 
     private static PluginUnit Relocate(
         int order,
+        int state,
         PluginPackage plugin,
         VariableStore builtins,
         ImmutableArray<FunctionDescriptor>.Builder functions,
@@ -496,6 +506,7 @@ public static class PluginLinker
         {
             Package = plugin,
             Index = order,
+            StateIndex = state,
             FunctionBase = functionBase,
             Bindings = new int[module.ExtensionImports.Length],
             Functions = byName,
@@ -517,14 +528,28 @@ public static class PluginLinker
             // Two declarations may have one name: several functions of one name, or names that differ only in case.
             // The stored name of each has to be its own, under the game's rule for case as well.
             int slot = LinkedPlugins.FirstPluginSlot + variables.Count;
-            string stored = unit.StoredName(variable.Name);
+            bool isShared = !variable.IsConst && !variable.Name.Contains('@', StringComparison.Ordinal);
+            string Stored(string name) => isShared || name.Contains('@', StringComparison.Ordinal) ? unit.StoredName(name) : unit.LinkedName(name);
+            string stored = Stored(variable.Name);
+            if (isShared
+                && slotsByName.TryGetValue(stored, out int taken)
+                && variables[taken - LinkedPlugins.FirstPluginSlot] is { IsConst: false } above
+                && above.Owner != unit)
+            {
+                slots[variable.SlotId] = taken;
+                storedNames[variable.SlotId] = stored;
+                ownVariables.TryAdd(variable.Name, stored);
+                variables[taken - LinkedPlugins.FirstPluginSlot] = variable with { SlotId = taken, Name = stored, Owner = unit };
+                continue;
+            }
+
             if (slotsByName.ContainsKey(stored))
             {
                 int repeat = repeats.GetValueOrDefault(stored, 1);
                 string candidate;
                 do
                 {
-                    candidate = unit.StoredName(PluginUnit.Numbered(variable.Name, ++repeat));
+                    candidate = Stored(PluginUnit.Numbered(variable.Name, ++repeat));
                 }
                 while (slotsByName.ContainsKey(candidate));
 
