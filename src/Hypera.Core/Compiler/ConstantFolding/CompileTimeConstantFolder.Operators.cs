@@ -149,12 +149,9 @@ public sealed partial class CompileTimeConstantFolder
             switch (binary.Operator)
             {
                 case OperatorKind.Plus:
-                    if (!_symbols.MayFold((long)ls.Value.Length + rs.Value.Length))
-                    {
-                        return ConstantFoldResult.Fail(binary.Span, TextTooLong);
-                    }
-
-                    return ConstantFoldResult.FromLiteral(new StrLiteralExpr(string.Concat(ls.Value, rs.Value), binary.Span));
+                    return _symbols.FoldSum(ls.Value, rs.Value) is { } sum
+                        ? ConstantFoldResult.FromLiteral(new StrLiteralExpr(sum, binary.Span))
+                        : ConstantFoldResult.Fail(binary.Span, TextTooLong);
                 case OperatorKind.Equal:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(string.Equals(ls.Value, rs.Value, StringComparison.Ordinal) ? 1L : 0L, binary.Span));
                 case OperatorKind.NotEqual:

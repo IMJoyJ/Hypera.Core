@@ -212,6 +212,25 @@ public sealed class HostileSourceTests
         Assert.Equal("ERA1130", Problems(Title(Repeat(open + "\n", 30_000) + "CALL F\n", rest: "@F\n"))[0].Code);
     }
 
+    [Theory]
+    [InlineData("#DIMS CONST LIST = \"\"")]
+    [InlineData("#DIMS CONST PART = \"\"\n#DIMS CONST LIST = \"\" + PART")]
+    public void ALongTextConstantOfManyParts_IsNotAnError(string start)
+    {
+        string parts = string.Concat(Enumerable.Range(0, 1_500).Select(static i => $" + \"[{i:D4}:{new string('x', 120)}]\""));
+
+        Assert.Empty(Problems((start + parts + "\n", "@SYSTEM_TITLE\nR = STRLENS(LIST)\n")));
+    }
+
+    [Fact]
+    public void ManySumsOfOneLongConstant_CountEachTime()
+    {
+        string header = "#DIMS CONST LONG = \"" + new string('x', 60_000) + "\"\n#DIMS CONST TWICE, 700 = "
+            + string.Join(", ", Enumerable.Range(0, 700).Select(static i => $"LONG + \"{i}\"")) + "\n";
+
+        Assert.Contains(Problems((header, "@SYSTEM_TITLE\n")), d => d.Code == "ERA1521");
+    }
+
     [Fact]
     public void DoublingTextConstants_StopAtTheLimit()
     {

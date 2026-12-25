@@ -265,6 +265,8 @@ public sealed partial class SymbolTable
     private bool _dataDiagnosticsFlushed;
 
     private long _foldedTotal;
+    private long _foldedCopies;
+    private string? _lastSum;
 
     internal TimeSpan RegexTimeSpent { get; set; }
 
@@ -272,19 +274,36 @@ public sealed partial class SymbolTable
     /// Whether a constant text of this length may be built now. Small ones are bounded by the source; large ones
     /// are counted, because a few constants can multiply into any size.
     /// </summary>
-    internal bool MayFold(long length)
+    internal bool MayFold(long length) => MayFold(length, length);
+
+    /// <summary>
+    /// Joins two constant texts, or gives null where <see cref="MayFold(long)"/> would refuse. In a sum of many
+    /// parts each result replaces the one before it, so only the new part counts as held.
+    /// </summary>
+    internal string? FoldSum(string left, string right)
+    {
+        long length = (long)left.Length + right.Length;
+        return MayFold(length, ReferenceEquals(left, _lastSum) ? right.Length : length)
+            ? _lastSum = string.Concat(left, right)
+            : null;
+    }
+
+    private bool MayFold(long length, long held)
     {
         if (length <= 1024)
         {
             return true;
         }
 
-        if (length > CompileLimits.MaxFoldedStringLength || _foldedTotal + length > CompileLimits.MaxFoldedTotal)
+        if (length > CompileLimits.MaxFoldedStringLength
+            || _foldedTotal + held > CompileLimits.MaxFoldedTotal
+            || _foldedCopies + length > CompileLimits.MaxFoldedCopies)
         {
             return false;
         }
 
-        _foldedTotal += length;
+        _foldedTotal += held;
+        _foldedCopies += length;
         return true;
     }
 

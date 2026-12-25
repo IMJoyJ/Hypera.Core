@@ -46,8 +46,8 @@ internal sealed partial class FunctionBytecodeEmitter
                     && concat.Right.ValueKind == VariableValueKind.Str
                     && TryGetStaticStrConst(concat.Left, out string leftText)
                     && TryGetStaticStrConst(concat.Right, out string rightText)
-                    && _module.Symbols.MayFold((long)leftText.Length + rightText.Length):
-                text = string.Concat(leftText, rightText);
+                    && _module.Symbols.FoldSum(leftText, rightText) is { } sum:
+                text = sum;
                 return true;
 
             default:
@@ -497,9 +497,9 @@ internal sealed partial class FunctionBytecodeEmitter
                         if (TryGetStaticStrConst(concat.Left, out string leftConst))
                         {
                             if (TryGetStaticStrConst(concat.Right, out string rightConst)
-                                && _module.Symbols.MayFold((long)leftConst.Length + rightConst.Length))
+                                && _module.Symbols.FoldSum(leftConst, rightConst) is { } sum)
                             {
-                                EmitLoadStrLiteral(dstReg, string.Concat(leftConst, rightConst));
+                                EmitLoadStrLiteral(dstReg, sum);
                                 return;
                             }
 

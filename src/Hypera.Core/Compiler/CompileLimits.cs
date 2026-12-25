@@ -39,6 +39,12 @@ public static class CompileLimits
     public const int MaxFoldedTotal = 32 << 20;
 
     /// <summary>
+    /// Characters that one compilation may copy while it folds texts above a kilobyte. A sum of many parts copies
+    /// its beginning once for each part.
+    /// </summary>
+    public const long MaxFoldedCopies = 1L << 31;
+
+    /// <summary>
     /// The longest text that a repetition or a FORM width may make when the script runs; more is a script error.
     /// </summary>
     public const int MaxScriptStringLength = 10_000_000;

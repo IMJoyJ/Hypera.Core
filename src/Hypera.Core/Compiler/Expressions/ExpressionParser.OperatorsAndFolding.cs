@@ -63,9 +63,9 @@ public sealed partial class ExpressionParser
         // String concatenation: Str + Str -> Str
         if (op == OperatorKind.Plus && left.ValueKind == VariableValueKind.Str && right.ValueKind == VariableValueKind.Str)
         {
-            if (left is StrLiteralExpr ls && right is StrLiteralExpr rs && _symbols.MayFold((long)ls.Value.Length + rs.Value.Length))
+            if (left is StrLiteralExpr ls && right is StrLiteralExpr rs && _symbols.FoldSum(ls.Value, rs.Value) is { } sum)
             {
-                return new StrLiteralExpr(ls.Value + rs.Value, span);
+                return new StrLiteralExpr(sum, span);
             }
 
             return new BinaryExpr(op, left, right, VariableValueKind.Str, span);
