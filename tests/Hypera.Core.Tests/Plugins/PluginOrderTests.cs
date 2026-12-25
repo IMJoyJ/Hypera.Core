@@ -30,7 +30,7 @@ public sealed class PluginOrderTests : IDisposable
         PluginResolution result = Resolve(plugins);
 
         Assert.Equal(expected, Order(result));
-        Assert.Equal(expected.Split(' ').Reverse(), result.LoadOrder.Select(c => c.Package.Id));
+        Assert.Equal(expected.Split(' '), result.Packages.Select(p => p.Id));
         Assert.Empty(result.LeftOut);
         Assert.Empty(result.Notes);
         Assert.Equal(plugins.Split(", ").Select(p => p.Split(' ')[0]), result.Settings.Entries.Select(e => e.Id));

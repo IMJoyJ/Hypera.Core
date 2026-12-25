@@ -367,7 +367,7 @@ foreach (PluginCandidate plugin in resolution.Plugins)
 
 HyperaGameHost game = HyperaGameHost.LoadFromVfs(files, options: new HyperaGameLoadOptions
 {
-    Plugins = [.. resolution.Plugins.Select(p => p.Package)],
+    Plugins = resolution.Packages,
     PluginPolicy = policy,
 });
 ```

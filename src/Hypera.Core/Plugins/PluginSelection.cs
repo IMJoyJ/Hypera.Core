@@ -44,7 +44,7 @@ public sealed record PluginResolution(
     ImmutableArray<LeftOutPlugin> LeftOut,
     PluginSettings Settings)
 {
-    public ImmutableArray<PluginCandidate> LoadOrder => [.. Plugins.Reverse()];
+    public ImmutableArray<PluginPackage> Packages => [.. Plugins.Select(static p => p.Package)];
 
     public ImmutableArray<PluginCandidate> NewPlugins { get; init; } = [];
 

@@ -51,7 +51,7 @@ public sealed class ReadmePluginExampleTests
         using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaGameLoadOptions
         {
             AutoStartSystemFlow = true,
-            Plugins = [.. resolution.Plugins.Select(p => p.Package)],
+            Plugins = resolution.Packages,
             HostEnvironment = new HyperaEnvironment("desktop", PluginsAllowed: true),
         });
 

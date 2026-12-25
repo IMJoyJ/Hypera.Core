@@ -123,7 +123,7 @@ PluginResolution resolution = PluginSelection.Resolve(catalog.Plugins, settings,
 using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, options: new HyperaGameLoadOptions
 {
     AutoStartSystemFlow = true,
-    Plugins = [.. resolution.Plugins.Select(p => p.Package)],
+    Plugins = resolution.Packages,
     HostEnvironment = new HyperaEnvironment("desktop", PluginsAllowed: true),
 });
 ```
@@ -203,7 +203,7 @@ A plugin that shares a state declares the variables that it uses in a header, ex
 | `Conflicts = PluginConflictPolicy.Refuse` | Leaves out a plugin that would keep another one from running, unless its manifest names that plugin. The default lets the first in the order win |
 | `Trust`, `RequireVerified` | Who may publish what, see below |
 
-Pass the same policy to `PluginSelection.Resolve` and to `HyperaGameLoadOptions.PluginPolicy`. `PluginResolution.LoadOrder` has the plugins from the lowest to the topmost, `Plugins` from the topmost down. `PluginSettings` keeps only the order that the player chose; what `requires` and `after` add is worked out again each time. `BindingReport.Conflicts`, `.Wraps` and `.CrossStateAccess` tell what takes what from whom, and `BindingReport.ToText` prints all of it.
+Pass the same policy to `PluginSelection.Resolve` and to `HyperaGameLoadOptions.PluginPolicy`. Where the order of plugins matters, the topmost one always comes first. `PluginResolution.Packages` is the list that `HyperaGameLoadOptions.Plugins` takes. `PluginSettings` keeps only the order that the player chose; what `requires` and `after` add is worked out again each time. `BindingReport.Conflicts`, `.Wraps` and `.CrossStateAccess` tell what takes what from whom, and `BindingReport.ToText` prints all of it.
 
 `PluginPackageWriter.ToSignedBytes` signs a `.hpx`, `PluginPackage.VerifySignature` checks one without a network, and `PluginTrustBundle` reads the signed list of authors, keys and revoked plugins. With it in the policy, `PluginResolution.Trust` says for each plugin who signed it and, in `ForeignIds`, whose data or place it takes without belonging to them. Revoked and changed plugins never run. [docs/plugin-trust-api-contract.md](docs/plugin-trust-api-contract.md) describes the formats and the service behind them. The engine contains no keys and no addresses.
 
