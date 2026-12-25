@@ -101,6 +101,11 @@ public sealed partial class ErbLexer
         }
     }
 
+    private const int MaxSpareTokenCapacity = 256;
+
+    [ThreadStatic]
+    private static List<ErbToken>? t_spareTokens;
+
     private int _lineTokens;
     private int _macroTokens;
 
@@ -174,7 +179,8 @@ public sealed partial class ErbLexer
         LexModeFlags flags,
         char stopChar)
     {
-        var tokens = new List<ErbToken>(16);
+        List<ErbToken> tokens = t_spareTokens ?? new List<ErbToken>(16);
+        t_spareTokens = null;
         int parenDepth = 0;
         int bracketDepth = 0;
         bool stopAtAssign = (flags & LexModeFlags.StopAtAssignment) != 0;
@@ -524,6 +530,12 @@ public sealed partial class ErbLexer
 
         CountLineToken(tokens.Count);
         ImmutableArray<ErbToken> result = [.. tokens];
+        if (tokens.Capacity <= MaxSpareTokenCapacity)
+        {
+            tokens.Clear();
+            t_spareTokens = tokens;
+        }
+
         if ((flags & LexModeFlags.DisableMacroExpansion) == 0 && _macroResolver is not null && result.Length > 0)
         {
             result = ExpandMacros(result, fileId, filePath, lineNo, diagnostics);
