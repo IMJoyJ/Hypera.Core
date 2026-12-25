@@ -1,3 +1,4 @@
+using Hypera.Configuration;
 using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
@@ -75,6 +76,67 @@ public sealed class PluginWrapMoreTests : IDisposable
         Assert.Equal("game y|game y|", With("@ON_TRY\nHPR_CALL_BASE_AS \"T_Y\"\n"));
         Assert.Equal("game x|hidden|", With("@ON_TRY(NAME)\n#DIMS NAME\nHPR_CALL_BASE_AS NAME\n@HIDDEN\nPRINTL mine\n"));
         Assert.Equal("caught|not there|", With("@ON_TRY\nHPR_CALL_BASE_AS \"SECRET\"\n"));
+    }
+
+    [Theory]
+    [InlineData("KEPT", "around kept|kept|")]
+    [InlineData("OPENED", "opened|")]
+    [InlineData("DROPPED", "caught|")]
+    [InlineData("METHOD", "caught|")]
+    [InlineData("EVENTTURNEND", "caught|")]
+    [InlineData("HIDDEN", "caught|")]
+    public void ANameThatAWrapperGives_MeansTheSame_WhoeverMadeTheCall(string name, string expected)
+    {
+        const string call = "TRYCCALL MISSING\nCATCH\nPRINTL caught\nENDCATCH\n";
+        PluginPackage[] plugins =
+        [
+            _kit.Plugin("a.wrap", $"@ON_TRY\nHPR_CALL_BASE_AS \"{name}\"\n@METHOD\n#FUNCTION\nRETURNF 1\n", wraps: ["TRYCCALLFORM=ON_TRY"]),
+            _kit.Plugin("b.caller", $"@GO\n{call}@HIDDEN\nPRINTL hidden\n", ["GO()=GO"]),
+            _kit.Plugin("c.around", "@ON_KEPT\nPRINTL around kept\nHPR_CALL_BASE\n", wraps: ["@KEPT=ON_KEPT"]),
+        ];
+
+        using HyperaGameHost host = Game(
+            $"@SYSTEM_TITLE\n{call}GO\nIF X\nCALL KEPT\nENDIF\nQUIT\n@KEPT\nPRINTL kept\n@OPENED\n#HPR_EXPORT\nPRINTL opened\n"
+            + "@DROPPED\nPRINTL dropped\n@METHOD\nPRINTL method of the game\n@EVENTTURNEND\nPRINTL event\n",
+            "#HPR_INSTR GO()\n",
+            plugins,
+            CompilerOptions.Default with { IgnoreUncalledFunction = true });
+        Start(host, "SYSTEM_TITLE");
+
+        Assert.Equal(expected + expected, Output(host.Engine).Replace('\n', '|'));
+        Assert.Null(host.Engine.FaultException);
+    }
+
+    [Theory]
+    [InlineData("DROPPED", "#HPR_EXPORT")]
+    [InlineData("NOWHERE", "@NOWHERE")]
+    public void ANameThatNoFunctionHas_IsTheMistakeOfTheWrapperThatGaveIt(string name, string expected)
+    {
+        PluginPackage[] plugins =
+        [
+            _kit.Plugin("a.wrap", $"@ON_CALL\nHPR_CALL_BASE_AS \"{name}\"\n", wraps: ["CALLFORM=ON_CALL"]),
+            _kit.Plugin("b.caller", "@GO\n#DIM K\nCALLFORM T_{K}\n", ["GO()=GO"]),
+        ];
+
+        using HyperaGameHost host = Game(
+            "@SYSTEM_TITLE\nGO\nQUIT\n@DROPPED\nPRINTL dropped\n", "#HPR_INSTR GO()\n", plugins,
+            CompilerOptions.Default with { IgnoreUncalledFunction = true });
+        Start(host, "SYSTEM_TITLE");
+
+        Assert.IsType<KeyNotFoundException>(Assert.IsType<PluginFaultException>(host.Engine.FaultException).InnerException);
+        Assert.Contains(expected, host.Engine.FaultException!.Message, StringComparison.Ordinal);
+        Assert.Contains("a.wrap", host.Engine.FaultException.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ACatch_BelongsToOneCall_AlsoWhenAWrapperCalledAnotherFunction()
+    {
+        PluginPackage plugin = _kit.Plugin("a.wrap", "@ON_TRY\nHPR_CALL_BASE_AS \"OTHER\"\n", wraps: ["TRYCCALLFORM=ON_TRY"]);
+
+        using HyperaGameHost host = Game(
+            "@MAIN\nTRYCCALLFORM T_{X}\nCATCH\nPRINTL caught\nENDCATCH\nTRYCALLFORM T_{X}\nPRINTL end\n@OTHER\nPRINTL other\n", plugins: [plugin]);
+
+        Assert.Equal("other\nend\n", Run(host));
     }
 
     [Fact]

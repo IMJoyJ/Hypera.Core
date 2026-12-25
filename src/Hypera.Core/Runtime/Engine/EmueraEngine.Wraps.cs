@@ -118,24 +118,22 @@ public sealed partial class EmueraEngine
         frame.StrRegisters[WrapFrame.Text] = running.StrRegisters[WrapFrame.Text];
         frame.StrRegisters[WrapFrame.ExtraText] = running.StrRegisters[WrapFrame.ExtraText];
         inner[WrapFrame.Flags] = WrapFrame.Nested;
-        if (insn.D > 0)
+        if (insn.D > 0 && chain.CapturesArguments)
+        {
+            CaptureArguments(handler, insn, frame);
+        }
+
+        string? newName = (insn.Immediate & BytecodeAbi.DynamicCallTryBit) == 0 ? null : CalledName(handler.StrRegisters[insn.Immediate & 0xFFFF]);
+        bool isRenamed = newName?.Equals(frame.StrRegisters[WrapFrame.Text], StringComparison.OrdinalIgnoreCase) == false;
+        if (isRenamed)
+        {
+            frame.StrRegisters[WrapFrame.Text] = newName!;
+        }
+
+        if (insn.D > 0 || isRenamed)
         {
             inner[WrapFrame.Source] = at;
             inner[WrapFrame.SourcePc] = handler.ProgramCounter - 1;
-            if (chain.CapturesArguments)
-            {
-                CaptureArguments(handler, insn, frame);
-            }
-        }
-
-        if ((insn.Immediate & BytecodeAbi.DynamicCallTryBit) != 0)
-        {
-            string name = CalledName(handler.StrRegisters[insn.Immediate & 0xFFFF]);
-            if (!name.Equals(frame.StrRegisters[WrapFrame.Text], StringComparison.OrdinalIgnoreCase))
-            {
-                frame.StrRegisters[WrapFrame.Text] = name;
-                inner[WrapFrame.NamedBy] = layer.Owner!.Index + 1;
-            }
         }
 
         ShowKeptResult(running);
@@ -360,22 +358,8 @@ public sealed partial class EmueraEngine
             return;
         }
 
-        if (state[WrapFrame.NamedBy] is > 0 and var namedBy)
-        {
-            if (TryFindFunction(Module.Linked!.Units[(int)namedBy - 1], name, out int named) && !Module.Functions[named].IsMethodFunction)
-            {
-                InvokeResolvedTarget(origin, site, Module.Functions[named], isJump: false);
-                return;
-            }
-
-            if (origin.Owner is not null)
-            {
-                HandleMissingCallTarget(origin, name, isTry);
-                return;
-            }
-        }
-
-        InvokeNamedCall(origin, site, name, isTry, isMethodCall: false, isJump: false);
+        PluginUnit? namedBy = _callStack[(int)state[WrapFrame.Source]].Owner;
+        InvokeNamedCall(origin, namedBy, site, name, isTry, isMethodCall: false, isJump: false);
     }
 
     private EngineStepStatus RunNative(CallFrame frame, Instruction site)

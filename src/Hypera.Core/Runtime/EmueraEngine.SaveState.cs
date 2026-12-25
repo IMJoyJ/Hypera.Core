@@ -484,8 +484,7 @@ public sealed partial class EmueraEngine
             return state[WrapFrame.Flags] is 0 or WrapFrame.Jumped;
         }
 
-        if (state[WrapFrame.NamedBy] < 0 || state[WrapFrame.NamedBy] > Module.Linked!.Units.Length
-            || state[WrapFrame.Entry] < layer.Index || state[WrapFrame.Entry] >= layer.Chain.Layers.Length
+        if (state[WrapFrame.Entry] < layer.Index || state[WrapFrame.Entry] >= layer.Chain.Layers.Length
             || state[WrapFrame.Depth] is < 1 or > MaxWrapNesting)
         {
             return false;

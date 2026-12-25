@@ -157,8 +157,6 @@ public sealed class PluginWrapStateTests : IDisposable
     [InlineData(WrapFrame.OriginPc, 1_000_000)]
     [InlineData(WrapFrame.OriginPc, 0)]
     [InlineData(WrapFrame.SourcePc, 0)]
-    [InlineData(WrapFrame.NamedBy, 2)]
-    [InlineData(WrapFrame.NamedBy, -1)]
     [InlineData(WrapFrame.Entry, 0)]
     [InlineData(WrapFrame.Entry, 2)]
     [InlineData(WrapFrame.Depth, 0)]
@@ -178,6 +176,25 @@ public sealed class PluginWrapStateTests : IDisposable
 
         Assert.Equal(SaveStateRestoreFailureReason.InvalidState, host.Engine.RestoreSaveState(state).FailureReason);
         Assert.Equal(Rest(3, "alice"), After(host, () => Reply(host.Engine, 3)));
+    }
+
+    [Fact]
+    public void ANameThatAnUpperWrapperGave_KeepsItsMeaningInASaveState()
+    {
+        const string script = "@MAIN\nTRYCALLFORM T_{X}\nPRINTL end\n@OTHER\nPRINTL of the game\n";
+        PluginPackage[] plugins =
+        [
+            _kit.Plugin("a.names", "@ON\nHPR_CALL_BASE_AS \"OTHER\"\n@OTHER\nPRINTL of a.names\n", wraps: ["TRYCALLFORM=ON"]),
+            _kit.Plugin("b.asks", "@ON(NAME)\n#DIMS NAME\nINPUT\nPRINTFORML {RESULT} %NAME%\nHPR_CALL_BASE\n@OTHER\nPRINTL of b.asks\n", wraps: ["TRYCALLFORM=ON"]),
+        ];
+        using HyperaGameHost host = Game(script, plugins: plugins);
+        Start(host);
+        byte[] saved = host.Engine.ExportSaveState();
+        Assert.Equal("5 OTHER\nof a.names\nend\n", After(host, () => Reply(host.Engine, 5)));
+
+        using HyperaGameHost later = Game(script, plugins: plugins);
+        Assert.True(later.Engine.ImportSaveState(saved).Succeeded);
+        Assert.Equal("6 OTHER\nof a.names\nend\n", After(later, () => Reply(later.Engine, 6)));
     }
 
     [Fact]

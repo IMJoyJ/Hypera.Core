@@ -107,7 +107,7 @@ RETURNF ARG > 0 ? "at ease" # "gloomy"
 | `name?` | An optional parameter; `HPR_ARGCOUNT()` tells the handler how many were given |
 | `INT... name`, `STR... name` | Any number of values; last parameter |
 | `"group"` | Instructions with the same group are served by the same plugin or not at all |
-| `#HPR_EXPORT` in a game function | Keeps the function in the compiled game although only plugins call it, by name with `TRYCALL` |
+| `#HPR_EXPORT` in a game function | Keeps the function in the compiled game although only plugins call it by its name. Without it, plugins do not find a function that the game itself never calls |
 
 Names that start with `HPR_` belong to the engine. When several enabled plugins offer one instruction, the first in the player's order serves it; `priority` only decides where a new plugin enters that order. A plugin that cannot be used is left out alone, and the game still starts.
 

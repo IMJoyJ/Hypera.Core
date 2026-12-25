@@ -22,11 +22,10 @@ internal static class WrapFrame
     public const int Source = 4;
     public const int SourcePc = 5;
     public const int CatchPc = 6;
-    public const int NamedBy = 7;
-    public const int Entry = 8;
-    public const int Depth = 9;
-    public const int Flags = 10;
-    public const int Arguments = 11;
+    public const int Entry = 7;
+    public const int Depth = 8;
+    public const int Flags = 9;
+    public const int Arguments = 10;
     public const int ArgumentCount = 4;
     public const int Extra = Arguments + ArgumentCount;
     public const int Result = Extra + 1;
