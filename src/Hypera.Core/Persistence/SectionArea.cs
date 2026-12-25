@@ -13,8 +13,10 @@ internal static class SectionArea
 
     public static void WriteEmpty(BinaryWriter writer) => writer.Write(0u);
 
+    public static void WriteEmpty(PayloadWriter writer) => writer.Write(0u);
+
     /// <summary>Writes an area of one required section.</summary>
-    public static void WriteRequired(BinaryWriter writer, string tag, ushort version, ReadOnlySpan<byte> payload)
+    public static void WriteRequired(PayloadWriter writer, string tag, ushort version, ReadOnlySpan<byte> payload)
     {
         writer.Write(1u);
         writer.Write(Encoding.ASCII.GetBytes(tag));

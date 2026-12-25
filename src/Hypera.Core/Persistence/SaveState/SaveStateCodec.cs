@@ -44,33 +44,25 @@ public static partial class SaveStateCodec
         EngineSaveStatePayload payload = state.RequirePayload();
 
         // 1. Serialize binary payload sections into uncompressed buffer to compute exact byte size and CRC-32.
-        byte[] rawPayload;
-        using (var payloadMs = new MemoryStream(64 * 1024))
+        using var writer = new PayloadWriter();
+        WriteVariablesSection(writer, payload.Variables);
+        WriteCharactersSection(writer, payload.Characters);
+        WriteCallStackSection(writer, payload.CallStack, payload.EventStack);
+        WriteSystemFlowSection(writer, payload.SystemFlow);
+        WriteConsoleSection(writer, payload.Console);
+        WriteGraphicsSection(writer, payload.Graphics);
+        WriteSpritesSection(writer, payload.Sprites);
+        WriteEngineRuntimeSection(writer, payload.Engine);
+        WriteObjectOwners(writer, payload.ObjectOwners);
+
+        // Nothing is written that could not be read back.
+        if (writer.Length > maxPayloadBytes)
         {
-            using (var writer = new BinaryWriter(payloadMs, Encoding.UTF8, leaveOpen: true))
-            {
-                WriteVariablesSection(writer, payload.Variables);
-                WriteCharactersSection(writer, payload.Characters);
-                WriteCallStackSection(writer, payload.CallStack, payload.EventStack);
-                WriteSystemFlowSection(writer, payload.SystemFlow);
-                WriteConsoleSection(writer, payload.Console);
-                WriteGraphicsSection(writer, payload.Graphics);
-                WriteSpritesSection(writer, payload.Sprites);
-                WriteEngineRuntimeSection(writer, payload.Engine);
-                WriteObjectOwners(writer, payload.ObjectOwners);
-                writer.Flush();
-            }
-
-            // Nothing is written that could not be read back.
-            if (payloadMs.Length > maxPayloadBytes)
-            {
-                throw new InvalidOperationException(EngineText.Of("diag.savestate.too_large", payloadMs.Length >> 20, maxPayloadBytes >> 20));
-            }
-
-            rawPayload = payloadMs.ToArray();
+            throw new InvalidOperationException(EngineText.Of("diag.savestate.too_large", writer.Length >> 20, maxPayloadBytes >> 20));
         }
 
-        uint payloadCrc = Crc32Helper.Compute(rawPayload);
+        ReadOnlySpan<byte> rawPayload = writer.Written;
+        uint payloadCrc = PayloadCrc32.Compute(rawPayload);
 
         // 2. Embed exact UncompressedPayloadBytes in the plain UTF-8 JSON header metadata.
         SaveStateMetadata headerMeta = state.Metadata with
@@ -207,7 +199,7 @@ public static partial class SaveStateCodec
                 $"Decompressed .hss payload size ({rawPayload.Length}) does not match declared length ({declaredUncompressedLen}).");
         }
 
-        uint actualCrc = Crc32Helper.Compute(rawPayload);
+        uint actualCrc = PayloadCrc32.Compute(rawPayload);
         if (actualCrc != expectedCrc)
         {
             throw new SaveStateFormatException(
@@ -216,8 +208,7 @@ public static partial class SaveStateCodec
         }
 
         SaveStateMetadata finalMeta = metadata with { UncompressedPayloadBytes = rawPayload.Length };
-        using var payloadMs = new MemoryStream(rawPayload, writable: false);
-        using var reader = new BinaryReader(payloadMs, Encoding.UTF8, leaveOpen: true);
+        var reader = new PayloadReader(rawPayload);
 
         VariableStoreSaveStateSnapshot variables = ReadVariablesSection(reader, opts);
         CharacterStoreSaveStateSnapshot characters = ReadCharactersSection(reader, opts);
@@ -228,14 +219,18 @@ public static partial class SaveStateCodec
         SpriteSaveStateSnapshot sprites = ReadSpritesSection(reader, opts);
         EngineRuntimeSaveStateSnapshot engineRuntime = ReadEngineRuntimeSection(reader, opts);
         ObjectOwnerSaveState[] objectOwners = [];
-        string? unknown = SectionArea.Skip(reader, (tag, version, length) =>
+        using var areaStream = new MemoryStream(rawPayload, writable: false) { Position = reader.Position };
+        using var areaReader = new BinaryReader(areaStream, Encoding.UTF8, leaveOpen: true);
+        string? unknown = SectionArea.Skip(areaReader, (tag, version, length) =>
         {
             if (tag != ObjectOwnersTag || version != 1)
             {
                 return false;
             }
 
+            reader.Position = (int)areaStream.Position;
             objectOwners = ReadObjectOwners(reader, opts);
+            areaStream.Position = reader.Position;
             return true;
         });
         if (unknown is not null)
@@ -473,12 +468,12 @@ public static partial class SaveStateCodec
     // Shared Binary Primitives for Partial Codec Sections
     // -------------------------------------------------------------------------
 
-    private static void WriteTag(BinaryWriter w, ReadOnlySpan<byte> fourCc)
+    private static void WriteTag(PayloadWriter w, ReadOnlySpan<byte> fourCc)
     {
         w.Write(fourCc);
     }
 
-    private static void ExpectTag(BinaryReader r, ReadOnlySpan<byte> expected, string sectionName)
+    private static void ExpectTag(PayloadReader r, ReadOnlySpan<byte> expected, string sectionName)
     {
         Span<byte> actual = stackalloc byte[4];
         int read = r.Read(actual);
@@ -490,17 +485,12 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static void WriteString(BinaryWriter w, string value)
+    private static void WriteString(PayloadWriter w, string value)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
-        w.Write(bytes.Length);
-        if (bytes.Length > 0)
-        {
-            w.Write(bytes);
-        }
+        w.WriteUtf8(value ?? string.Empty);
     }
 
-    private static string ReadString(BinaryReader r, SaveStateReadOptions opts)
+    private static string ReadString(PayloadReader r, SaveStateReadOptions opts)
     {
         int len = ReadBoundedCount(r, opts.MaxUncompressedPayloadBytes > int.MaxValue ? int.MaxValue : (int)opts.MaxUncompressedPayloadBytes, "string byte length");
         if (len == 0)
@@ -508,16 +498,10 @@ public static partial class SaveStateCodec
             return string.Empty;
         }
 
-        byte[] bytes = r.ReadBytes(len);
-        if (bytes.Length != len)
-        {
-            throw new SaveStateFormatException(SaveStateRestoreFailureReason.CorruptPayload, "Truncated UTF-8 string in .hss payload.");
-        }
-
-        return Encoding.UTF8.GetString(bytes);
+        return r.ReadUtf8(len);
     }
 
-    private static void WriteNullableString(BinaryWriter w, string? value)
+    private static void WriteNullableString(PayloadWriter w, string? value)
     {
         if (value is null)
         {
@@ -529,13 +513,13 @@ public static partial class SaveStateCodec
         WriteString(w, value);
     }
 
-    private static string? ReadNullableString(BinaryReader r, SaveStateReadOptions opts)
+    private static string? ReadNullableString(PayloadReader r, SaveStateReadOptions opts)
     {
         byte present = r.ReadByte();
         return present == 0 ? null : ReadString(r, opts);
     }
 
-    private static void WriteBytes(BinaryWriter w, byte[] bytes)
+    private static void WriteBytes(PayloadWriter w, byte[] bytes)
     {
         w.Write(bytes.Length);
         if (bytes.Length > 0)
@@ -544,7 +528,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static byte[] ReadBytes(BinaryReader r, SaveStateReadOptions opts, string fieldName)
+    private static byte[] ReadBytes(PayloadReader r, SaveStateReadOptions opts, string fieldName)
     {
         int len = ReadBoundedCount(r, opts.MaxUncompressedPayloadBytes > int.MaxValue ? int.MaxValue : (int)opts.MaxUncompressedPayloadBytes, fieldName);
         if (len == 0)
@@ -562,10 +546,10 @@ public static partial class SaveStateCodec
     }
 
     /// <summary>A count of things that the payload still has to hold, each in at least one byte.</summary>
-    private static int ReadBoundedCount(BinaryReader r, int maxAllowed, string fieldName)
+    private static int ReadBoundedCount(PayloadReader r, int maxAllowed, string fieldName)
     {
         int count = ReadBoundedSize(r, maxAllowed, fieldName);
-        if (count > r.BaseStream.Length - r.BaseStream.Position)
+        if (count > r.Remaining)
         {
             throw new SaveStateFormatException(
                 SaveStateRestoreFailureReason.CorruptPayload,
@@ -575,7 +559,7 @@ public static partial class SaveStateCodec
         return count;
     }
 
-    private static int ReadBoundedSize(BinaryReader r, int maxAllowed, string fieldName)
+    private static int ReadBoundedSize(PayloadReader r, int maxAllowed, string fieldName)
     {
         int count = r.ReadInt32();
         if (count < 0 || count > maxAllowed)

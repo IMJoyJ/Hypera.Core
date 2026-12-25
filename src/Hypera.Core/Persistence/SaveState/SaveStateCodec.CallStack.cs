@@ -11,7 +11,7 @@ public static partial class SaveStateCodec
     private const int GameOwner = -1;
 
     private static void WriteCallStackSection(
-        BinaryWriter w,
+        PayloadWriter w,
         CallFrameSaveState[] callStack,
         EventDispatchCursorSaveState[] eventStack)
     {
@@ -21,7 +21,7 @@ public static partial class SaveStateCodec
     }
 
     private static (CallFrameSaveState[] CallStack, EventDispatchCursorSaveState[] EventStack) ReadCallStackSection(
-        BinaryReader r,
+        PayloadReader r,
         SaveStateReadOptions opts)
     {
         ExpectTag(r, StackTag, "CallStack");
@@ -30,7 +30,7 @@ public static partial class SaveStateCodec
         return (frames, events);
     }
 
-    private static void WriteCallFrames(BinaryWriter w, CallFrameSaveState[] frames)
+    private static void WriteCallFrames(PayloadWriter w, CallFrameSaveState[] frames)
     {
         w.Write(frames.Length);
         for (int f = 0; f < frames.Length; f++)
@@ -83,7 +83,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static CallFrameSaveState[] ReadCallFrames(BinaryReader r, SaveStateReadOptions opts)
+    private static CallFrameSaveState[] ReadCallFrames(PayloadReader r, SaveStateReadOptions opts)
     {
         int count = ReadBoundedCount(r, opts.MaxCollectionCount, "call frame count");
         var frames = new CallFrameSaveState[count];
@@ -161,7 +161,7 @@ public static partial class SaveStateCodec
         return frames;
     }
 
-    private static void WriteFrameLocal(BinaryWriter w, FrameLocalSaveState loc)
+    private static void WriteFrameLocal(PayloadWriter w, FrameLocalSaveState loc)
     {
         w.Write(loc.LocalSlotIndex);
         WriteString(w, loc.Name);
@@ -217,7 +217,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static FrameLocalSaveState ReadFrameLocal(BinaryReader r, SaveStateReadOptions opts)
+    private static FrameLocalSaveState ReadFrameLocal(PayloadReader r, SaveStateReadOptions opts)
     {
         int localSlotIndex = r.ReadInt32();
         string name = ReadString(r, opts);
@@ -279,7 +279,7 @@ public static partial class SaveStateCodec
         return new FrameLocalSaveState(localSlotIndex, name, valueKind, scope, rank, dim0, dim1, dim2, offset, totalLength, isBoundRef, intArr, strArr, null);
     }
 
-    private static void WriteEventCursors(BinaryWriter w, EventDispatchCursorSaveState[] cursors)
+    private static void WriteEventCursors(PayloadWriter w, EventDispatchCursorSaveState[] cursors)
     {
         w.Write(cursors.Length);
         for (int i = 0; i < cursors.Length; i++)
@@ -314,7 +314,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static EventDispatchCursorSaveState[] ReadEventCursors(BinaryReader r, SaveStateReadOptions opts)
+    private static EventDispatchCursorSaveState[] ReadEventCursors(PayloadReader r, SaveStateReadOptions opts)
     {
         int count = ReadBoundedCount(r, opts.MaxCollectionCount, "event cursor count");
         var cursors = new EventDispatchCursorSaveState[count];

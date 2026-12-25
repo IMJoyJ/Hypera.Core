@@ -1,4 +1,3 @@
-using System.Text;
 
 namespace Hypera.Persistence;
 
@@ -9,7 +8,7 @@ public static partial class SaveStateCodec
 {
     private const string ObjectOwnersTag = "OWNR";
 
-    private static void WriteObjectOwners(BinaryWriter writer, ObjectOwnerSaveState[] owners)
+    private static void WriteObjectOwners(PayloadWriter writer, ObjectOwnerSaveState[] owners)
     {
         if (owners.Length == 0)
         {
@@ -17,24 +16,21 @@ public static partial class SaveStateCodec
             return;
         }
 
-        using var buffer = new MemoryStream();
-        using (var section = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true))
+        using var section = new PayloadWriter();
+        section.Write(owners.Length);
+        foreach (ObjectOwnerSaveState entry in owners)
         {
-            section.Write(owners.Length);
-            foreach (ObjectOwnerSaveState entry in owners)
-            {
-                section.Write((byte)entry.Kind);
-                WriteString(section, entry.Name);
-                section.Write(entry.CanvasId);
-                section.Write(entry.Owner);
-                section.Write(entry.CanvasNumber);
-            }
+            section.Write((byte)entry.Kind);
+            WriteString(section, entry.Name);
+            section.Write(entry.CanvasId);
+            section.Write(entry.Owner);
+            section.Write(entry.CanvasNumber);
         }
 
-        SectionArea.WriteRequired(writer, ObjectOwnersTag, 1, buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        SectionArea.WriteRequired(writer, ObjectOwnersTag, 1, section.Written);
     }
 
-    private static ObjectOwnerSaveState[] ReadObjectOwners(BinaryReader reader, SaveStateReadOptions opts)
+    private static ObjectOwnerSaveState[] ReadObjectOwners(PayloadReader reader, SaveStateReadOptions opts)
     {
         int count = ReadBoundedCount(reader, opts.MaxCollectionCount, "Object owner count");
         var owners = new ObjectOwnerSaveState[count];

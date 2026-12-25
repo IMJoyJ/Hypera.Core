@@ -8,7 +8,7 @@ public static partial class SaveStateCodec
     private static ReadOnlySpan<byte> GraphicsTag => "GRFX"u8;
     private static ReadOnlySpan<byte> SpritesTag => "SPRT"u8;
 
-    private static void WriteConsoleSection(BinaryWriter w, VirtualConsoleBuffer.ConsoleBufferUndoSnapshot c)
+    private static void WriteConsoleSection(PayloadWriter w, VirtualConsoleBuffer.ConsoleBufferUndoSnapshot c)
     {
         WriteTag(w, ConsoleTag);
 
@@ -126,7 +126,7 @@ public static partial class SaveStateCodec
         w.Write(c.TextBackgroundRgba);
     }
 
-    private static int ReadOutlineWidth(BinaryReader r)
+    private static int ReadOutlineWidth(PayloadReader r)
     {
         int width = r.ReadInt32();
         if (width is < 0 or > VirtualConsoleBuffer.MaxTextOutlineWidth)
@@ -137,7 +137,7 @@ public static partial class SaveStateCodec
         return width;
     }
 
-    private static VirtualConsoleBuffer.ConsoleBufferUndoSnapshot ReadConsoleSection(BinaryReader r, SaveStateReadOptions opts)
+    private static VirtualConsoleBuffer.ConsoleBufferUndoSnapshot ReadConsoleSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, ConsoleTag, "Console");
 
@@ -292,7 +292,7 @@ public static partial class SaveStateCodec
             TextBackgroundRgba: textBackgroundRgba);
     }
 
-    private static void WriteConsoleLines(BinaryWriter w, IReadOnlyList<ConsoleLine> lines)
+    private static void WriteConsoleLines(PayloadWriter w, IReadOnlyList<ConsoleLine> lines)
     {
         w.Write(lines.Count);
         for (int i = 0; i < lines.Count; i++)
@@ -317,7 +317,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static ConsoleLine[] ReadConsoleLines(BinaryReader r, SaveStateReadOptions opts, int depth)
+    private static ConsoleLine[] ReadConsoleLines(PayloadReader r, SaveStateReadOptions opts, int depth)
     {
         if (depth > opts.MaxDivNestingDepth)
         {
@@ -354,7 +354,7 @@ public static partial class SaveStateCodec
         return lines;
     }
 
-    private static void WriteConsolePart(BinaryWriter w, ConsoleRenderPart part)
+    private static void WriteConsolePart(PayloadWriter w, ConsoleRenderPart part)
     {
         w.Write((byte)part.Kind);
         w.Write(part.X);
@@ -420,7 +420,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static ConsoleRenderPart ReadConsolePart(BinaryReader r, SaveStateReadOptions opts, int depth)
+    private static ConsoleRenderPart ReadConsolePart(PayloadReader r, SaveStateReadOptions opts, int depth)
     {
         var kind = (ConsolePartKind)r.ReadByte();
         float x = r.ReadSingle();
@@ -506,7 +506,7 @@ public static partial class SaveStateCodec
             Div: div);
     }
 
-    private static void WriteBoxEdges(BinaryWriter w, BoxEdges e)
+    private static void WriteBoxEdges(PayloadWriter w, BoxEdges e)
     {
         w.Write(e.Top);
         w.Write(e.Right);
@@ -514,10 +514,10 @@ public static partial class SaveStateCodec
         w.Write(e.Left);
     }
 
-    private static BoxEdges ReadBoxEdges(BinaryReader r) =>
+    private static BoxEdges ReadBoxEdges(PayloadReader r) =>
         new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
 
-    private static void WriteGraphicsSection(BinaryWriter w, GraphicsSaveStateSnapshot graphics)
+    private static void WriteGraphicsSection(PayloadWriter w, GraphicsSaveStateSnapshot graphics)
     {
         WriteTag(w, GraphicsTag);
 
@@ -550,7 +550,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static GraphicsSaveStateSnapshot ReadGraphicsSection(BinaryReader r, SaveStateReadOptions opts)
+    private static GraphicsSaveStateSnapshot ReadGraphicsSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, GraphicsTag, "Graphics");
 
@@ -608,7 +608,7 @@ public static partial class SaveStateCodec
         };
     }
 
-    private static void WriteSpritesSection(BinaryWriter w, SpriteSaveStateSnapshot sprites)
+    private static void WriteSpritesSection(PayloadWriter w, SpriteSaveStateSnapshot sprites)
     {
         WriteTag(w, SpritesTag);
 
@@ -647,7 +647,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static SpriteSaveStateSnapshot ReadSpritesSection(BinaryReader r, SaveStateReadOptions opts)
+    private static SpriteSaveStateSnapshot ReadSpritesSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, SpritesTag, "Sprites");
 

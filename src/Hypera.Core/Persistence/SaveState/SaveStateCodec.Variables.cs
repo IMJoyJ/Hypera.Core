@@ -8,7 +8,7 @@ public static partial class SaveStateCodec
     private static ReadOnlySpan<byte> VarsTag => "VARS"u8;
     private static ReadOnlySpan<byte> CharTag => "CHAR"u8;
 
-    private static void WriteVariablesSection(BinaryWriter w, VariableStoreSaveStateSnapshot vars)
+    private static void WriteVariablesSection(PayloadWriter w, VariableStoreSaveStateSnapshot vars)
     {
         WriteTag(w, VarsTag);
 
@@ -79,7 +79,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static VariableStoreSaveStateSnapshot ReadVariablesSection(BinaryReader r, SaveStateReadOptions opts)
+    private static VariableStoreSaveStateSnapshot ReadVariablesSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, VarsTag, "Variables");
 
@@ -167,7 +167,7 @@ public static partial class SaveStateCodec
             LastLoadText: lastLoadText);
     }
 
-    private static void WriteVariableSlotEntry(BinaryWriter w, VariableSlotSaveStateEntry s)
+    private static void WriteVariableSlotEntry(PayloadWriter w, VariableSlotSaveStateEntry s)
     {
         w.Write(s.Owner);
         w.Write(s.SlotId);
@@ -197,7 +197,7 @@ public static partial class SaveStateCodec
             {
                 long[] arr = s.DenseInt ?? [];
                 w.Write(arr.Length);
-                for (int i = 0; i < arr.Length; i++) w.Write(arr[i]);
+                w.WriteInt64s(arr);
                 break;
             }
 
@@ -211,7 +211,7 @@ public static partial class SaveStateCodec
                     w.Write(pages[p].PageIndex);
                     long[] vals = pages[p].Values;
                     w.Write(vals.Length);
-                    for (int k = 0; k < vals.Length; k++) w.Write(vals[k]);
+                    w.WriteInt64s(vals);
                 }
 
                 break;
@@ -243,7 +243,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static VariableSlotSaveStateEntry ReadVariableSlotEntry(BinaryReader r, SaveStateReadOptions opts)
+    private static VariableSlotSaveStateEntry ReadVariableSlotEntry(PayloadReader r, SaveStateReadOptions opts)
     {
         int owner = r.ReadInt32();
         int slotId = r.ReadInt32();
@@ -279,7 +279,7 @@ public static partial class SaveStateCodec
             {
                 int len = ReadBoundedCount(r, opts.MaxCollectionCount, "DenseInt length");
                 denseInt = new long[len];
-                for (int i = 0; i < len; i++) denseInt[i] = r.ReadInt64();
+                r.ReadInt64s(denseInt);
                 break;
             }
 
@@ -298,7 +298,7 @@ public static partial class SaveStateCodec
 
                     int pageLen = ReadBoundedCount(r, opts.MaxCollectionCount, "IntPage length");
                     var vals = new long[pageLen];
-                    for (int k = 0; k < pageLen; k++) vals[k] = r.ReadInt64();
+                    r.ReadInt64s(vals);
                     intPages[p] = new PagedIntEntry(pageIdx, vals);
                 }
 
@@ -363,7 +363,7 @@ public static partial class SaveStateCodec
             Owner: owner);
     }
 
-    private static void WriteCharactersSection(BinaryWriter w, CharacterStoreSaveStateSnapshot chars)
+    private static void WriteCharactersSection(PayloadWriter w, CharacterStoreSaveStateSnapshot chars)
     {
         WriteTag(w, CharTag);
 
@@ -382,7 +382,7 @@ public static partial class SaveStateCodec
                 w.Write(rec.IntSlots[i].DenseIndex);
                 long[] vals = rec.IntSlots[i].Values;
                 w.Write(vals.Length);
-                for (int k = 0; k < vals.Length; k++) w.Write(vals[k]);
+                w.WriteInt64s(vals);
             }
 
             w.Write(rec.StrSlots.Length);
@@ -396,7 +396,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static CharacterStoreSaveStateSnapshot ReadCharactersSection(BinaryReader r, SaveStateReadOptions opts)
+    private static CharacterStoreSaveStateSnapshot ReadCharactersSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, CharTag, "Characters");
 
@@ -416,7 +416,7 @@ public static partial class SaveStateCodec
                 int denseIdx = r.ReadInt32();
                 int len = ReadBoundedCount(r, opts.MaxCollectionCount, "character int slot length");
                 var vals = new long[len];
-                for (int k = 0; k < len; k++) vals[k] = r.ReadInt64();
+                r.ReadInt64s(vals);
                 intSlots[i] = new CharacterIntSlotSaveState(denseIdx, vals);
             }
 
@@ -437,7 +437,7 @@ public static partial class SaveStateCodec
         return new CharacterStoreSaveStateSnapshot(intSchemas, strSchemas, characters);
     }
 
-    private static void WriteCharaSchemas(BinaryWriter w, CharacterSlotSchema[] schemas)
+    private static void WriteCharaSchemas(PayloadWriter w, CharacterSlotSchema[] schemas)
     {
         w.Write(schemas.Length);
         for (int i = 0; i < schemas.Length; i++)
@@ -456,7 +456,7 @@ public static partial class SaveStateCodec
         }
     }
 
-    private static CharacterSlotSchema[] ReadCharaSchemas(BinaryReader r, SaveStateReadOptions opts)
+    private static CharacterSlotSchema[] ReadCharaSchemas(PayloadReader r, SaveStateReadOptions opts)
     {
         int count = ReadBoundedCount(r, opts.MaxCollectionCount, "character schema count");
         var schemas = new CharacterSlotSchema[count];

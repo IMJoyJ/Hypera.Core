@@ -10,7 +10,7 @@ public static partial class SaveStateCodec
     private static ReadOnlySpan<byte> FlowTag => "FLOW"u8;
     private static ReadOnlySpan<byte> EngineTag => "ENGN"u8;
 
-    private static void WriteSystemFlowSection(BinaryWriter w, SystemFlowSaveStateSnapshot flow)
+    private static void WriteSystemFlowSection(PayloadWriter w, SystemFlowSaveStateSnapshot flow)
     {
         WriteTag(w, FlowTag);
 
@@ -47,7 +47,7 @@ public static partial class SaveStateCodec
         for (int i = 0; i < flow.SlotAvailableFlags.Length; i++) w.Write(flow.SlotAvailableFlags[i]);
     }
 
-    private static SystemFlowSaveStateSnapshot ReadSystemFlowSection(BinaryReader r, SaveStateReadOptions opts)
+    private static SystemFlowSaveStateSnapshot ReadSystemFlowSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, FlowTag, "SystemFlow");
 
@@ -105,7 +105,7 @@ public static partial class SaveStateCodec
             SlotAvailableFlags: slotFlags);
     }
 
-    private static void WriteEngineRuntimeSection(BinaryWriter w, EngineRuntimeSaveStateSnapshot eng)
+    private static void WriteEngineRuntimeSection(PayloadWriter w, EngineRuntimeSaveStateSnapshot eng)
     {
         WriteTag(w, EngineTag);
 
@@ -206,7 +206,7 @@ public static partial class SaveStateCodec
         w.Write(eng.Viewport.LineHeight);
     }
 
-    private static EngineRuntimeSaveStateSnapshot ReadEngineRuntimeSection(BinaryReader r, SaveStateReadOptions opts)
+    private static EngineRuntimeSaveStateSnapshot ReadEngineRuntimeSection(PayloadReader r, SaveStateReadOptions opts)
     {
         ExpectTag(r, EngineTag, "EngineRuntime");
 
@@ -346,7 +346,7 @@ public static partial class SaveStateCodec
             Viewport: viewport);
     }
 
-    private static void WriteButtonDescriptor(BinaryWriter w, ButtonDescriptor b)
+    private static void WriteButtonDescriptor(PayloadWriter w, ButtonDescriptor b)
     {
         w.Write(b.GenerationId);
         WriteString(w, b.Text);
@@ -361,7 +361,7 @@ public static partial class SaveStateCodec
         if (b.FocusColorRgba.HasValue) w.Write(b.FocusColorRgba.Value);
     }
 
-    private static ButtonDescriptor ReadButtonDescriptor(BinaryReader r, SaveStateReadOptions opts)
+    private static ButtonDescriptor ReadButtonDescriptor(PayloadReader r, SaveStateReadOptions opts)
     {
         long genId = r.ReadInt64();
         string text = ReadString(r, opts);
