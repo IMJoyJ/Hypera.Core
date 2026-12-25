@@ -53,16 +53,7 @@ public static partial class SaveStateCodec
         }
 
         WriteString(w, c.PendingHtml);
-        w.Write(c.PendingEffects?.Length ?? 0);
-        foreach (HtmlEffectSpan span in c.PendingEffects ?? [])
-        {
-            w.Write(span.Start);
-            w.Write(span.End);
-            w.Write(span.OutlineRgba);
-            w.Write(span.OutlineWidth);
-            w.Write(span.BackgroundRgba);
-        }
-
+        WriteEffects(w, c.PendingEffects ?? []);
         w.Write(c.PendingStyledRuns.Length);
         for (int i = 0; i < c.PendingStyledRuns.Length; i++)
         {
@@ -184,19 +175,7 @@ public static partial class SaveStateCodec
         }
 
         string pendingHtml = ReadString(r, opts);
-        var pendingEffects = new HtmlEffectSpan[ReadBoundedCount(r, opts.MaxCollectionCount, "PendingEffects count")];
-        for (int i = 0; i < pendingEffects.Length; i++)
-        {
-            var span = new HtmlEffectSpan(r.ReadInt32(), r.ReadInt32(), r.ReadUInt32(), ReadOutlineWidth(r), r.ReadUInt32());
-            if (span.Start < 0 || span.End < span.Start || span.End > pendingHtml.Length)
-            {
-                throw new SaveStateFormatException(
-                    SaveStateRestoreFailureReason.CorruptPayload,
-                    $"Effect span {span.Start}..{span.End} is not inside the pending text of {pendingHtml.Length} characters.");
-            }
-
-            pendingEffects[i] = span;
-        }
+        HtmlEffectSpan[] pendingEffects = ReadEffects(r, pendingHtml.Length, opts);
 
         int runCount = ReadBoundedCount(r, opts.MaxCollectionCount, "PendingStyledRuns count");
         var runs = new VirtualConsoleBuffer.PendingStyledRun[runCount];

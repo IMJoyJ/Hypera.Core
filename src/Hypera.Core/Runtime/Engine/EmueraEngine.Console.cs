@@ -179,6 +179,40 @@ public sealed partial class EmueraEngine
 
     internal void PrintTextLine(string text) => PrintStyled(text, PrintModifierFlags.NewLine);
 
+    internal void PrintStream(string text)
+    {
+        ConsoleBuffer.CurrentFontFamily = CurrentFontName;
+        ConsoleBuffer.FontStyle = (FontStyleFlags)(CurrentFontStyle & 0xF);
+        string[] lines = text.Replace("\r", string.Empty, StringComparison.Ordinal).Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            bool isEnded = i < lines.Length - 1;
+            if (lines[i].Length > 0 || isEnded)
+            {
+                PrintStreamPiece(lines[i]);
+            }
+
+            if (isEnded)
+            {
+                ConsoleBuffer.EndStream();
+            }
+        }
+
+        SyncLineCount();
+    }
+
+    private void PrintStreamPiece(string text)
+    {
+        if (ConsoleBuffer.AppendToStream(text) && _displayOperations is [.., { Kind: DisplayOperationKind.NewLine }])
+        {
+            _displayOperations.RemoveAt(_displayOperations.Count - 1);
+        }
+
+        RecordDisplayOperation(new DisplayOperation(
+            DisplayOperationKind.PrintTextSpan, default, text, CurrentForeColorRgba, CurrentFontName, Options.FontSize));
+        RecordDisplayOperation(new DisplayOperation(DisplayOperationKind.NewLine, default));
+    }
+
     internal void PrintSingleLine(string text, bool isTemporary = false)
     {
         FlushPendingLine();

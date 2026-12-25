@@ -1073,4 +1073,6 @@ BuiltinMethodKind, HPR_HASH, 331
 BuiltinMethodKind, HPR_HMAC, 332
 BuiltinInstructionKind, HPR_CALL_BASE, 314
 BuiltinInstructionKind, HPR_CALL_BASE_AS, 315
+BuiltinInstructionKind, HPR_PRINT_STREAM, 329
+BuiltinInstructionKind, HPR_PRINT_STREAM_END, 330
 OpCode, CallBase, 164

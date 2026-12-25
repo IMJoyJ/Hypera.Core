@@ -381,6 +381,10 @@ public sealed partial class ErbProjectCompiler
 
                     break;
 
+                case InstructionArgumentPattern.ExprList:
+                    args = ParseParameters(spec, line, argSpan, argCol, lineSpan);
+                    break;
+
                 case InstructionArgumentPattern.StrExpr:
                     args.Add(ParseSingleStrArg(spec.Name, line, argSpan, argCol, lineSpan));
                     break;

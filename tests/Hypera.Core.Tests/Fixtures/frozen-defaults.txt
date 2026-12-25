@@ -1175,6 +1175,8 @@ instruction name HPR_CALL_BASE
 instruction name HPR_CALL_BASE_AS
 instruction name HPR_LAYER_TRANSFORM
 instruction name HPR_OVERLAY
+instruction name HPR_PRINT_STREAM
+instruction name HPR_PRINT_STREAM_END
 instruction name HPR_TEXT_BGCOLOR
 instruction name HPR_TEXT_OUTLINE
 instruction name HTML_PRINT

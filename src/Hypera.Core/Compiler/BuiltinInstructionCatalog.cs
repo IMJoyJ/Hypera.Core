@@ -66,6 +66,7 @@ public enum InstructionArgumentPattern : byte
     RefByName = 55,
     DtColumnOptions = 56,
     ScopedVarDecl = 57,
+    ExprList = 58,
 }
 
 /// <summary>
@@ -78,6 +79,12 @@ public sealed record BuiltinInstructionSpec(
     InstructionTraitFlags Traits,
     PrintModifierFlags PrintFlags = PrintModifierFlags.None)
 {
+    internal string RequiredParameters { get; init; } = string.Empty;
+
+    internal string OptionalParameters { get; init; } = string.Empty;
+
+    internal bool RepeatsLastParameter { get; init; }
+
     public bool IsMethodSafe => (Traits & InstructionTraitFlags.MethodSafe) != 0;
     public bool IsPartial => (Traits & InstructionTraitFlags.Partial) != 0;
     public bool IsPrintData => (Traits & InstructionTraitFlags.IsPrintData) != 0;
@@ -396,6 +403,19 @@ public static class BuiltinInstructionCatalog
         list.Add(new(BuiltinInstructionKind.HPR_AUDIO_FADE, "HPR_AUDIO_FADE", InstructionArgumentPattern.IntExprList, SafeExt));
         list.Add(new(BuiltinInstructionKind.HPR_CALL_BASE, "HPR_CALL_BASE", InstructionArgumentPattern.CallLike, SafeExt));
         list.Add(new(BuiltinInstructionKind.HPR_CALL_BASE_AS, "HPR_CALL_BASE_AS", InstructionArgumentPattern.StrExpr, SafeExt));
+
+        foreach ((BuiltinInstructionKind kind, string required, string optional, bool waits) in new[]
+        {
+            (BuiltinInstructionKind.HPR_PRINT_STREAM, "S", "", false),
+            (BuiltinInstructionKind.HPR_PRINT_STREAM_END, "", "", false),
+        })
+        {
+            list.Add(new(kind, kind.ToString(), InstructionArgumentPattern.ExprList, waits ? Ext : SafeExt)
+            {
+                RequiredParameters = required,
+                OptionalParameters = optional,
+            });
+        }
 
         // Bit, Array, String, Math & RNG Statement Instructions
         list.Add(new(BuiltinInstructionKind.STRLEN, "STRLEN", InstructionArgumentPattern.RawStringNullable, SafeExt));

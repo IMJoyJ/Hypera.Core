@@ -326,4 +326,6 @@ public enum BuiltinInstructionKind : ushort
     HPR_CALL_BASE = 314,
     HPR_CALL_BASE_AS = 315,
 
+    HPR_PRINT_STREAM = 329,
+    HPR_PRINT_STREAM_END = 330,
 }

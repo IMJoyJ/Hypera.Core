@@ -305,6 +305,17 @@ internal static partial class VmBuiltinExecutor
                 ExecuteEffectInstruction(engine, kind, w);
                 return null;
 
+            case BuiltinInstructionKind.HPR_PRINT_STREAM or BuiltinInstructionKind.HPR_PRINT_STREAM_END when engine.IsSkipDisplay:
+                return null;
+
+            case BuiltinInstructionKind.HPR_PRINT_STREAM:
+                engine.PrintStream(w.GetStr(0));
+                return null;
+
+            case BuiltinInstructionKind.HPR_PRINT_STREAM_END:
+                engine.ConsoleBuffer.EndStream();
+                return null;
+
             default:
                 return null;
         }

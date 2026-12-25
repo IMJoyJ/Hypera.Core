@@ -15,6 +15,7 @@ internal sealed record FeatureTable(
 {
     public static FeatureTable Current { get; } = new(
         Range(BuiltinInstructionKind.HPR_CALL_BASE, BuiltinInstructionKind.HPR_CALL_BASE_AS, BytecodeFeatures.PluginWraps)
+            .Concat(Range(BuiltinInstructionKind.HPR_PRINT_STREAM, BuiltinInstructionKind.HPR_PRINT_STREAM_END, BytecodeFeatures.PrintStream))
             .ToFrozenDictionary(),
         Range(BuiltinMethodKind.HPR_JSON_GET, BuiltinMethodKind.HPR_HMAC, BytecodeFeatures.TextLibrary)
             .ToFrozenDictionary(),
