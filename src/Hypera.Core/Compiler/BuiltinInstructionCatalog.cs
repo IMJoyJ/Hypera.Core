@@ -406,6 +406,19 @@ public static class BuiltinInstructionCatalog
 
         foreach ((BuiltinInstructionKind kind, string required, string optional, bool waits) in new[]
         {
+            (BuiltinInstructionKind.HPR_TASK_WAIT, "I", "II", true),
+            (BuiltinInstructionKind.HPR_TASK_NEXT, "I", "II", true),
+            (BuiltinInstructionKind.HPR_TASK_WAITANY, "II", "", true),
+            (BuiltinInstructionKind.HPR_TASK_CANCEL, "I", "", false),
+            (BuiltinInstructionKind.HPR_HTTP_HEADER, "ISS", "", false),
+            (BuiltinInstructionKind.HPR_HTTP_SECRET, "ISSS", "", false),
+            (BuiltinInstructionKind.HPR_HTTP_BODY, "IS", "S", false),
+            (BuiltinInstructionKind.HPR_HTTP_SEND, "I", "II", false),
+            (BuiltinInstructionKind.HPR_WS_SEND, "IS", "S", false),
+            (BuiltinInstructionKind.HPR_STORE_SAVE, "SS", "", true),
+            (BuiltinInstructionKind.HPR_STORE_LOAD, "S", "", true),
+            (BuiltinInstructionKind.HPR_STORE_DELETE, "S", "", true),
+            (BuiltinInstructionKind.HPR_STORE_LIST, "", "S", true),
             (BuiltinInstructionKind.HPR_PRINT_STREAM, "S", "", false),
             (BuiltinInstructionKind.HPR_PRINT_STREAM_END, "", "", false),
             (BuiltinInstructionKind.HPR_AUDIO_PLAY, "IS", "", false),
@@ -415,6 +428,7 @@ public static class BuiltinInstructionCatalog
             {
                 RequiredParameters = required,
                 OptionalParameters = optional,
+                RepeatsLastParameter = kind == BuiltinInstructionKind.HPR_TASK_WAITANY,
             });
         }
 

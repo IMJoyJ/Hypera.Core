@@ -476,6 +476,7 @@ public sealed partial class EmueraEngine : IDisposable
         LastAwaitMilliseconds = 0L;
         LastStepInstructionCount = 0;
         Status = EngineStepStatus.Running;
+        _services.HasRun = true;
 
         int passiveDebugRecoveries = 0;
         while (true)
@@ -601,8 +602,8 @@ public sealed partial class EmueraEngine : IDisposable
         if (SystemFlow.IsAwaitingSystemInput)
         {
             CommitUndoCheckpoint(uncommittedCheckpoint);
-            LastAcceptedInputRequest = acceptedRequest;
-            LastAcceptedInput = response;
+            ApplyAskedConfig();
+            _services.LastInput = (acceptedRequest, response);
             InputAccepted?.Invoke(acceptedRequest, response);
             PendingInputRequest = null;
             _pendingScriptInputMeta = null;
@@ -630,8 +631,8 @@ public sealed partial class EmueraEngine : IDisposable
         }
 
         CommitUndoCheckpoint(uncommittedCheckpoint);
-        LastAcceptedInputRequest = acceptedRequest;
-        LastAcceptedInput = response;
+        ApplyAskedConfig();
+        _services.LastInput = (acceptedRequest, response);
         InputAccepted?.Invoke(acceptedRequest, response);
 
         bool shouldAdvanceGeneration = _pendingScriptInputMeta?.Kind != InputRequestKind.TimedWait;
@@ -829,6 +830,8 @@ public sealed partial class EmueraEngine : IDisposable
             return;
         }
 
+        CancelTasks();
+        _services.Wake();
         _disposed = true;
         ClearUndoHistory();
         _databaseSession?.Dispose();

@@ -1,6 +1,9 @@
+using System.Collections.Immutable;
 using System.Reflection;
+using System.Text;
 using Hypera.Persistence;
 using Hypera.Persistence.Replay;
+using Hypera.Plugins;
 using Hypera.Runtime.Determinism;
 
 namespace Hypera.Runtime.Replay;
@@ -23,11 +26,14 @@ public sealed class ReplayRecorder : IDisposable
     private readonly bool _captureNewRandomDraws;
 
     private readonly HyperaEnvironment _environment;
+    private readonly PluginCallLimits? _limits;
     private int _inputCount;
     private int _lastKeyframeInputIndex = -1;
     private bool _stopped;
     private bool _disposed;
     private bool _eventLimitReached;
+    private long _recordedBytes;
+    private int _emptyLooks;
 
     public ReplayRecorder(EmueraEngine engine, ReplayRecordingOptions? options = null)
     {
@@ -40,6 +46,7 @@ public sealed class ReplayRecorder : IDisposable
         _captureNewRandomDraws = _options.CaptureNewRandomDraws ?? useNewRandom;
 
         _environment = engine.HostEnvironment;
+        _limits = engine.LimitsOfPlugins;
 
         bool mustStartFromSnapshot = _options.CaptureFromCurrentState || !engine.IsAtCleanInitialState;
         _initialSnapshotBytes = mustStartFromSnapshot
@@ -51,6 +58,11 @@ public sealed class ReplayRecorder : IDisposable
         engine.Boundary = _recordingBoundary;
         engine.InputAccepted += OnInputAccepted;
         engine.InputRequested += OnInputRequested;
+        engine.ConfigChanged += OnConfigChanged;
+        if (!engine.ConfigInUse.IsEmpty)
+        {
+            OnConfigChanged(engine.ConfigInUse);
+        }
     }
 
     public bool IsRecording => !_stopped && !_disposed;
@@ -84,6 +96,7 @@ public sealed class ReplayRecorder : IDisposable
         _stopped = true;
         _engine.InputAccepted -= OnInputAccepted;
         _engine.InputRequested -= OnInputRequested;
+        _engine.ConfigChanged -= OnConfigChanged;
         if (ReferenceEquals(_engine.Boundary, _recordingBoundary))
         {
             _engine.Boundary = _innerBoundary;
@@ -110,6 +123,7 @@ public sealed class ReplayRecorder : IDisposable
             PackageFingerprint = _options.PackageFingerprint,
             Plugins = PluginStamp.Of(_engine.Module),
             Environment = _environment,
+            PluginLimits = _limits,
             InitialRandomSeed = _engine.InitialRandomSeed,
             UseNewRandom = _engine.Module.CompilerOptions.UseNewRandom,
             StartsFromSnapshot = StartsFromSnapshot,
@@ -206,12 +220,14 @@ public sealed class ReplayRecorder : IDisposable
             return;
         }
 
-        if (_events.Count >= _options.MaxEvents)
+        _recordedBytes += 64 + Encoding.UTF8.GetByteCount(ev.StringValue ?? string.Empty) + (ev.BinaryPayload?.Length ?? 0);
+        if (_eventLimitReached || _events.Count >= _options.MaxEvents || _recordedBytes > ReplayReadOptions.Default.MaxUncompressedEventsBytes)
         {
             _eventLimitReached = true;
             return;
         }
 
+        _emptyLooks = 0;
         _events.Add(ev);
     }
 
@@ -225,6 +241,8 @@ public sealed class ReplayRecorder : IDisposable
         RecordEvent(ReplayEvent.FromInput(request.Kind, response));
         _inputCount++;
     }
+
+    private void OnConfigChanged(PluginConfigValues inUse) => RecordEvent(ReplayEvent.PluginConfig(inUse));
 
     private void OnInputRequested(InputRequest request)
     {
@@ -399,6 +417,35 @@ public sealed class ReplayRecorder : IDisposable
             long elapsed = _inner.ReadElapsedAnimationMs(liveValue);
             _owner.RecordEvent(ReplayEvent.ElapsedAnimationMs(elapsed));
             return elapsed;
+        }
+
+        public ImmutableArray<PluginTaskNews> ReadTaskNews(ImmutableArray<PluginTaskNews> arrived, bool isWaiting)
+        {
+            arrived = _inner.ReadTaskNews(arrived, isWaiting);
+            _owner._emptyLooks += arrived.IsEmpty && !isWaiting ? 1 : 0;
+            foreach (ReplayEvent recorded in TaskEvents.Of(arrived, _owner._emptyLooks))
+            {
+                _owner.RecordEvent(recorded);
+            }
+
+            return arrived;
+        }
+
+        public PluginWaitEnd ReadTaskWait(PluginWaitEnd liveValue)
+        {
+            PluginWaitEnd end = _inner.ReadTaskWait(liveValue);
+            if (end != PluginWaitEnd.None)
+            {
+                _owner.RecordEvent(ReplayEvent.TaskWaitEnded(end));
+            }
+
+            return end;
+        }
+
+        public bool ReadTaskRequest(long taskId, string digest)
+        {
+            _owner.RecordEvent(ReplayEvent.RequestSent(taskId, digest));
+            return _inner.ReadTaskRequest(taskId, digest);
         }
     }
 }

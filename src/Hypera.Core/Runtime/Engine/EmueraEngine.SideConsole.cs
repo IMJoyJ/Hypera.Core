@@ -59,6 +59,8 @@ public sealed partial class EmueraEngine
         PendingScriptInputMeta? savedPendingMeta = _pendingScriptInputMeta;
         Exception? savedFault = FaultException;
         bool savedRestartRequested = RestartRequested;
+        Plugins.PluginTaskWait? savedWait = _services.Wait;
+        var savedTasks = Tasks.All;
         int savedCallDepth = _callStack.Count;
         int savedEventDepth = _eventStack.Count;
 
@@ -122,7 +124,7 @@ public sealed partial class EmueraEngine
                 }
                 remainingBudget -= slice;
 
-                if (stepStatus == EngineStepStatus.WaitingInput)
+                if (stepStatus is EngineStepStatus.WaitingInput or EngineStepStatus.WaitingAsync)
                 {
                     UnwindTransientFrames(savedCallDepth, savedEventDepth, savedStatus, savedPendingInput, savedPendingMeta, savedFault, savedRestartRequested);
                     string partialOut = CaptureAppendedConsoleText(beforeLineCount);
@@ -225,6 +227,11 @@ public sealed partial class EmueraEngine
                 InterruptedByInteractiveOrFlow: false,
                 ErrorMessage: $"{ex.GetType().Name}: {ex.Message}",
                 Diagnostics: diags);
+        }
+        finally
+        {
+            _services.Wait = savedWait;
+            Tasks.ForgetStorage(added: id => !savedTasks.ContainsKey(id));
         }
     }
 

@@ -15,12 +15,22 @@ internal sealed record FeatureTable(
 {
     public static FeatureTable Current { get; } = new(
         Range(BuiltinInstructionKind.HPR_CALL_BASE, BuiltinInstructionKind.HPR_CALL_BASE_AS, BytecodeFeatures.PluginWraps)
+            .Concat(Range(BuiltinInstructionKind.HPR_TASK_WAIT, BuiltinInstructionKind.HPR_STORE_LIST, BytecodeFeatures.PluginTasks))
             .Concat(Range(BuiltinInstructionKind.HPR_PRINT_STREAM, BuiltinInstructionKind.HPR_PRINT_STREAM_END, BytecodeFeatures.PrintStream))
             .Append(new(BuiltinInstructionKind.HPR_AUDIO_PLAY, BytecodeFeatures.AudioData))
             .ToFrozenDictionary(),
-        Range(BuiltinMethodKind.HPR_JSON_GET, BuiltinMethodKind.HPR_HMAC, BytecodeFeatures.TextLibrary)
+        Range(BuiltinMethodKind.HPR_CFG_GET, BuiltinMethodKind.HPR_CFG_GETS, BytecodeFeatures.PluginConfig)
+            .Concat(Range(BuiltinMethodKind.HPR_HTTP, BuiltinMethodKind.HPR_TASK_ERROR, BytecodeFeatures.PluginTasks))
+            .Concat(Range(BuiltinMethodKind.HPR_JSON_GET, BuiltinMethodKind.HPR_HMAC, BytecodeFeatures.TextLibrary))
             .ToFrozenDictionary(),
         new Dictionary<OpCode, string> { [OpCode.CallBase] = BytecodeFeatures.PluginWraps }.ToFrozenDictionary());
+
+    private static readonly FrozenSet<string> PluginOnly =
+        new[] { BytecodeFeatures.PluginWraps, BytecodeFeatures.PluginTasks, BytecodeFeatures.PluginConfig }.ToFrozenSet(StringComparer.Ordinal);
+
+    public bool IsPluginOnly(BuiltinInstructionKind kind) => Instructions.TryGetValue(kind, out string? feature) && PluginOnly.Contains(feature);
+
+    public bool IsPluginOnly(BuiltinMethodKind kind) => Methods.TryGetValue(kind, out string? feature) && PluginOnly.Contains(feature);
 
     private static IEnumerable<KeyValuePair<TKind, string>> Range<TKind>(TKind first, TKind last, string feature)
         where TKind : struct, Enum =>

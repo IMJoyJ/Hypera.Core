@@ -49,8 +49,64 @@ internal static class PluginValidator
         }
 
         CheckWraps(manifest, module, location, problems);
+        CheckNeeds(manifest, module, location, problems);
         return problems.ToImmutable();
     }
+
+    private static void CheckNeeds(
+        PluginManifest manifest, BytecodeModule module, string location, ImmutableArray<Diagnostic>.Builder problems)
+    {
+        for (int pc = 0; pc < module.Instructions.Length && problems.Count <= PluginProblems.MaxListed; pc++)
+        {
+            Instruction instruction = module.Instructions[pc];
+            string? key = pc > 0 && module.Instructions[pc - 1] is { Op: OpCode.LoadStrConst } before && before.A >= instruction.C
+                && (uint)before.Immediate < (uint)module.StringConstants.Length ? module.StringConstants[before.Immediate] : null;
+            Diagnostic? problem = instruction.Op switch
+            {
+                OpCode.BuiltinInstruction => CheckNeed(manifest, (BuiltinInstructionKind)instruction.Immediate, key),
+                OpCode.BuiltinCallInt or OpCode.BuiltinCallStr => CheckNeed(manifest, (BuiltinMethodKind)instruction.Immediate, key),
+                _ => null,
+            };
+            if (problem is { } found)
+            {
+                problems.Add(At(found, module, pc, location));
+            }
+        }
+    }
+
+    private static Diagnostic? CheckNeed(PluginManifest manifest, BuiltinInstructionKind kind, string? key) => kind switch
+    {
+        >= BuiltinInstructionKind.HPR_STORE_SAVE and <= BuiltinInstructionKind.HPR_STORE_LIST when !manifest.Needs.Storage =>
+            PluginProblems.Error("HPX1146", null, "'{0}' needs storage, but plugin.json does not say \"storage\": true under 'capabilities'.", kind.ToString()),
+        BuiltinInstructionKind.HPR_HTTP_SECRET when key is not null && !manifest.Config.Any(f => f.Key == key && f.Kind == PluginConfigKind.Secret) =>
+            PluginProblems.Error("HPX1149", null, "plugin.json has no setting '{0}' of the type secret.", PluginProblems.Shorten(key)),
+        _ => null,
+    };
+
+    private static Diagnostic? CheckNeed(PluginManifest manifest, BuiltinMethodKind kind, string? key)
+    {
+        if (kind == BuiltinMethodKind.HPR_HTTP && manifest.Needs.Network.IsEmpty)
+        {
+            return PluginProblems.Error("HPX1145", null, "'{0}' needs the network, but plugin.json has no 'capabilities.network'.", kind.ToString());
+        }
+
+        return kind is BuiltinMethodKind.HPR_CFG_GET or BuiltinMethodKind.HPR_CFG_GETS && key is not null ? CheckRead(manifest, kind, key) : null;
+    }
+
+    internal static Diagnostic? CheckRead(PluginManifest manifest, BuiltinMethodKind read, string key)
+    {
+        PluginConfigField? field = manifest.Config.FirstOrDefault(f => f.Key == key);
+        return field is null ? PluginProblems.Error("HPX1147", null, "plugin.json has no setting '{0}' under 'config'.", PluginProblems.Shorten(key))
+            : field.IsReadWith(read) ? null
+            : PluginProblems.Error(
+                "HPX1148", null, "The setting '{0}' is read with {1}.", key,
+                nameof(BuiltinMethodKind.HPR_CFG_GET) + (read == BuiltinMethodKind.HPR_CFG_GET ? "S" : string.Empty));
+    }
+
+    private static Diagnostic At(Diagnostic problem, BytecodeModule module, int pc, string location) =>
+        module.SourceMap.TryLookup(pc, out SourceLocation source)
+            ? problem with { FilePath = source.VirtualPath, Span = SourceSpan.SingleLine(0, source.LineNo, 1, 1) }
+            : problem with { FilePath = location };
 
     private static void CheckWraps(
         PluginManifest manifest, BytecodeModule module, string location, ImmutableArray<Diagnostic>.Builder problems)
@@ -106,11 +162,10 @@ internal static class PluginValidator
                 continue;
             }
 
-            bool mapped = module.SourceMap.TryLookup(pc, out SourceLocation source);
-            problems.Add(PluginProblems.Error(
-                "HPX1143", mapped ? source.VirtualPath : location, "HPR_CALL_BASE only works in a function that 'wraps' in plugin.json names as a handler, and '@{0}' is not one.",
-                PluginProblems.Shorten(function.Name))
-                with { Span = mapped ? SourceSpan.SingleLine(0, source.LineNo, 1, 1) : default });
+            Diagnostic problem = PluginProblems.Error(
+                "HPX1143", null, "HPR_CALL_BASE only works in a function that 'wraps' in plugin.json names as a handler, and '@{0}' is not one.",
+                PluginProblems.Shorten(function.Name));
+            problems.Add(At(problem, module, pc, location));
         }
     }
 
@@ -209,11 +264,9 @@ internal static class PluginValidator
             string method = (uint)instruction.Immediate < (uint)module.StringConstants.Length
                 ? module.StringConstants[instruction.Immediate]
                 : string.Empty;
-            bool mapped = module.SourceMap.TryLookup(pc, out SourceLocation source);
-            problems.Add(PluginProblems.Warning(
-                "HPX1135", mapped ? source.VirtualPath : location, "Plugin '{0}' cannot call the host's CALLSHARP method '{1}'; only a game can.",
-                id, PluginProblems.Shorten(method))
-                with { Span = mapped ? SourceSpan.SingleLine(0, source.LineNo, 1, 1) : default });
+            Diagnostic problem = PluginProblems.Warning(
+                "HPX1135", null, "Plugin '{0}' cannot call the host's CALLSHARP method '{1}'; only a game can.", id, PluginProblems.Shorten(method));
+            problems.Add(At(problem, module, pc, location));
         }
     }
 

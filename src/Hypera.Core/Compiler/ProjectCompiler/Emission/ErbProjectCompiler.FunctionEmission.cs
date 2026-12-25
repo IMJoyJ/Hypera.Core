@@ -231,7 +231,7 @@ public sealed partial class ErbProjectCompiler
             !_options.CompatiErrorLine
             && _diagnostics.AnyFrom(prevDiagCount, static d => d.MessageKey == ExpressionParser.TooManyArgumentsKey || d.Code == PluginOnlyCode);
 
-        private const string PluginOnlyCode = "ERA1939";
+        private const string PluginOnlyCode = ExpressionParser.PluginOnlyCode;
 
         private static bool IsForceSetArgOrStructuralInstruction(BuiltinInstructionSpec spec) =>
             (spec.Traits & InstructionTraitFlags.ForceSetArg) != 0

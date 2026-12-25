@@ -56,6 +56,7 @@ public static partial class SaveStateCodec
         SectionArea.Write(
             writer,
             (ObjectOwnersTag, true, payload.ObjectOwners.Length == 0 ? null : WriteObjectOwners(payload.ObjectOwners)),
+            (TasksTag, false, payload.Tasks.Length == 0 ? null : WriteTasks(payload.Tasks)),
             (StreamTag, false, payload.Console.StreamLineId == 0 ? null : WriteStream(payload.Console)));
 
         // Nothing is written that could not be read back.
@@ -222,11 +223,12 @@ public static partial class SaveStateCodec
         SpriteSaveStateSnapshot sprites = ReadSpritesSection(reader, opts);
         EngineRuntimeSaveStateSnapshot engineRuntime = ReadEngineRuntimeSection(reader, opts);
         ObjectOwnerSaveState[] objectOwners = [];
+        Plugins.PluginTaskSaveState[] tasks = [];
         using var areaStream = new MemoryStream(rawPayload, writable: false) { Position = reader.Position };
         using var areaReader = new BinaryReader(areaStream, Encoding.UTF8, leaveOpen: true);
         string? unknown = SectionArea.Skip(areaReader, (tag, version, length) =>
         {
-            if (tag is not (ObjectOwnersTag or StreamTag) || version != 1)
+            if (tag is not (ObjectOwnersTag or TasksTag or StreamTag) || version != 1)
             {
                 return false;
             }
@@ -234,6 +236,10 @@ public static partial class SaveStateCodec
             reader.Position = (int)areaStream.Position;
             switch (tag)
             {
+                case TasksTag:
+                    tasks = ReadTasks(reader, opts);
+                    break;
+
                 case StreamTag:
                     console = ReadStream(reader, console, opts);
                     break;
@@ -262,6 +268,7 @@ public static partial class SaveStateCodec
             Graphics = graphics,
             Sprites = sprites,
             ObjectOwners = objectOwners,
+            Tasks = tasks,
             Engine = engineRuntime,
         };
 

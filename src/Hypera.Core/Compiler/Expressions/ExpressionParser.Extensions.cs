@@ -7,6 +7,7 @@ namespace Hypera.Compiler;
 public sealed partial class ExpressionParser
 {
     internal const string TooManyArgumentsKey = "diag.ERA1922.TooMany";
+    internal const string PluginOnlyCode = "ERA1939";
 
     private ExprNode BindExtensionFunctionCall(
         ExtensionDeclaration declaration,

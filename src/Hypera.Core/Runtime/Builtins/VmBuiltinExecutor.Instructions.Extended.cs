@@ -317,6 +317,9 @@ internal static partial class VmBuiltinExecutor
                 engine.ConsoleBuffer.EndStream();
                 return null;
 
+            case >= BuiltinInstructionKind.HPR_TASK_WAIT and <= BuiltinInstructionKind.HPR_STORE_LIST:
+                return ExecuteTaskInstruction(engine, kind, w, vars);
+
             default:
                 return null;
         }

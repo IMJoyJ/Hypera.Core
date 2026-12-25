@@ -1,5 +1,6 @@
 using Hypera.Localization;
 using Hypera.Configuration;
+using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.Runtime.Determinism;
 
@@ -23,7 +24,7 @@ public enum ReplayFormatFlags : ushort
 
 /// <summary>
 /// Discriminator for each ordered event recorded in a deterministic <c>.hrep</c> tape.
-/// Range <c>0x80..0x9F</c> is reserved for Phase C async/network replay stubs.
+/// Range <c>0x80..0x9F</c> is for the tasks of plugins.
 /// </summary>
 public enum ReplayEventKind : byte
 {
@@ -42,8 +43,9 @@ public enum ReplayEventKind : byte
     ElapsedAnimationMs = 13,
     StateCheckpointDigest = 14,
     AudioPlaying = 15,
+    PluginConfig = 16,
 
-    // Reserved Phase C (v5.0) async/network boundary event kinds
+    // Tasks of plugins
     AsyncTaskCompleted = 0x80,
     HttpResponseChunk = 0x81,
     WebSocketFrame = 0x82,
@@ -156,6 +158,18 @@ public readonly record struct ReplayEvent(
     public static ReplayEvent ElapsedAnimationMs(long elapsedMs) =>
         new(ReplayEventKind.ElapsedAnimationMs, Int64Value: elapsedMs);
 
+    public static ReplayEvent PluginConfig(PluginConfigValues inUse)
+    {
+        ArgumentNullException.ThrowIfNull(inUse);
+        return new(ReplayEventKind.PluginConfig, BinaryPayload: inUse.ToUtf8Json());
+    }
+
+    public static ReplayEvent TaskWaitEnded(PluginWaitEnd end) =>
+        new(ReplayEventKind.AsyncWaitTimedOut, Flags: (byte)end);
+
+    public static ReplayEvent RequestSent(long taskId, string digest) =>
+        new(ReplayEventKind.RequestSent, Int64Value: taskId, StringValue: digest);
+
     public static ReplayEvent StateCheckpointDigest(int inputIndex, ulong digest, int consoleLines, long inputGeneration) =>
         new(
             ReplayEventKind.StateCheckpointDigest,
@@ -232,6 +246,8 @@ public sealed record ReplayHeader
 
     /// <summary>What <c>HPR_ENV_*</c> read while recording; null in a replay of an older Hypera.</summary>
     public HyperaEnvironment? Environment { get; init; }
+
+    public PluginCallLimits? PluginLimits { get; init; }
 
     public long InitialRandomSeed { get; init; }
     public bool UseNewRandom { get; init; }
@@ -341,7 +357,14 @@ public sealed class ReplayTape
         }
 
         int sliceStart = anchor.EventCursor;
-        var slicedEvents = new List<ReplayEvent>(Events.Count - sliceStart);
+        var slicedEvents = new List<ReplayEvent>(Events.Count - sliceStart + 1);
+        PluginConfigValues config = ConfigBefore(sliceStart);
+        if (!config.IsEmpty)
+        {
+            slicedEvents.Add(ReplayEvent.PluginConfig(config));
+        }
+
+        int cursorShift = sliceStart - slicedEvents.Count;
         int inputCount = 0;
         for (int i = sliceStart; i < Events.Count; i++)
         {
@@ -366,7 +389,7 @@ public sealed class ReplayTape
             {
                 shiftedKeyframes.Add(new ReplayKeyframe(
                     InputIndex: Math.Max(0, kf.InputIndex - anchor.InputIndex),
-                    EventCursor: kf.EventCursor - sliceStart,
+                    EventCursor: kf.EventCursor - cursorShift,
                     InputGeneration: kf.InputGeneration,
                     StateDigest: kf.StateDigest,
                     Label: kf.Label,
@@ -388,6 +411,19 @@ public sealed class ReplayTape
         };
 
         return new ReplayTape(trimmedHeader, anchor.HssBytes, slicedEvents, shiftedKeyframes);
+    }
+
+    internal PluginConfigValues ConfigBefore(int eventCursor)
+    {
+        for (int i = eventCursor - 1; i >= 0; i--)
+        {
+            if (Events[i] is { Kind: ReplayEventKind.PluginConfig, BinaryPayload: { } json })
+            {
+                return PluginConfigValues.TryParse(json, null, out PluginConfigValues values, out _) ? values : PluginConfigValues.Empty;
+            }
+        }
+
+        return PluginConfigValues.Empty;
     }
 }
 

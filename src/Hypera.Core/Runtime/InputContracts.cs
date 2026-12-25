@@ -9,6 +9,7 @@ public enum EngineStepStatus : byte
     WaitingInput = 2,
     Completed = 3,
     Faulted = 4,
+    WaitingAsync = 5,
 }
 
 public enum InputRequestKind : byte

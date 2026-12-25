@@ -23,6 +23,12 @@ public sealed partial class ErbProjectCompiler
                 return;
             }
 
+            if (!_symbols.External.IsPluginUnit && FeatureTable.Current.IsPluginOnly(spec.Kind))
+            {
+                _diagnostics.ReportError(PluginOnlyCode, $"{spec.Name} only works in the ERB files of a plugin.", lineSpan, _fn.FilePath, null, [spec.Name]);
+                return;
+            }
+
             if (spec.ArgPattern == InstructionArgumentPattern.Void && !argSpan.IsEmpty)
             {
                 if (IsCommentStartAt(argSpan, 0, _options.EnableSpecialCommentPrefixes, _isDebugMode))
@@ -613,11 +619,7 @@ public sealed partial class ErbProjectCompiler
 
                 case BuiltinInstructionKind.HPR_CALL_BASE:
                 case BuiltinInstructionKind.HPR_CALL_BASE_AS:
-                    if (!_symbols.External.IsPluginUnit)
-                    {
-                        _diagnostics.ReportError(PluginOnlyCode, $"{spec.Name} only works in a plugin.", lineSpan, _fn.FilePath, null, [spec.Name]);
-                    }
-                    else if (spec.Kind == BuiltinInstructionKind.HPR_CALL_BASE_AS)
+                    if (spec.Kind == BuiltinInstructionKind.HPR_CALL_BASE_AS)
                     {
                         _emitter.EmitCallBase(ParseCommaExprList(line, argSpan, argCol, lineSpan, 1, 1, static _ => VariableValueKind.Str)[0], []);
                     }

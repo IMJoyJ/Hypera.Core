@@ -498,6 +498,15 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.HPR_HASINSTR, VariableValueKind.Int, Ov([S])),
             M(BuiltinMethodKind.HPR_ARGCOUNT, VariableValueKind.Int, Ov([])),
 
+            M(BuiltinMethodKind.HPR_CFG_GET, VariableValueKind.Int, Ov([S])),
+            M(BuiltinMethodKind.HPR_CFG_GETS, VariableValueKind.Str, Ov([S])),
+            M(BuiltinMethodKind.HPR_HTTP, VariableValueKind.Int, Ov([S, S])),
+            M(BuiltinMethodKind.HPR_HTTP_STATUS, VariableValueKind.Int, Ov([I])),
+            M(BuiltinMethodKind.HPR_HTTP_GETHEADER, VariableValueKind.Str, Ov([I, S])),
+            M(BuiltinMethodKind.HPR_TASK_STATE, VariableValueKind.Int, Ov([I])),
+            M(BuiltinMethodKind.HPR_TASK_TEXT, VariableValueKind.Str, Ov([I])),
+            M(BuiltinMethodKind.HPR_TASK_ERROR, VariableValueKind.Str, Ov([I])),
+
             M(BuiltinMethodKind.HPR_JSON_GET, VariableValueKind.Int, Ov([S, S, I], opt: 1)),
             M(BuiltinMethodKind.HPR_JSON_GETS, VariableValueKind.Str, Ov([S, S, S], opt: 1)),
             M(BuiltinMethodKind.HPR_JSON_TYPE, VariableValueKind.Int, Ov([S, S], opt: 1)),

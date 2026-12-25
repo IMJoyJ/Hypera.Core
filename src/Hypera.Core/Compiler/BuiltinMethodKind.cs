@@ -349,6 +349,15 @@ public enum BuiltinMethodKind : ushort
     HPR_AUDIO_STATE = 309,
     HPR_ARGCOUNT = 310,
 
+    HPR_CFG_GET = 311,
+    HPR_CFG_GETS = 312,
+    HPR_HTTP = 313,
+    HPR_HTTP_STATUS = 314,
+    HPR_HTTP_GETHEADER = 315,
+    HPR_TASK_STATE = 316,
+    HPR_TASK_TEXT = 317,
+    HPR_TASK_ERROR = 318,
+
     HPR_JSON_GET = 319,
     HPR_JSON_GETS = 320,
     HPR_JSON_TYPE = 321,

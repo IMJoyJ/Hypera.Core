@@ -1,3 +1,6 @@
+using System.Collections.Immutable;
+using Hypera.Plugins;
+
 namespace Hypera.Runtime.Determinism;
 
 /// <summary>
@@ -78,6 +81,12 @@ public interface INondeterministicBoundary
 
     /// <summary>Reads host elapsed animation milliseconds for <c>SPRITEGETCOLOR</c>.</summary>
     long ReadElapsedAnimationMs(long liveValue);
+
+    ImmutableArray<PluginTaskNews> ReadTaskNews(ImmutableArray<PluginTaskNews> arrived, bool isWaiting) => arrived;
+
+    PluginWaitEnd ReadTaskWait(PluginWaitEnd liveValue) => liveValue;
+
+    bool ReadTaskRequest(long taskId, string digest) => true;
 }
 
 /// <summary>

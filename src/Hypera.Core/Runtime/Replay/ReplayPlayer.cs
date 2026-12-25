@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Globalization;
 using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Persistence.Replay;
+using Hypera.Plugins;
 using Hypera.Runtime.Determinism;
 
 namespace Hypera.Runtime.Replay;
@@ -30,6 +32,7 @@ public sealed class ReplayPlayer : IDisposable
     private INondeterministicBoundary _originalBoundary;
     private int _originalMaxUndoSteps;
     private HyperaEnvironment _originalEnvironment;
+    private PluginCallLimits _originalLimits;
     private int _eventCursor;
     private int _currentInputIndex;
     private bool _initialized;
@@ -37,6 +40,7 @@ public sealed class ReplayPlayer : IDisposable
     private bool _detached;
     private bool _disposed;
     private ReplayDivergence? _pendingBoundaryDivergence;
+    private (int Cursor, int Count) _emptyLooks;
 
     public ReplayPlayer(EmueraEngine engine, ReplayTape tape, ReplayPlaybackOptions? options = null)
     {
@@ -63,9 +67,12 @@ public sealed class ReplayPlayer : IDisposable
 
         _originalBoundary = engine.Boundary;
         _originalEnvironment = engine.HostEnvironment;
+        _originalLimits = engine.Capabilities.Limits;
         _originalMaxUndoSteps = engine.MaxUndoSteps;
         _replayingBoundary = new ReplayingBoundary(this, tape.Header.InitialRandomSeed, tape.Header.IncludesNewRandomDraws);
     }
+
+    private static SaveStateRestoreOptions RestoreOptions { get; } = new() { PushUndoCheckpoint = false, KeepsTasksRunning = true };
 
     public ReplayTape Tape => _tape;
     public EmueraEngine Engine => _engine;
@@ -128,6 +135,7 @@ public sealed class ReplayPlayer : IDisposable
             _engine = cleanEngineFactory(_tape.Header.InitialRandomSeed, _replayingBoundary);
             _originalBoundary = SystemNondeterministicBoundary.Default;
             _originalEnvironment = _engine.HostEnvironment;
+            _originalLimits = _engine.Capabilities.Limits;
             _originalMaxUndoSteps = _engine.MaxUndoSteps;
             refused = CheckEngine();
         }
@@ -145,6 +153,7 @@ public sealed class ReplayPlayer : IDisposable
     {
         _eventCursor = 0;
         _currentInputIndex = 0;
+        _emptyLooks = default;
         _pendingBoundaryDivergence = null;
         LastDivergence = null;
 
@@ -156,10 +165,7 @@ public sealed class ReplayPlayer : IDisposable
         {
             SaveStateRestoreResult restore = _engine.ImportSaveState(
                 _tape.InitialSnapshotBytes,
-                new SaveStateRestoreOptions
-                {
-                    PushUndoCheckpoint = false,
-                });
+                RestoreOptions);
             if (!restore.Succeeded)
             {
                 var div = new ReplayDivergence(
@@ -170,19 +176,19 @@ public sealed class ReplayPlayer : IDisposable
                 LastDivergence = div;
                 return new ReplayStepResult(false, false, 0, _totalInputCount, 0, _engine.Status, div);
             }
+
+            UseRecordedConfig();
         }
         else if (_engine.IsAtCleanInitialState)
         {
+            UseRecordedConfig();
             _engine.StartSystemFlow();
         }
         else if (_canSeekWithKeyframes && TryFindKeyframeAtInputIndex(0, out ReplayKeyframe? kf0) && kf0 is not null)
         {
             SaveStateRestoreResult restore = _engine.ImportSaveState(
                 kf0.HssBytes,
-                new SaveStateRestoreOptions
-                {
-                    PushUndoCheckpoint = false,
-                });
+                RestoreOptions);
             if (!restore.Succeeded)
             {
                 var div = new ReplayDivergence(
@@ -195,6 +201,8 @@ public sealed class ReplayPlayer : IDisposable
             }
 
             _eventCursor = kf0.EventCursor;
+            _emptyLooks = default;
+            UseRecordedConfig();
             _currentInputIndex = 0;
             _initialized = true;
             return new ReplayStepResult(true, IsAtEnd, _currentInputIndex, _totalInputCount, _eventCursor, _engine.Status);
@@ -312,6 +320,12 @@ public sealed class ReplayPlayer : IDisposable
         }
 
         ReplayEvent nextEv = _tape.Events[_eventCursor];
+        if (nextEv.Kind == ReplayEventKind.PluginConfig)
+        {
+            UseRecordedConfig();
+            nextEv = _eventCursor < _tape.Events.Count ? _tape.Events[_eventCursor] : nextEv;
+        }
+
         if (nextEv.Kind != ReplayEventKind.InputResponse)
         {
             var div = new ReplayDivergence(
@@ -446,10 +460,7 @@ public sealed class ReplayPlayer : IDisposable
             AttachBoundaryToEngine(_engine);
             SaveStateRestoreResult restore = _engine.ImportSaveState(
                 keyframe.HssBytes,
-                new SaveStateRestoreOptions
-                {
-                    PushUndoCheckpoint = false,
-                });
+                RestoreOptions);
             if (!restore.Succeeded)
             {
                 keyframeLimit = keyframe.InputIndex - 1;
@@ -458,6 +469,8 @@ public sealed class ReplayPlayer : IDisposable
 
             SeekSaveFiles(keyframe.InputIndex);
             _eventCursor = keyframe.EventCursor;
+            _emptyLooks = default;
+            UseRecordedConfig();
             _currentInputIndex = keyframe.InputIndex;
             _pendingBoundaryDivergence = null;
             LastDivergence = null;
@@ -510,6 +523,7 @@ public sealed class ReplayPlayer : IDisposable
 
         _detached = true;
         RestoreOriginalEngineSettings();
+        _engine.InterruptTasksWithoutCall();
         _saveFiles.Clear();
         _saveFilesBefore.Clear();
         _saveFilesCopied.Clear();
@@ -582,6 +596,19 @@ public sealed class ReplayPlayer : IDisposable
         engine.MaxUndoSteps = 0;
         engine.Boundary = _replayingBoundary;
         engine.HostEnvironment = _tape.Header.Environment ?? engine.HostEnvironment;
+        engine.TakesConfigFromTape = true;
+        engine.Capabilities = engine.Capabilities with { Limits = _tape.Header.PluginLimits ?? engine.Capabilities.Limits };
+    }
+
+    private void UseRecordedConfig()
+    {
+        while (_eventCursor < _tape.Events.Count && _tape.Events[_eventCursor].Kind == ReplayEventKind.PluginConfig)
+        {
+            _eventCursor++;
+        }
+
+        PluginConfigValues recorded = _tape.ConfigBefore(_eventCursor);
+        _engine.UseConfig(recorded, (plugin, key) => recorded.Find(plugin, key) == "1");
     }
 
     private void RestoreOriginalEngineSettings()
@@ -593,13 +620,15 @@ public sealed class ReplayPlayer : IDisposable
 
         _engine.MaxUndoSteps = _originalMaxUndoSteps;
         _engine.HostEnvironment = _originalEnvironment;
+        _engine.Capabilities = _engine.Capabilities with { Limits = _originalLimits };
+        _engine.TakesConfigFromTape = false;
         _engine.SaveFileJournal = null;
     }
 
     private ReplayStepResult AdvanceUntilInputOrStop()
     {
         int slices = 0;
-        while (_engine.Status is EngineStepStatus.Running or EngineStepStatus.Yielded)
+        while (_engine.Status is EngineStepStatus.Running or EngineStepStatus.Yielded or EngineStepStatus.WaitingAsync)
         {
             if (slices++ >= _options.MaxSlicesPerTurn)
             {
@@ -612,6 +641,7 @@ public sealed class ReplayPlayer : IDisposable
                 return new ReplayStepResult(false, false, _currentInputIndex, _totalInputCount, _eventCursor, _engine.Status, div);
             }
 
+            int cursorBefore = _eventCursor;
             _engine.Step(_options.MaxInstructionsPerSlice);
 
             if (_pendingBoundaryDivergence is not null)
@@ -621,6 +651,25 @@ public sealed class ReplayPlayer : IDisposable
                 _pendingBoundaryDivergence = null;
                 return new ReplayStepResult(false, false, _currentInputIndex, _totalInputCount, _eventCursor, _engine.Status, d);
             }
+
+            if (_engine.Status != EngineStepStatus.WaitingAsync || _eventCursor != cursorBefore)
+            {
+                continue;
+            }
+
+            if (_eventCursor >= _tape.Events.Count)
+            {
+                break;
+            }
+
+            LastDivergence = new ReplayDivergence(
+                ReplayDivergenceKind.UnexpectedBoundaryEvent,
+                _eventCursor,
+                _currentInputIndex,
+                $"The engine waits for a task, but tape event #{_eventCursor} is '{_tape.Events[_eventCursor].Kind}'.",
+                Expected: nameof(ReplayEventKind.AsyncTaskCompleted),
+                Actual: _tape.Events[_eventCursor].Kind.ToString());
+            return new ReplayStepResult(false, false, _currentInputIndex, _totalInputCount, _eventCursor, _engine.Status, LastDivergence);
         }
 
         if (_engine.Status == EngineStepStatus.Faulted)
@@ -762,6 +811,21 @@ public sealed class ReplayPlayer : IDisposable
         return best;
     }
 
+    private ImmutableArray<PluginTaskNews> ReadLook(bool isWaiting)
+    {
+        int looksBefore = _emptyLooks.Cursor == _eventCursor ? _emptyLooks.Count : 0;
+        int cursor = _eventCursor;
+        if (TaskEvents.TryReadLook(_tape.Events, ref cursor, out ImmutableArray<PluginTaskNews> look, out int recordedLooks)
+            && (isWaiting || recordedLooks == looksBefore))
+        {
+            _eventCursor = cursor;
+            return look;
+        }
+
+        _emptyLooks = (_eventCursor, looksBefore + (isWaiting ? 0 : 1));
+        return [];
+    }
+
     private bool TryConsumeBoundaryEvent(ReplayEventKind expectedKind, out ReplayEvent ev)
     {
         if (_eventCursor >= _tape.Events.Count)
@@ -885,5 +949,33 @@ public sealed class ReplayPlayer : IDisposable
             _owner.TryConsumeBoundaryEvent(ReplayEventKind.ElapsedAnimationMs, out ReplayEvent ev)
                 ? ev.Int64Value
                 : 0L;
+
+        public ImmutableArray<PluginTaskNews> ReadTaskNews(ImmutableArray<PluginTaskNews> arrived, bool isWaiting) =>
+            _owner.ReadLook(isWaiting);
+
+        public PluginWaitEnd ReadTaskWait(PluginWaitEnd liveValue) =>
+            _owner._eventCursor < _owner._tape.Events.Count
+            && _owner._tape.Events[_owner._eventCursor] is { Kind: ReplayEventKind.AsyncWaitTimedOut } ev
+            && _owner.TryConsumeBoundaryEvent(ev.Kind, out _)
+                ? ev.Flags == (byte)PluginWaitEnd.Skipped ? PluginWaitEnd.Skipped : PluginWaitEnd.TimeOver
+                : PluginWaitEnd.None;
+
+        public bool ReadTaskRequest(long taskId, string digest)
+        {
+            int at = _owner._eventCursor;
+            if (_owner.TryConsumeBoundaryEvent(ReplayEventKind.RequestSent, out ReplayEvent ev)
+                && (ev.Int64Value != taskId || ev.StringValue != digest))
+            {
+                _owner._pendingBoundaryDivergence ??= new ReplayDivergence(
+                    ReplayDivergenceKind.UnexpectedBoundaryEvent,
+                    at,
+                    _owner._currentInputIndex,
+                    $"The request of a plugin at event #{at} is not the recorded one.",
+                    Expected: ev.StringValue,
+                    Actual: digest);
+            }
+
+            return false;
+        }
     }
 }

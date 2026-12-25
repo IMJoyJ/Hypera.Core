@@ -118,6 +118,7 @@ public enum DisplayFrameReason : byte
     Faulted = 5,
     Undo = 6,
     Manual = 7,
+    WaitingAsync = 8,
 }
 
 public readonly record struct DisplayFrameNotification(
