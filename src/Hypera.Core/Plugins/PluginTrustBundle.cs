@@ -195,6 +195,11 @@ public sealed class PluginTrustBundle : IPluginTrustProvider
             return PluginTrust.Revoked(package, revoked.Revocation);
         }
 
+        if (!package.HasWellFormedSignature)
+        {
+            return PluginTrust.Tampered(package);
+        }
+
         if (!_keys.TryGetValue(signature.KeyId, out PluginAuthor? author))
         {
             return PluginTrust.UnknownKey(package);

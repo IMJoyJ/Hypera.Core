@@ -161,6 +161,8 @@ public sealed class PluginPackage
 
     public PluginSignature? Signature => _seal?.Signature;
 
+    internal bool HasWellFormedSignature => _seal is { IsWellFormed: true };
+
     /// <summary>Warnings found while opening.</summary>
     public ImmutableArray<Diagnostic> Problems { get; }
 

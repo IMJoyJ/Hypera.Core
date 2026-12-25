@@ -45,23 +45,24 @@ internal sealed class PluginSeal(HepTrailerV2 trailer, byte[] transcript)
     public PluginSignature? Signature { get; } =
         trailer.SignatureAlgorithm == HepSignatureAlgorithm.None ? null : new(trailer.KeyId ?? string.Empty, trailer.SignatureAlgorithm);
 
+    public bool IsWellFormed { get; } = trailer is
+    {
+        HashAlgorithm: HepHashAlgorithm.Sha512,
+        SignatureAlgorithm: HepSignatureAlgorithm.MlDsa87,
+        Reserved: 0,
+        Signature.Length: HepPqcSigner.MlDsa87SignatureBytes,
+    };
+
     public bool Verify(ReadOnlySpan<byte> publicKeyOrSpki, HepPqcBackend backend)
     {
-        if (trailer is not
-            {
-                HashAlgorithm: HepHashAlgorithm.Sha512,
-                SignatureAlgorithm: HepSignatureAlgorithm.MlDsa87,
-                Reserved: 0,
-                Signature: { } signature,
-            }
-            || !IsSignersKey(publicKeyOrSpki))
+        if (!IsWellFormed || !IsSignersKey(publicKeyOrSpki))
         {
             return false;
         }
 
         if (_checked == 0)
         {
-            _checked = HepPqcSigner.Verify(transcript, signature, publicKeyOrSpki, backend) ? 1 : -1;
+            _checked = HepPqcSigner.Verify(transcript, trailer.Signature, publicKeyOrSpki, backend) ? 1 : -1;
         }
 
         return _checked > 0;

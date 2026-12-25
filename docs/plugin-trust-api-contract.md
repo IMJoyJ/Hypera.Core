@@ -326,6 +326,7 @@ The engine evaluates in this order. The first row that applies is the result.
 | Code fingerprint or package digest is revoked | `Revoked` | Left out |
 | No signature | `Unsigned` | Runs |
 | Key is revoked, and the package is not an exception | `Revoked` | Left out |
+| The trailer breaks rule 1, 2 or 3 of section 3, or the signature does not have 4,627 bytes. No key could make it valid | `Tampered` | Left out |
 | Key is not in the document | `UntrustedKey` | Runs |
 | Key is listed, but its bytes are not there | `Unverifiable` | Runs |
 | Signature does not fit | `Tampered` | Left out |

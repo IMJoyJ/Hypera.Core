@@ -117,6 +117,25 @@ public sealed class PluginTrustTests : IDisposable
         Assert.True(Reopened(hpx).VerifySignature(Alice.PublicKey));
     }
 
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    public void AChangedReservedField_IsNoticed_WithoutTheKeyOfTheAuthor(int field)
+    {
+        byte[] hpx = PluginPackageWriter.ToSignedBytes(Folder("alice.fade"), PluginSigner.FromKey(Alice));
+        hpx[(int)BitConverter.ToUInt64(hpx, 72) + field] = 1;
+        PluginPackage changed = Reopened(hpx);
+        JsonObject named = Payload();
+        named["authors"]![0]!["keys"]![0]!.AsObject().Remove("publicKey");
+        JsonObject unknown = Payload();
+        unknown["authors"]!.AsArray().RemoveAt(0);
+
+        Assert.Equal("Tampered - HPX1302", Told(Bundle().Evaluate(changed)));
+        Assert.Equal("Tampered - HPX1302", Told(Read(named).Evaluate(changed)));
+        Assert.Equal("Tampered - HPX1302", Told(Read(unknown).Evaluate(changed)));
+        Assert.Equal("Revoked - HPX1301", Told(Bundle(new JsonObject { ["key"] = Alice.KeyId, ["reason"] = "compromised" }).Evaluate(changed)));
+    }
+
     [Fact]
     public void AChangedFile_SaysSo()
     {
