@@ -249,17 +249,18 @@ A document is authentic when at least one signature is valid for a root key that
 | `issuer` | Names this list. A host that uses several lists keeps them apart by it. It never changes |
 | `version` | From 1, below 2^63. Every published document has a higher one than the document before |
 | `issuedAt`, `refreshAfter`, `expiresAt` | UTC, always written as `yyyy-MM-ddTHH:mm:ssZ`, in this order in time |
-| `authors[].id`, `.name` | A stable id that occurs once, and the name that people see |
+| `authors[].id`, `authors[].name` | A stable id that occurs once, and the name that people see |
 | `authors[].namespaces` | See section 4 |
 | `authors[].keys[].keyId` | Every key whose signatures count, retired ones included. One key belongs to one author |
 | `authors[].keys[].publicKey` | Optional, Base64 of the raw key. Without it a host asks for `/v1/keys/{keyId}` and passes the bytes to `WithPublicKey`. No trust in the transport is needed: the key id is the hash of the key, and bytes that fit no listed key are ignored |
 | `authors[].transferred` | Optional. Digests of packages that stay valid although their id now belongs to somebody else |
-| `revocations[]` | Exactly one of `package` (digest), `code` (fingerprint) or `key` (key id), and a `reason` |
+| `revocations[].package`, `revocations[].code`, `revocations[].key` | Exactly one of the three: a package digest, a code fingerprint or a key id |
 | `revocations[].reason` | `malicious`, `vulnerable`, `compromised` or `policy`. Readers accept other words |
-| `revocations[].note` | One line for players, plain text |
-| `revocations[].replacedBy` | Id of a plugin that can stand in |
-| `revocations[].except` | Only for `key`: digests of packages signed with this key that stay valid. The key stays in the list of its author |
-| `log` | The newest audit entry. The engine does not read it |
+| `revocations[].revokedAt` | Optional. When it was revoked, written like the times above |
+| `revocations[].note` | Optional. One line for players, plain text |
+| `revocations[].replacedBy` | Optional. Id of a plugin that can stand in |
+| `revocations[].except` | Optional, and only for `key`: digests of packages signed with this key that stay valid. The key stays in the list of its author |
+| `log` | Optional. The newest audit entry, for tools that check the log. The engine does not look at it |
 
 `package` stops the plugin in every container and under every signature. `code` also stops copies in which only the manifest differs, for example another version number. Neither stops somebody who edits the code.
 
@@ -269,7 +270,8 @@ An inline key takes about 3.7 KB. For 100 authors that is 370 KB before compress
 
 A reader must refuse the whole document when
 
-- a required member is missing, `null` or malformed, or a member occurs twice in one object,
+- a member that the table does not call optional is missing, or one from the table other than `log` is `null` or malformed,
+- a member occurs twice in one object,
 - an author id, a namespace or a key id occurs twice, or a key id does not fit its key,
 - a revocation has none or several of `package`, `code` and `key`, or a namespace or `replacedBy` is not a valid id,
 - a text is empty, longer than 500 UTF-16 units, or contains control, line separator or invisible formatting characters. The zero-width joiner and non-joiner are allowed. This keeps a name from looking like another one,

@@ -403,12 +403,67 @@ public sealed class PluginTrustTests : IDisposable
         Assert.Equal((7, "tests"), (newest.Version, newest.Issuer));
     }
 
+    private static (string Contract, string Example) ReadContract()
+    {
+        string contract = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", "..", "..", "docs", "plugin-trust-api-contract.md"))
+            .Replace("\r", "", StringComparison.Ordinal);
+        const string marker = "<!-- PluginTrustTests runs this example. -->";
+        return (contract, contract[contract.IndexOf(marker, StringComparison.Ordinal)..].Split("```json")[1].Split("```")[0]);
+    }
+
+    [Fact]
+    public void EveryMemberOfTheContract_IsNeeded_UnlessItSaysOptional()
+    {
+        (string contract, string example) = ReadContract();
+        example = example.Replace("KEY-ID-1", Alice.KeyId, StringComparison.Ordinal)
+            .Replace("PUBLIC-KEY-1", Convert.ToBase64String(Alice.PublicKey), StringComparison.Ordinal)
+            .Replace("KEY-ID-2", Bob.KeyId, StringComparison.Ordinal)
+            .Replace("CODE-FINGERPRINT", new string('a', 64), StringComparison.Ordinal);
+        example = Regex.Replace(example, "[A-Z-]+-DIGEST", new string('b', 128));
+        string table = contract[contract.IndexOf("| Member | Meaning |", StringComparison.Ordinal)..].Split("\n\n")[0];
+        Dictionary<string, bool> isOptional = table.Split('\n')[2..]
+            .Select(static row => row.Split('|'))
+            .SelectMany(static row => Regex.Matches(row[1], "`([^`]+)`").Select(m => (Member: m.Groups[1].Value, IsOptional: row[2].TrimStart().StartsWith("Optional", StringComparison.Ordinal))))
+            .ToDictionary(static m => m.Member, static m => m.IsOptional);
+        static IEnumerable<string> MembersOf(JsonNode? node, string path) => node switch
+        {
+            JsonObject members => members.SelectMany(m => MembersOf(m.Value, $"{path}/{m.Key}").Prepend($"{path}/{m.Key}")),
+            JsonArray items => items.SelectMany((item, i) => MembersOf(item, $"{path}/{i}")),
+            _ => [],
+        };
+        bool Opens(string member, bool isNull)
+        {
+            JsonNode payload = JsonNode.Parse(example)!;
+            string[] steps = member.Split('/')[1..];
+            JsonNode parent = steps[..^1].Aggregate(payload, static (at, step) => int.TryParse(step, out int i) ? at[i]! : at[step]!);
+            parent.AsObject().Remove(steps[^1]);
+            if (isNull)
+            {
+                parent[steps[^1]] = null;
+            }
+
+            return PluginTrustBundle.Open(Document(payload.ToJsonString(), Root), [Root.PublicKey]).Bundle is not null;
+        }
+
+        string[] members = [.. MembersOf(JsonNode.Parse(example), "").Where(static m => !m.StartsWith("/log/", StringComparison.Ordinal))];
+        var seen = new HashSet<string>();
+        foreach (string member in members)
+        {
+            string name = Regex.Replace(member[1..], "/[0-9]+", "[]").Replace('/', '.');
+            bool isContainer = isOptional.Keys.Any(k => k.StartsWith(name + "[]", StringComparison.Ordinal));
+            Assert.True(isContainer || isOptional.ContainsKey(name), $"The contract does not describe {name}.");
+            seen.Add(name);
+            Assert.True(isOptional.GetValueOrDefault(name) == Opens(member, isNull: false), $"{member} left out");
+            Assert.True(name == "log" == Opens(member, isNull: true), $"{member} is null");
+        }
+
+        Assert.Empty(isOptional.Keys.Except(seen));
+    }
+
     [Fact]
     public void TheExampleOfTheContract_IsATrustDocument()
     {
-        string contract = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", "..", "..", "docs", "plugin-trust-api-contract.md"));
-        const string marker = "<!-- PluginTrustTests runs this example. -->";
-        string example = contract[contract.IndexOf(marker, StringComparison.Ordinal)..].Split("```json")[1].Split("```")[0];
+        (string contract, string example) = ReadContract();
         PluginPackage bad = Signed("team.fade", Alice, "bad");
         PluginPackage good = Signed("alice.old-one", Bob, "good");
         PluginPackage moved = Signed("carol.dialog", Alice, "moved");
