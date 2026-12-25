@@ -13,10 +13,10 @@ internal static class TestCertificates
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         if (issuer is null)
         {
-            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(2));
+            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-7), DateTimeOffset.UtcNow.AddDays(7));
         }
 
-        using X509Certificate2 signed = Sign(request, issuer);
+        using X509Certificate2 signed = Sign(request, issuer, DateTimeOffset.UtcNow.AddDays(-3), DateTimeOffset.UtcNow.AddDays(3));
         return signed.CopyWithPrivateKey(key);
     }
 
@@ -56,10 +56,26 @@ internal static class TestCertificates
         CertificateRequest request,
         X509Certificate2 issuer,
         DateTimeOffset? notBefore = null,
-        DateTimeOffset? notAfter = null) =>
-        request.Create(
+        DateTimeOffset? notAfter = null)
+    {
+        DateTimeOffset issuerStart = new(issuer.NotBefore.ToUniversalTime(), TimeSpan.Zero);
+        DateTimeOffset issuerEnd = new(issuer.NotAfter.ToUniversalTime(), TimeSpan.Zero);
+        DateTimeOffset start = notBefore ?? DateTimeOffset.UtcNow.AddDays(-1);
+        DateTimeOffset end = notAfter ?? DateTimeOffset.UtcNow.AddDays(1);
+        if (start < issuerStart)
+        {
+            start = issuerStart;
+        }
+
+        if (end > issuerEnd)
+        {
+            end = issuerEnd;
+        }
+
+        return request.Create(
             issuer,
-            notBefore ?? DateTimeOffset.UtcNow.AddDays(-1),
-            notAfter ?? DateTimeOffset.UtcNow.AddDays(1),
+            start,
+            end,
             RandomNumberGenerator.GetBytes(8));
+    }
 }
