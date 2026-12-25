@@ -47,4 +47,20 @@ public sealed class PluginManifestPositionTests : IDisposable
         Assert.EndsWith("p/plugin.json", problem.FilePath!.Replace('\\', '/'), StringComparison.Ordinal);
         Assert.Equal((4, 12), (problem.Span.StartLine, problem.Span.StartColumn));
     }
+
+    [Fact]
+    public void LongUnknownFieldWithManyItems_CostsMemoryInProportionToTheFile()
+    {
+        string name = new('n', 8_000);
+        string json = "{\"schema\":1,\"id\":\"a\",\"version\":\"1.0.0\",\"engine\":\"6.0\",\n \"" + name + "\":["
+            + string.Join(",", Enumerable.Repeat("0", 8_000)) + "]}";
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.True(PluginManifest.TryParse(bytes, "p", out _, out var problems));
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 16L << 20);
+        Diagnostic warning = Assert.Single(problems);
+        Assert.Equal(("HPX1016", 2, 2), (warning.Code, warning.Span.StartLine, warning.Span.StartColumn));
+    }
 }

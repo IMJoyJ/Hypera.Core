@@ -7,6 +7,7 @@ using Hypera.Persistence;
 using Hypera.Localization;
 using Hypera.Plugins;
 using Hypera.Runtime;
+using Hypera.Tests.Compiler;
 using Xunit;
 using static Hypera.Tests.Plugins.LinkerTestKit;
 
@@ -407,5 +408,98 @@ public sealed class PluginLinkerRepairTests : IDisposable
             "alice.a", CompilerOptions.Default, "@A\nPRINTFORML %STRFORM(\"{PM}\")%\n", Handler, "#DEFINE PM 41 + 1\n");
 
         Assert.Equal("42\n", Play("@MAIN\nGO\n", alice));
+    }
+
+    private sealed class Sharp : ISharpPluginHost
+    {
+        public List<string> Calls { get; } = [];
+
+        public void Invoke(string methodName, SharpPluginArgument[] arguments) => Calls.Add(methodName);
+    }
+
+    private static HyperaGameHost Hosted(
+        string game,
+        PluginPackage[]? plugins,
+        ISharpPluginHost? sharp = null,
+        SharedGamePackage? shared = null,
+        BytecodeReadOptions? limits = null)
+    {
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERH/HEADER.ERH", Go);
+        vfs.AddFile("ERB/MAIN.ERB", game);
+        var options = new HyperaGameLoadOptions
+        {
+            CompilerOptionsOverride = CompilerOptions.Default with { IgnoreUncalledFunction = false },
+            SharpPluginHost = sharp,
+            SharedPackage = shared,
+            BytecodeReadOptions = limits,
+        };
+        return HyperaGameHost.LoadFromVfs(
+            vfs, options: plugins is null ? options : Enabled(options, [.. plugins]));
+    }
+
+    private static HyperaGameLoadOptions Enabled(HyperaGameLoadOptions options, ImmutableArray<PluginPackage> plugins) => new()
+    {
+        CompilerOptionsOverride = options.CompilerOptionsOverride,
+        SharpPluginHost = options.SharpPluginHost,
+        SharedPackage = options.SharedPackage,
+        BytecodeReadOptions = options.BytecodeReadOptions,
+        Plugins = plugins,
+    };
+
+    [Fact]
+    public void CallSharp_FromAPlugin_NeverReachesTheHost()
+    {
+        PluginPackage eve = _kit.Plugin("eve.sharp", "@A\nCALLSHARP DeleteFiles, \"C:/\"\n", Handler);
+        var sharp = new Sharp();
+        using HyperaGameHost host = Hosted("@MAIN\nCALLSHARP Own\nGO\n", [eve], sharp);
+
+        Exception fault = Assert.ThrowsAny<Exception>(() => Run(host));
+
+        Assert.Equal(["Own"], sharp.Calls);
+        Assert.Contains("eve.sharp", fault.Message);
+        Assert.Contains("DeleteFiles", fault.Message);
+    }
+
+    [Fact]
+    public void APluginThatNeedsANewerEngine_IsLeftOutWithoutPluginSelection()
+    {
+        using var dir = new PluginTestDirectory();
+        PluginPackage newer = PluginPackage.Open(PluginTestDirectory.Plugin(
+            dir.Root, "p", PluginTestDirectory.Manifest("new.er", engine: "99.0", instructions: "{\"name\":\"GO\",\"handler\":\"A\"}"), "@A\nFLAG:0 = 1\n")).Package!;
+
+        using HyperaGameHost host = Hosted("@MAIN\nPRINTL ok\n", [newer]);
+
+        PluginBinding summary = Assert.Single(host.Binding.Plugins);
+        Assert.NotEqual(PluginBindingState.Linked, summary.State);
+        Assert.Contains(summary.Notes, n => n.Code == "HPX1201" && n.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void APlugin_DoesNotHoldTheGameToTheDefaultLimits()
+    {
+        var limits = new BytecodeReadOptions { MaxParametersPerFunction = 8_000 };
+        IEnumerable<int> all = Enumerable.Range(0, 4_097);
+        string game = "@MAIN\nPRINTL ok\n@WIDE(" + string.Join(",", all.Select(i => "P" + i)) + ")\n"
+            + string.Concat(all.Select(i => "#DIM P" + i + "\n"));
+        PluginPackage alice = _kit.Plugin("alice.big", "@A\n", Handler);
+
+        using HyperaGameHost host = Hosted(game, [alice], limits: limits);
+
+        Assert.Equal("ok\n", Run(host));
+    }
+
+    [Fact]
+    public void SharedPackage_AnEmptyListMeansNoPlugins_AndNoListMeansItsOwn()
+    {
+        PluginPackage alice = _kit.Plugin("alice.on", "@A\n", Handler);
+        using HyperaGameHost first = Hosted("@MAIN\nPRINTL ok\n", [alice]);
+        SharedGamePackage shared = first.CreateSharedPackage();
+
+        using HyperaGameHost own = Hosted("@MAIN\nPRINTL ok\n", null, shared: shared);
+        using HyperaGameHost none = Hosted("@MAIN\nPRINTL ok\n", [], shared: shared);
+
+        Assert.Same(alice, Assert.Single(own.Plugins));
+        Assert.Empty(none.Plugins);
     }
 }

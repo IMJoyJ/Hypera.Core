@@ -1,8 +1,11 @@
 ﻿using System.Collections.Immutable;
 using System.Text;
 using Hypera.Bytecode;
+using Hypera.Compiler;
+using Hypera.Configuration;
 using Hypera.Diagnostics;
 using Hypera.Localization;
+using Hypera.Persistence;
 using Hypera.Plugins;
 using Hypera.VirtualFs;
 using Xunit;
@@ -385,4 +388,87 @@ public sealed class PluginPackageTests : IDisposable
         Assert.NotEqual(english, problem.FormatMessage(localizer, "ja"));
         Assert.NotEqual(english, problem.FormatMessage(localizer, "zh-CN"));
     }
+
+    [Fact]
+    public void VariableNamesThatAreTooLongTogether_AreRefused()
+    {
+        BytecodeModule module = LinkerTestKit.Module(CompilerOptions.Default, PluginTestDirectory.Script, "#DIM SHARED\n");
+        VariableSlotDescriptor template = module.StaticVariables.Single(v => v.Name == "SHARED");
+        int next = module.StaticVariables.Max(v => v.SlotId) + 1;
+        string name = new('A', 32_768);
+        BytecodeModule crafted = WithVariables(module,
+            [.. module.StaticVariables, .. Enumerable.Range(0, 400).Select(i => template with { SlotId = next + i, Name = name })]);
+        byte[] manifest = Encoding.UTF8.GetBytes(Manifest("a"));
+
+        PluginLoadResult result = PluginPackage.Open(
+            new MemoryStream(LinkerTestKit.Hpx(manifest, BytecodeSerializer.Serialize(crafted))), "a.hpx");
+
+        Assert.Null(result.Package);
+        Diagnostic problem = Assert.Single(result.Problems);
+        Assert.Equal("HPX1137", problem.Code);
+        Assert.Contains("8000000", problem.Message);
+        Assert.InRange(problem.Message.Length, 0, 400);
+        AssertLocalized(problem);
+    }
+
+    [Theory]
+    [InlineData(19, null)]
+    [InlineData(21, "HPX1136")]
+    public void VariablesWithTooManyElementsTogether_AreRefused(int millions, string? code)
+    {
+        string root = Plugin(_dir.Root, "p", Manifest("a"));
+        File.WriteAllText(
+            Path.Combine(root, "ERB", "main.ERH"),
+            string.Concat(Enumerable.Range(0, millions).Select(i => $"#DIM GLOBAL SAVEDATA X{i}, 1000, 1000\n")),
+            new UTF8Encoding(true));
+
+        PluginLoadResult result = PluginPackage.Open(root);
+
+        Assert.Equal(code, HostProblems(result).Select(p => p.Code).SingleOrDefault());
+        Assert.Equal(code is null, result.Package is not null);
+        if (code is not null)
+        {
+            Diagnostic problem = HostProblems(result).Single();
+            Assert.Contains("20000000", problem.Message);
+            Assert.Contains("'X", problem.Message);
+            AssertLocalized(problem);
+        }
+    }
+
+    [Fact]
+    public void CallSharp_IsReportedWithFileLineAndPlugin()
+    {
+        string root = Plugin(_dir.Root, "p", Manifest("a.b"), "@FADE_MAIN(ARG, ARG:1)\nCALLSHARP DeleteFiles, \"C:/\"\n");
+
+        PluginLoadResult result = PluginPackage.Open(root);
+
+        Assert.NotNull(result.Package);
+        Diagnostic problem = Assert.Single(HostProblems(result));
+        Assert.Equal(("HPX1135", DiagnosticSeverity.Warning, 2), (problem.Code, problem.Severity, problem.Span.StartLine));
+        Assert.Equal("ERB/main.ERB", problem.FilePath, ignoreCase: true);
+        Assert.Contains("'a.b'", problem.Message);
+        Assert.Contains("DeleteFiles", problem.Message);
+        AssertLocalized(problem);
+    }
+
+    private static BytecodeModule WithVariables(BytecodeModule module, ImmutableArray<VariableSlotDescriptor> variables) => new()
+    {
+        Header = module.Header,
+        ModuleFlags = module.ModuleFlags,
+        CompilerOptions = module.CompilerOptions,
+        ReplaceConfig = module.ReplaceConfig,
+        Instructions = module.Instructions,
+        DenseIntJumpTables = module.DenseIntJumpTables,
+        SparseIntJumpTables = module.SparseIntJumpTables,
+        StringJumpTables = module.StringJumpTables,
+        IntConstants = module.IntConstants,
+        StringConstants = module.StringConstants,
+        Functions = module.Functions,
+        EventGroups = module.EventGroups,
+        StaticVariables = variables,
+        DefinedMacros = module.DefinedMacros,
+        DefinedMacroBodies = module.DefinedMacroBodies,
+        SourceMap = module.SourceMap,
+        DefaultFunctionStaticSizes = module.DefaultFunctionStaticSizes,
+    };
 }

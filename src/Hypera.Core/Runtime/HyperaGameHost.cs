@@ -103,10 +103,10 @@ public sealed class HyperaGameLoadOptions
     public string? SaveDirectory { get; init; }
 
     /// <summary>
-    /// The enabled plugins in the player's order. With a <see cref="SharedPackage"/> an empty list means the
-    /// package's own set.
+    /// The enabled plugins in the player's order. With a <see cref="SharedPackage"/> the default means the
+    /// package's own set, and an empty list means none.
     /// </summary>
-    public ImmutableArray<PluginPackage> Plugins { get; init; } = [];
+    public ImmutableArray<PluginPackage> Plugins { get; init; }
 
     /// <summary>
     /// Optional pluggable <see cref="IWritableUserStorage"/> backend (e.g. <see cref="InMemoryWritableStorage"/>
@@ -655,7 +655,7 @@ public sealed class HyperaGameHost : IDisposable
             compilerOptions = opts.CompilerOptionsOverride ?? config.CompilerOptions;
             runtimeOptions = opts.RuntimeOptionsOverride ?? config.RuntimeOptions;
             gameData = shared.GameData;
-            if (!plugins.IsEmpty && !plugins.SequenceEqual(shared.Plugins))
+            if (!opts.Plugins.IsDefault && !plugins.SequenceEqual(shared.Plugins))
             {
                 shared = shared.WithPlugins(plugins);
             }

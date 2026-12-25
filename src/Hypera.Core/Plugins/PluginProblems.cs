@@ -25,6 +25,8 @@ internal static class PluginProblems
 
     public const int MaxListed = 100;
 
+    public static string Shorten(string text) => text.Length <= 64 ? text : text[..64];
+
     /// <summary>At most <see cref="MaxListed"/> problems, errors first, and one more that says how many are left out.</summary>
     public static ImmutableArray<Diagnostic> Limit(ImmutableArray<Diagnostic> problems, string location)
     {

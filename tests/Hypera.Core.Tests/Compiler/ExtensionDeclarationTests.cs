@@ -295,6 +295,8 @@ public sealed class ExtensionDeclarationTests
     [InlineData("FILL RESULTS, RESULTS", "ERA1923")]
     [InlineData("TAIL \"a\", \"b\"", "ERA1923")]
     [InlineData("FILL 1, RESULTS", "ERA1924")]
+    [InlineData("FILL DA, RESULTS", "ERA1924")]
+    [InlineData("FILL CDFLAG, RESULTS", "ERA1924")]
     [InlineData("SCREEN_FADE , 2", "ERA1925")]
     [InlineData("TAIL \"a\", 1,, 2", "ERA1925")]
     [InlineData("X = SCREEN_FADE(1, 2)", "ERA1926")]

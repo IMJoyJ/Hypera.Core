@@ -10,11 +10,19 @@ namespace Hypera.Plugins;
 internal static class PluginValidator
 {
     private const string ReservedPrefix = "HPR_";
+    private const long MaxElements = 20_000_000;
+    private const long MaxNameText = 8_000_000;
 
     public static ImmutableArray<Diagnostic> Validate(PluginManifest manifest, BytecodeModule module, string location)
     {
+        if (CheckSize(manifest.Id, module, location) is { } tooLarge)
+        {
+            return [tooLarge];
+        }
+
         var problems = ImmutableArray.CreateBuilder<Diagnostic>();
         CheckNames(module, location, problems);
+        CheckHostCalls(manifest.Id, module, location, problems);
 
         var provided = manifest.Instructions.Select(static i => i.Signature.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (ExtensionImport import in module.ExtensionImports)
@@ -42,13 +50,87 @@ internal static class PluginValidator
         return problems.ToImmutable();
     }
 
+    private static Diagnostic? CheckSize(string id, BytecodeModule module, string location)
+    {
+        long elements = 0;
+        long nameText = 0;
+        Diagnostic? Count(VariableSlotDescriptor variable)
+        {
+            long own = 1;
+            foreach (int dimension in variable.Dimensions)
+            {
+                own = Math.Min(own * Math.Max(dimension, 1), MaxElements + 1);
+            }
+
+            elements += own;
+            return elements <= MaxElements ? null : PluginProblems.Error(
+                "HPX1136", location, "The variables of plugin '{0}' hold more than {1} elements together; '{2}' goes past that.",
+                id, MaxElements.ToString(CultureInfo.InvariantCulture), PluginProblems.Shorten(variable.Name));
+        }
+
+        Diagnostic? Name(string name)
+        {
+            nameText += name.Length;
+            return nameText <= MaxNameText ? null : PluginProblems.Error(
+                "HPX1137", location, "The names of the functions and variables of plugin '{0}' take more than {1} characters together; '{2}' goes past that.",
+                id, MaxNameText.ToString(CultureInfo.InvariantCulture), PluginProblems.Shorten(name));
+        }
+
+        foreach (VariableSlotDescriptor variable in module.StaticVariables)
+        {
+            if (!PluginLinker.IsBuiltin(variable) && (Name(variable.Name) ?? Count(variable)) is { } problem)
+            {
+                return problem;
+            }
+        }
+
+        foreach (FunctionDescriptor function in module.Functions)
+        {
+            if (Name(function.Name) is { } problem)
+            {
+                return problem;
+            }
+
+            foreach (VariableSlotDescriptor local in function.LocalVariables)
+            {
+                if (local.Scope == VariableScopeKind.FunctionDynamic && Count(local) is { } tooMany)
+                {
+                    return tooMany;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static void CheckHostCalls(string id, BytecodeModule module, string location, ImmutableArray<Diagnostic>.Builder problems)
+    {
+        for (int pc = 0; pc < module.Instructions.Length && problems.Count <= PluginProblems.MaxListed; pc++)
+        {
+            Instruction instruction = module.Instructions[pc];
+            if (instruction.Op != OpCode.CallSharpPlugin)
+            {
+                continue;
+            }
+
+            string method = (uint)instruction.Immediate < (uint)module.StringConstants.Length
+                ? module.StringConstants[instruction.Immediate]
+                : string.Empty;
+            bool mapped = module.SourceMap.TryLookup(pc, out SourceLocation source);
+            problems.Add(PluginProblems.Warning(
+                "HPX1135", mapped ? source.VirtualPath : location, "Plugin '{0}' cannot call the host's CALLSHARP method '{1}'; only a game can.",
+                id, PluginProblems.Shorten(method))
+                with { Span = mapped ? SourceSpan.SingleLine(0, source.LineNo, 1, 1) : default });
+        }
+    }
+
     private static void CheckNames(BytecodeModule module, string location, ImmutableArray<Diagnostic>.Builder problems)
     {
         void CheckReserved(string name)
         {
             if (name.StartsWith(ReservedPrefix, StringComparison.OrdinalIgnoreCase))
             {
-                problems.Add(PluginProblems.Error("HPX1132", location, "'{0}' uses the prefix HPR_, which is reserved for the engine.", name));
+                problems.Add(PluginProblems.Error("HPX1132", location, "'{0}' uses the prefix HPR_, which is reserved for the engine.", PluginProblems.Shorten(name)));
             }
         }
 
@@ -62,7 +144,7 @@ internal static class PluginValidator
 
             if (SymbolTable.IsSystemFunctionName(function.Name, ignoreCase: true))
             {
-                problems.Add(PluginProblems.Warning("HPX1134", location, "'@{0}' is an event or system function; in a plugin it is never called.", function.Name));
+                problems.Add(PluginProblems.Warning("HPX1134", location, "'@{0}' is an event or system function; in a plugin it is never called.", PluginProblems.Shorten(function.Name)));
             }
         }
 
@@ -76,7 +158,7 @@ internal static class PluginValidator
             CheckReserved(variable.Name);
             if (variable.IsCharaData)
             {
-                problems.Add(PluginProblems.Error("HPX1131", location, "'{0}' is a CHARADATA variable; plugins cannot declare those.", variable.Name));
+                problems.Add(PluginProblems.Error("HPX1131", location, "'{0}' is a CHARADATA variable; plugins cannot declare those.", PluginProblems.Shorten(variable.Name)));
             }
         }
 

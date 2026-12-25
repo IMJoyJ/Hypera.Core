@@ -111,11 +111,11 @@ public sealed partial class ExpressionParser
 
             if (isRef)
             {
-                if (arg is not VariableAccessExpr { Variable: { ArrayRank: > 0, IsConst: false, IsReadOnly: false, IsCalc: false } })
+                if (arg is not VariableAccessExpr { Variable: { ArrayRank: 1, IsConst: false, IsReadOnly: false, IsCalc: false } })
                 {
                     diagnostics.ReportError(
                         "ERA1924",
-                        $"Argument {number} of '{declaration.Name}' is passed by reference and needs a writable array variable: {declaration.DeclaredForm}",
+                        $"Argument {number} of '{declaration.Name}' is passed by reference and needs a writable one-dimensional array variable: {declaration.DeclaredForm}",
                         arg.Span,
                         filePath,
                         null,

@@ -22,8 +22,8 @@ public sealed record PluginManifest
     public const string FileName = "plugin.json";
 
     internal const int MaxBytes = 256 * 1024;
-    private const int MaxInstructions = 1024;
-    private const int MaxParameters = 64;
+    internal const int MaxInstructions = 1024;
+    internal const int MaxParameters = 64;
     private const int MaxIdLength = 64;
     private const int MaxNameLength = 128;
     private const int MaxTextLength = 256;
@@ -133,7 +133,7 @@ public sealed record PluginManifest
             if (Require(fields, "schema") is { } schema
                 && (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int number) || number != 1))
             {
-                Error("HPX1004", "Field '{0}': unsupported schema {1}; this engine reads schema 1.", "schema", Shorten(schema.GetRawText()));
+                Error("HPX1004", "Field '{0}': unsupported schema {1}; this engine reads schema 1.", "schema", PluginProblems.Shorten(schema.GetRawText()));
             }
 
             string? id = String(fields, "id", "id", required: true, MaxIdLength);
@@ -302,7 +302,7 @@ public sealed record PluginManifest
                 string name = property.Name;
                 if (!seen.Add(name))
                 {
-                    string twice = prefix + Shorten(name);
+                    string twice = prefix + PluginProblems.Shorten(name);
                     Add(twice, PluginProblems.Error("HPX1010", path, "Field '{0}' appears twice.", twice), atName: true);
                 }
                 else if (known.Contains(name))
@@ -311,7 +311,7 @@ public sealed record PluginManifest
                 }
                 else if (++unknown <= 16)
                 {
-                    string ignored = prefix + Shorten(name);
+                    string ignored = prefix + PluginProblems.Shorten(name);
                     Add(ignored, PluginProblems.Warning("HPX1016", path, "Unknown field '{0}' is ignored.", ignored), atName: true);
                 }
             }
@@ -473,8 +473,6 @@ public sealed record PluginManifest
         private void Invalid(string key, string reason) =>
             Add(string.Empty, PluginProblems.Error("HPX1001", path, "plugin.json is not valid: {0}", reason)
                 with { MessageKey = $"diag.HPX1001.{key}" });
-
-        private static string Shorten(string text) => text.Length <= 64 ? text : text[..64];
 
         // An id names files and folders, so it must be a name that every system takes and that no host uses itself.
         private static bool IsValidId(string id)

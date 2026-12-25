@@ -109,6 +109,11 @@ public static class PluginLinker
     {
         BytecodeModule game = shared.Module;
         BytecodeModule module = plugin.Module;
+        if (PluginSelection.CheckEngine(plugin) is { } tooNew)
+        {
+            return tooNew with { Severity = DiagnosticSeverity.Error };
+        }
+
         if (module.CompilerOptions.SkiaRealNumericProfile != game.CompilerOptions.SkiaRealNumericProfile)
         {
             return PluginProblems.Error("HPX2101", plugin.Location, "'{0}' cannot be used with this game, because they treat decimal numbers differently.", plugin.Id);
@@ -201,7 +206,6 @@ public static class PluginLinker
                 if (_builtins is null)
                 {
                     Failed = true;
-                    BytecodeVerifier.Verify(Module);
                     _builtins = new VariableStore(Module, new CharacterStore(Module.CompilerOptions, Module.ReplaceConfig), 0L);
                     Failed = false;
                 }
@@ -472,7 +476,7 @@ public static class PluginLinker
         return unit;
     }
 
-    private static bool IsBuiltin(VariableSlotDescriptor variable) =>
+    internal static bool IsBuiltin(VariableSlotDescriptor variable) =>
         !variable.IsGameDefined
         && (variable.Scope != VariableScopeKind.FunctionStatic || !variable.Name.Contains('@', StringComparison.Ordinal));
 

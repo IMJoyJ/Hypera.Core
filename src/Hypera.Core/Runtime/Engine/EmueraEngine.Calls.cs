@@ -502,6 +502,11 @@ public sealed partial class EmueraEngine
             ? strConsts[insn.Immediate]
             : caller.StrRegisters[insn.A];
 
+        if (caller.Owner is { } plugin)
+        {
+            throw new NotSupportedException(EngineText.Of("diag.runtime.plugin_callsharp", plugin.Id, methodName));
+        }
+
         if (SharpPluginHost is null)
         {
             throw new NotSupportedException(EngineText.Of("diag.runtime.no_callsharp_host", methodName));

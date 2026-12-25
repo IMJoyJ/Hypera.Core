@@ -10,6 +10,8 @@ internal sealed class ManifestPositions
 {
     public static readonly ManifestPositions Unknown = new(default);
 
+    private const int MaxPaths = PluginManifest.MaxInstructions * (PluginManifest.MaxParameters + 16);
+
     private readonly ReadOnlyMemory<byte> _json;
     private Dictionary<string, (int Name, int Value)>? _fields;
 
@@ -78,12 +80,12 @@ internal sealed class ManifestPositions
         int nameAt = 0;
         try
         {
-            while (reader.Read())
+            while (fields.Count < MaxPaths && reader.Read())
             {
                 int at = (int)reader.TokenStartIndex;
                 if (reader.TokenType == JsonTokenType.PropertyName)
                 {
-                    property = reader.GetString()!;
+                    property = PluginProblems.Shorten(reader.GetString()!);
                     nameAt = at;
                     continue;
                 }
