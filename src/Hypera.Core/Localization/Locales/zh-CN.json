@@ -431,6 +431,7 @@
   "diag.runtime.setfont_unregistered": "SETFONT 指定了未注册的字体 '{0}'（自定义字体：{1}）",
   "diag.runtime.savetext_failed": "SAVETEXT 失败：{0}",
   "diag.runtime.outputlog_failed": "OUTPUTLOG 失败：{0}",
+  "diag.runtime.bgm_restore_failed": "无法恢复存档状态的背景音乐：{0}",
   "diag.runtime.plugin_fault": "{0}（插件 '{1}' {2}，{3} 第 {4} 行）",
   "diag.runtime.fault_at": "{0}（{1} 第 {2} 行）",
   "diag.runtime.script_throw": "脚本执行了 THROW。",

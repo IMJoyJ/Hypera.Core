@@ -1,3 +1,4 @@
+using Hypera.Configuration;
 using Hypera.Persistence;
 using Hypera.Plugins;
 using Hypera.Runtime;
@@ -18,7 +19,7 @@ public sealed class SaveFileRepairTests
     }
 
     [Fact]
-    public void LoadVar_OfAVariableThatChangedItsType_GivesTheDeclaredValue()
+    public void LoadVar_OfAGamesVariableThatChangedItsType_ClearsIt()
     {
         var storage = new InMemoryWritableStorage();
         using (HyperaGameHost old = Stored(storage, "#DIMS HELD\n#DIM OTHER\n", "@MAIN\nHELD = x\nOTHER = 3\nSAVEVAR \"d\", \"t\", HELD, OTHER\n"))
@@ -29,7 +30,7 @@ public sealed class SaveFileRepairTests
         using HyperaGameHost updated = Stored(
             storage, "#DIM HELD = 5\n#DIMS OTHER = \"new\"\n", "@MAIN\nHELD = 1\nOTHER = y\nLOADVAR \"d\"\nPRINTFORML {RESULT} {HELD} %OTHER%\n");
 
-        Assert.Equal("1 5 new\n", Run(updated));
+        Assert.Equal("1 0 \n", Run(updated));
     }
 
     [Theory]
@@ -45,7 +46,31 @@ public sealed class SaveFileRepairTests
             host.Engine.ConfigureWritableStorage(new InMemoryWritableStorage());
         }
 
-        Assert.Equal("1 0 [] 0 7\n", Run(host));
+        Assert.Equal("1 3 [x] 4 7\n", Run(host));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AGamesArrayThatChangedItsRank_KeepsItsSavedValues(bool binary)
+    {
+        RuntimeOptions runtime = RuntimeOptions.Default with { SystemSaveInBinary = binary, ZipSaveData = false };
+        var storage = new InMemoryWritableStorage();
+        using (HyperaGameHost old = Game(
+            "@MAIN\nSLOT:3 = 42\nEVER:3 = 43\nNAMED:3 = 44\nSAVEDATA 0, \"t\"\nSAVEGLOBAL\nSAVEVAR \"d\", \"t\", NAMED\n",
+            "#DIM SAVEDATA SLOT, 100\n#DIM GLOBAL SAVEDATA EVER, 100\n#DIM NAMED, 100\n", runtime: runtime))
+        {
+            old.Engine.ConfigureWritableStorage(storage);
+            Run(old);
+        }
+
+        using HyperaGameHost updated = Game(
+            "@MAIN\nLOADVAR \"d\"\nLOADGLOBAL\nPRINTFORML {SLOT:0:3} {EVER:0:3} {NAMED:0:3}\n",
+            "#DIM SAVEDATA SLOT, 10, 10\n#DIM GLOBAL SAVEDATA EVER, 10, 10\n#DIM NAMED, 10, 10\n", runtime: runtime);
+        updated.Engine.ConfigureWritableStorage(storage);
+        Assert.True(updated.Engine.LoadFromSlot(0));
+
+        Assert.Equal("42 43 44\n", Run(updated));
     }
 
     [Fact]

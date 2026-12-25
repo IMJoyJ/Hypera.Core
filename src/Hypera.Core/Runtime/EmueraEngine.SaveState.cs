@@ -392,7 +392,14 @@ public sealed partial class EmueraEngine
 
         if (restoreAudio)
         {
-            RestoreBgmChannel(eng.BgmChannel);
+            try
+            {
+                RestoreBgmChannel(eng.BgmChannel);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                RecordDiagnostic("Audio", EngineText.Of("diag.runtime.bgm_restore_failed", ex.Message));
+            }
         }
     }
 

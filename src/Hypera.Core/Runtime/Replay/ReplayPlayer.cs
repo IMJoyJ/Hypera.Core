@@ -16,9 +16,12 @@ public sealed class ReplayPlayer : IDisposable
 {
     private readonly ReplayTape _tape;
     private readonly ReplayPlaybackOptions _options;
-    private readonly Stack<(int Turn, Action Exchange)> _saveFileWrites = new();
-    private readonly Stack<(int Turn, Action Exchange)> _saveFileUndone = new();
-    private int _saveFileTurn;
+    private readonly Dictionary<object, Func<Action>> _saveFiles = [];
+    private readonly List<(int Interval, Action Restore)> _saveFilesBefore = [];
+    private readonly HashSet<(int Interval, object File)> _saveFilesCopied = [];
+    private readonly List<Action> _saveFilesAtEnd = [];
+    private int _saveFileTurn = -1;
+    private int _saveFileFurthestTurn = -1;
     private readonly ReplayingBoundary _replayingBoundary;
     private readonly int _totalInputCount;
     private readonly bool _canSeekWithKeyframes;
@@ -507,6 +510,10 @@ public sealed class ReplayPlayer : IDisposable
 
         _detached = true;
         RestoreOriginalEngineSettings();
+        _saveFiles.Clear();
+        _saveFilesBefore.Clear();
+        _saveFilesCopied.Clear();
+        _saveFilesAtEnd.Clear();
     }
 
     public void Dispose()
@@ -521,37 +528,57 @@ public sealed class ReplayPlayer : IDisposable
     }
 
     /// <summary>
-    /// Makes the save files what they were at <paramref name="inputIndex"/>, as far as the replay has been
-    /// there: it takes back later writes and redoes earlier ones that an earlier seek took back.
+    /// Makes the save files what they were at <paramref name="inputIndex"/>, the start of the tape or a keyframe,
+    /// as far as the replay has been there.
     /// </summary>
     private void SeekSaveFiles(int inputIndex)
     {
-        while (_saveFileWrites.TryPeek(out (int Turn, Action Exchange) write) && write.Turn >= inputIndex)
+        if (_saveFileTurn >= _saveFileFurthestTurn)
         {
-            write.Exchange();
-            _saveFileUndone.Push(_saveFileWrites.Pop());
+            _saveFilesAtEnd.Clear();
+            _saveFilesAtEnd.AddRange(_saveFiles.Values.Select(static copy => copy()));
         }
 
-        while (_saveFileUndone.TryPeek(out (int Turn, Action Exchange) write) && write.Turn < inputIndex)
+        foreach (Action restore in _saveFilesAtEnd)
         {
-            write.Exchange();
-            _saveFileWrites.Push(_saveFileUndone.Pop());
+            restore();
         }
+
+        int first = SaveFileInterval(inputIndex);
+        foreach ((_, Action restore) in _saveFilesBefore.AsEnumerable().Reverse()
+            .Where(copy => copy.Interval >= first)
+            .OrderByDescending(static copy => copy.Interval))
+        {
+            restore();
+        }
+
+        _saveFileTurn = Math.Max(-1, inputIndex - 1);
     }
 
-    /// <summary>A turn that is played again writes its files itself.</summary>
     private void BeginSaveFileTurn(int turn)
     {
         _saveFileTurn = turn;
-        while (_saveFileUndone.TryPeek(out (int Turn, Action Exchange) write) && write.Turn <= turn)
+        _saveFileFurthestTurn = Math.Max(_saveFileFurthestTurn, turn);
+    }
+
+    private void KeepSaveFileCopy(object file, Func<Action> copy)
+    {
+        _saveFiles[file] = copy;
+        int interval = SaveFileInterval(_saveFileTurn);
+        if (_saveFilesCopied.Add((interval, file)))
         {
-            _saveFileUndone.Pop();
+            _saveFilesBefore.Add((interval, copy()));
         }
     }
 
+    private int SaveFileInterval(int turn) =>
+        _canSeekWithKeyframes ? _tape.Keyframes.Count(keyframe => keyframe.InputIndex <= turn) : 0;
+
+    internal int SaveFileCopyCount => _saveFilesBefore.Count + _saveFilesAtEnd.Count;
+
     private void AttachBoundaryToEngine(EmueraEngine engine)
     {
-        engine.SaveFileJournal = exchange => _saveFileWrites.Push((_saveFileTurn, exchange));
+        engine.SaveFileJournal = KeepSaveFileCopy;
         engine.MaxUndoSteps = 0;
         engine.Boundary = _replayingBoundary;
         engine.HostEnvironment = _tape.Header.Environment ?? engine.HostEnvironment;

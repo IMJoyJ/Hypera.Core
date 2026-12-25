@@ -20,6 +20,8 @@ public sealed partial class VariableStore
         return prepared;
     }
 
+    private const int ReusedSlotCeiling = 1 << 24;
+
     internal sealed class PreparedRestore(VariableStore store, VariableStoreSaveStateSnapshot snapshot)
     {
         private sealed class Planned
@@ -37,6 +39,7 @@ public sealed partial class VariableStore
 
         private readonly Dictionary<VariableSlotStorage, Planned> _bySlot = new(ReferenceEqualityComparer.Instance);
         private readonly Dictionary<string, Planned> _created = new(store._identComparer);
+        private readonly HashSet<int> _takenIds = [];
         private readonly DataTableStore _tables = new();
         private readonly List<(XmlSaveStateEntry Entry, XmlDocument Document)> _xmls = [];
         private readonly List<(MapSaveStateEntry Entry, Dictionary<string, string> Values)> _maps = [];
@@ -259,8 +262,8 @@ public sealed partial class VariableStore
             }
 
             int targetId = ofPlugin ? _nextPluginSlotId
-                : (uint)entry.SlotId < Plugins.LinkedPlugins.FirstPluginSlot && store.TryGetSlot(entry.SlotId) is null
-                    && _created.Values.All(p => p.Target.SlotId != entry.SlotId) ? entry.SlotId
+                : (uint)entry.SlotId < ReusedSlotCeiling && store.TryGetSlot(entry.SlotId) is null
+                    && !_takenIds.Contains(entry.SlotId) ? entry.SlotId
                 : _nextSlotId;
             var storage = new VariableSlotStorage
             {
@@ -353,6 +356,7 @@ public sealed partial class VariableStore
                 TotalLength = storage.TotalLength,
             };
             _created.Add(storage.Name, planned);
+            _takenIds.Add(storage.SlotId);
             _bySlot.Add(storage, planned);
             if (storage.SlotId >= Plugins.LinkedPlugins.FirstPluginSlot)
             {

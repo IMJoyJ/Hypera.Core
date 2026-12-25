@@ -1,7 +1,9 @@
+using System.Collections.Immutable;
 using System.Data;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Data;
+using Hypera.Persistence;
 
 namespace Hypera.Runtime;
 
@@ -264,14 +266,21 @@ public sealed partial class VariableStore
         }
 
         _characters.ClearCharacters();
+        UnlinkedSaveValues = ImmutableDictionary<string, EraSaveValue>.Empty;
         DataTables.ResetNonGlobal();
         Xmls.ResetNonGlobal();
         Maps.ResetNonGlobal();
         ApplyDefaultSystemValues();
     }
 
+    internal IReadOnlyDictionary<string, EraSaveValue> UnlinkedSaveValues { get; set; } =
+        ImmutableDictionary<string, EraSaveValue>.Empty;
+
+    internal bool UnlinkedGlobalsDropped { get; set; }
+
     public void ResetGlobalVariables()
     {
+        UnlinkedGlobalsDropped = true;
         foreach (VariableSlotStorage slot in EnumerateMaterializedSlots())
         {
             if (!slot.IsGlobal)

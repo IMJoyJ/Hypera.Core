@@ -3,22 +3,17 @@ namespace Hypera.Runtime;
 public sealed partial class EmueraEngine
 {
     /// <summary>
-    /// Receives, before a save file is written or deleted, an action that exchanges the file with what it
-    /// held before: run once it takes the write back, run again it redoes it. A replay sets it to move the
-    /// files along when it seeks.
+    /// Receives, before a save file is written or deleted, a key that names it and a way to copy what it holds now,
+    /// which gives back an action that puts that back. A replay sets it to move the files along when it seeks.
     /// </summary>
-    internal Action<Action>? SaveFileJournal { get; set; }
+    internal Action<object, Func<Action>>? SaveFileJournal { get; set; }
 
-    private static Action Exchange<T>(Func<T> read, Action<T> write)
-    {
-        T other = read();
-        return () =>
+    private static Func<Action> Copy<T>(Func<T> read, Action<T> write) =>
+        () =>
         {
-            T current = read();
-            write(other);
-            other = current;
+            T held = read();
+            return () => write(held);
         };
-    }
 
     private void KeepSaveFile(string path)
     {
@@ -27,7 +22,7 @@ public sealed partial class EmueraEngine
             return;
         }
 
-        journal(Exchange(
+        journal((storage, path), Copy(
             () => storage.FileExists(path) ? storage.ReadAllBytes(path) : null,
             content =>
             {
@@ -43,7 +38,7 @@ public sealed partial class EmueraEngine
     }
 
     private void KeepMemoryFile<TValue>(Dictionary<string, TValue> files, string name) =>
-        SaveFileJournal?.Invoke(Exchange(
+        SaveFileJournal?.Invoke((files, name), Copy(
             () => (Exists: files.TryGetValue(name, out TValue? value), Value: value),
             file =>
             {
@@ -58,8 +53,8 @@ public sealed partial class EmueraEngine
             }));
 
     private void KeepMemorySlot(VariableStore vars, int slotNo) =>
-        SaveFileJournal?.Invoke(Exchange(() => vars.MemorySaveSlot(slotNo), slot => vars.SetMemorySaveSlot(slotNo, slot)));
+        SaveFileJournal?.Invoke((vars, slotNo), Copy(() => vars.MemorySaveSlot(slotNo), slot => vars.SetMemorySaveSlot(slotNo, slot)));
 
     private void KeepMemoryGlobal() =>
-        SaveFileJournal?.Invoke(Exchange(() => _memoryGlobalSnapshot, snapshot => _memoryGlobalSnapshot = snapshot));
+        SaveFileJournal?.Invoke((this, nameof(_memoryGlobalSnapshot)), Copy(() => _memoryGlobalSnapshot, snapshot => _memoryGlobalSnapshot = snapshot));
 }

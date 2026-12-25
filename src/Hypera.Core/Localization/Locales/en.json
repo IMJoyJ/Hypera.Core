@@ -431,6 +431,7 @@
   "diag.runtime.setfont_unregistered": "SETFONT requested unregistered font '{0}' (custom aliases: {1})",
   "diag.runtime.savetext_failed": "SAVETEXT failed: {0}",
   "diag.runtime.outputlog_failed": "OUTPUTLOG failed: {0}",
+  "diag.runtime.bgm_restore_failed": "The background music of the save state could not be restored: {0}",
   "diag.runtime.plugin_fault": "{0} (plugin '{1}' {2}, {3} line {4})",
   "diag.runtime.fault_at": "{0} ({1} line {2})",
   "diag.runtime.script_throw": "Script THROW executed.",

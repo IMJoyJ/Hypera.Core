@@ -333,16 +333,16 @@ public sealed partial class VariableStore
 
     /// <summary>Whether SAVEGLOBAL writes the variable and LOADGLOBAL sets it.</summary>
     internal bool IsSavedGlobal(VariableSlotStorage slot) =>
-        slot.IsGlobal && (slot.IsSavedata || slot.SlotId == GlobalSlotId || slot.SlotId == GlobalsSlotId);
+        slot.IsGlobal && (slot.IsSavedata || slot.SlotId < Plugins.LinkedPlugins.FirstPluginSlot);
 
     internal IEnumerable<VariableSlotStorage> EnumerateSaveableSlots(bool wantGlobal)
     {
-        // A variable that no code has touched has no storage yet and is part of global.sav all the same.
+        // A plugin's variable that no code has touched has no storage yet and is part of global.sav all the same.
         if (wantGlobal && _module is { } module)
         {
             foreach (VariableSlotDescriptor declared in module.StaticVariables)
             {
-                if (declared.IsGlobal && declared.IsSavedata)
+                if (declared.SlotId >= Plugins.LinkedPlugins.FirstPluginSlot && declared.IsGlobal && declared.IsSavedata)
                 {
                     TryGetSlot(declared.SlotId);
                 }
@@ -364,8 +364,8 @@ public sealed partial class VariableStore
 
             // Always persist slots that have non-zero data OR non-zero system/initial defaults
             // (e.g. TARGET=1, ASSI=-1, PBAND, EJAC) so explicitly zeroed values survive save/load.
-            // LOADGLOBAL changes only what the file holds, so zeros are written to it too.
-            if (wantGlobal ||
+            // LOADGLOBAL changes only what the file holds, so a plugin's zeros are written to it too.
+            if ((wantGlobal && slot.SlotId >= Plugins.LinkedPlugins.FirstPluginSlot) ||
                 slot.FindLastNonDefaultIndex() >= 0 ||
                 slot.InitialIntValues is { Length: > 0 } ||
                 slot.InitialStrValues is { Length: > 0 } ||

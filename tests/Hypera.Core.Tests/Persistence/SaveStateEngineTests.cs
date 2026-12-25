@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
@@ -857,5 +858,80 @@ RETURN
         SaveStateRestoreResult inputRestore = dst.ImportSaveState(hssRegularInput);
         Assert.True(inputRestore.Succeeded, inputRestore.ErrorMessage);
         Assert.False(dst.PendingInputRequest!.IsButtonOnly);
+    }
+
+    private static EngineSaveState WithMadeUpSlots(EngineSaveState state, int count, Func<int, int> slotId, string prefix = "ZZ")
+    {
+        EngineSaveStatePayload p = state.RequirePayload();
+        VariableSlotSaveStateEntry[] made = [.. Enumerable.Range(0, count).Select(i => new VariableSlotSaveStateEntry(
+            slotId(i), prefix + i, VariableValueKind.Int, VariableScopeKind.FunctionStatic, 1, 0, 1, 1, 0, false, false, true, false,
+            VariableSlotStorageEncoding.Unallocated, null, 0, null, null, 0, null))];
+        return new EngineSaveState(state.Metadata, new EngineSaveStatePayload
+        {
+            Variables = p.Variables with { AllocatedSlots = [.. p.Variables.AllocatedSlots, .. made] },
+            Characters = p.Characters, CallStack = p.CallStack, EventStack = p.EventStack, SystemFlow = p.SystemFlow,
+            Console = p.Console, Graphics = p.Graphics, Sprites = p.Sprites, Engine = p.Engine, ObjectOwners = p.ObjectOwners,
+        });
+    }
+
+    [Fact]
+    public void ImportingAStateWithManyRunTimeSlots_TakesTimeInProportionToThem()
+    {
+        TimeSpan Restore(Func<int, int> slotId)
+        {
+            using EmueraEngine engine = CompileAndCreateEngine("@MAIN\nINPUT\n");
+            StepUntilNotRunning(engine);
+            using EngineSaveState state = engine.CaptureSaveState();
+            byte[] crafted = SaveStateCodec.Serialize(WithMadeUpSlots(state, 60_000, slotId));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            SaveStateRestoreResult result = engine.ImportSaveState(crafted);
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            return watch.Elapsed;
+        }
+
+        TimeSpan taken = Restore(_ => 0);
+        TimeSpan distinct = Restore(i => 1_000_000 + i);
+
+        Assert.True(distinct < TimeSpan.FromSeconds(2) + (taken * 5), $"{distinct} against {taken}");
+    }
+
+    [Fact]
+    public void ASavedSlotNumberFarAboveTheGames_IsNotReused()
+    {
+        using EmueraEngine engine = CompileAndCreateEngine(
+            "@MAIN\nINPUT\nSETVAR \"LOCAL@OTHER:0\", 5\nINPUT\n@OTHER\nA = 1\n");
+        StepUntilNotRunning(engine);
+        using EngineSaveState state = engine.CaptureSaveState();
+        for (int i = 0; i < 64; i++)
+        {
+            int asked = (int)Math.Min((long)(i + 1) << 24, (1 << 30) - 1);
+            SaveStateRestoreResult result = engine.ImportSaveState(
+                SaveStateCodec.Serialize(WithMadeUpSlots(state, 1, _ => asked - 1, $"ZZ{i}_")));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+        }
+
+        engine.SubmitInput(new InputResponse(engine.PendingInputRequest!.GenerationId, IntValue: 1));
+        StepUntilNotRunning(engine);
+
+        Assert.NotEmpty(engine.ExportSaveState());
+    }
+
+    [Fact]
+    public void AStateWithABadMusicPath_IsLoadedAndTheFailureReported()
+    {
+        const string erb = "@MAIN\nFLAG:0 = 1\nPLAYBGM \"../x.wav\"\nINPUT\n";
+        using EmueraEngine writer = CompileAndCreateEngine(erb);
+        StepUntilNotRunning(writer);
+        byte[] saved = writer.ExportSaveState();
+
+        var vfs = new CompilerMemoryVfs().AddFile("ERB/MAIN.ERB", erb);
+        CompilationResult compiled = new ErbProjectCompiler(CompilerOptions.Default).CompileProject(vfs, throwOnError: true);
+        using var reader = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default, audio: new CrossPlatformAudioMixer(vfs));
+        reader.ApplyGameData(CreateMinimalGameData(1000, "SaveStateEngineTest", 100));
+
+        SaveStateRestoreResult result = reader.ImportSaveState(saved);
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Contains(reader.TraceLog, d => d.Category == "Audio");
     }
 }

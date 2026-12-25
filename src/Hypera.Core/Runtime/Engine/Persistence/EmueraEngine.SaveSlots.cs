@@ -19,6 +19,7 @@ public sealed partial class EmueraEngine
                 ? EraSaveFormat.GZipBinary
                 : Options.SystemSaveInBinary ? EraSaveFormat.Binary : EraSaveFormat.Text;
             var eraSnap = BuildEraSaveSnapshot(vars, memSnap.SaveText, EraSaveFileType.Normal, fmt);
+            KeepUnlinkedValues(vars.UnlinkedSaveValues, eraSnap);
             string relPath = _writableStorage.GetSaveSlotVirtualPath(slotNo, Options.UseSaveFolder);
             KeepSaveFile(relPath);
             _writableStorage.WriteAllBytes(relPath, EraSaveSerializer.Save(eraSnap, fmt));
@@ -42,6 +43,7 @@ public sealed partial class EmueraEngine
                 }
 
                 ApplyEraSaveSnapshot(vars, loaded, slotNo);
+                vars.UnlinkedSaveValues = UnlinkedValues(loaded);
                 ClearUndoHistory();
                 return true;
             }
@@ -119,11 +121,22 @@ public sealed partial class EmueraEngine
             ? EraSaveFormat.GZipBinary
             : Options.SystemSaveInBinary ? EraSaveFormat.Binary : EraSaveFormat.Text;
         KeepMemoryGlobal();
-        _memoryGlobalSnapshot = BuildEraSaveSnapshot(vars, string.Empty, EraSaveFileType.Global, fmt);
-
-        if (_writableStorage is not null)
+        string? rel = _writableStorage?.GetGlobalSaveVirtualPath(Options.UseSaveFolder);
+        EraSaveSnapshot? replaced = _memoryGlobalSnapshot;
+        if (rel is not null && _writableStorage!.FileExists(rel))
         {
-            string rel = _writableStorage.GetGlobalSaveVirtualPath(Options.UseSaveFolder);
+            TryLoadSaveData(_writableStorage.ReadAllBytes(rel), rel, out replaced);
+        }
+
+        _memoryGlobalSnapshot = BuildEraSaveSnapshot(vars, string.Empty, EraSaveFileType.Global, fmt);
+        if (replaced is not null && !vars.UnlinkedGlobalsDropped)
+        {
+            KeepUnlinkedValues(UnlinkedValues(replaced), _memoryGlobalSnapshot);
+        }
+
+        vars.UnlinkedGlobalsDropped = false;
+        if (_writableStorage is not null && rel is not null)
+        {
             KeepSaveFile(rel);
             _writableStorage.WriteAllBytes(rel, EraSaveSerializer.Save(_memoryGlobalSnapshot, fmt));
             RecordDiagnostic("IO", $"SAVEGLOBAL -> '{rel}'");
@@ -144,6 +157,7 @@ public sealed partial class EmueraEngine
                 }
 
                 ApplyGlobalSnapshot(vars, loaded);
+                vars.UnlinkedGlobalsDropped = false;
                 return true;
             }
         }
@@ -151,10 +165,41 @@ public sealed partial class EmueraEngine
         if (_memoryGlobalSnapshot is not null)
         {
             ApplyGlobalSnapshot(vars, _memoryGlobalSnapshot);
+            vars.UnlinkedGlobalsDropped = false;
             return true;
         }
 
         return false;
+    }
+
+    private Dictionary<string, EraSaveValue> UnlinkedValues(EraSaveSnapshot snap)
+    {
+        var unlinked = new Dictionary<string, EraSaveValue>(StringComparer.Ordinal);
+        foreach ((string name, EraSaveValue val) in snap.Variables)
+        {
+            int end = name.IndexOf('!');
+            if (end < 0)
+            {
+                continue;
+            }
+
+            int start = name.LastIndexOf('@', end) + 1;
+            string id = name[start..end];
+            if (Module.Linked?.Units.Any(u => u.Id == id) != true)
+            {
+                unlinked[name] = val;
+            }
+        }
+
+        return unlinked;
+    }
+
+    private static void KeepUnlinkedValues(IReadOnlyDictionary<string, EraSaveValue> unlinked, EraSaveSnapshot snap)
+    {
+        foreach ((string name, EraSaveValue val) in unlinked)
+        {
+            snap.Variables.TryAdd(name, val);
+        }
     }
 
     private static EraSaveSnapshot BuildEraSaveSnapshot(VariableStore vars, string saveText, EraSaveFileType fileType, EraSaveFormat fmt)
@@ -254,9 +299,15 @@ public sealed partial class EmueraEngine
         vars.LastLoadText = snap.Header.SaveDataText;
     }
 
-    // An update can change a variable. A value of another kind or rank leaves it as the declaration has it.
+    // An update can change a plugin's variable. A value of another kind or rank leaves it as the declaration has it.
+    // A game's variable takes whatever its file holds.
     private static bool FitsSlot(VariableSlotStorage slot, EraSaveValue val)
     {
+        if (slot.SlotId < Plugins.LinkedPlugins.FirstPluginSlot)
+        {
+            return true;
+        }
+
         VariableValueKind kind = val.DataType >= EraSaveDataType.Str ? VariableValueKind.Str
             : val.DataType >= EraSaveDataType.Float ? VariableValueKind.Real
             : VariableValueKind.Int;

@@ -431,6 +431,7 @@
   "diag.runtime.setfont_unregistered": "SETFONT で未登録のフォント '{0}' が指定されました (追加フォント: {1})",
   "diag.runtime.savetext_failed": "SAVETEXT に失敗しました: {0}",
   "diag.runtime.outputlog_failed": "OUTPUTLOG に失敗しました: {0}",
+  "diag.runtime.bgm_restore_failed": "セーブステートの BGM を復元できませんでした: {0}",
   "diag.runtime.plugin_fault": "{0} (プラグイン '{1}' {2}、{3} の {4} 行目)",
   "diag.runtime.fault_at": "{0} ({1} の {2} 行目)",
   "diag.runtime.script_throw": "スクリプトが THROW を実行しました。",

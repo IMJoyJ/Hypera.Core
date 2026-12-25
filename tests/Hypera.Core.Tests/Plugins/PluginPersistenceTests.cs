@@ -246,6 +246,90 @@ public sealed class PluginPersistenceTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void Saves_MadeWhileAPluginIsOff_KeepItsValues_UntilTheGameResetsThem(bool binary)
+    {
+        PluginPackage alice = _kit.Plugin(
+            "alice.save", "@H\nEVER = 20\nKEPT = 6\n", ["GO()=H"], "#DIM GLOBAL SAVEDATA EVER\n#DIM SAVEDATA KEPT\n");
+        const string Script = "@MAIN\nGO\nSAVEGLOBAL\nSAVEDATA 1, \"x\"\n@SAVE\nSAVEGLOBAL\nSAVEDATA 1, \"x\"\n"
+            + "@LOAD\nLOADGLOBAL\nLOADDATA 1\n@RESET\nRESETGLOBAL\nRESETDATA\nSAVEGLOBAL\nSAVEDATA 1, \"x\"\n";
+        var storage = new InMemoryWritableStorage();
+        using (HyperaGameHost with = Stored(Script, Go, binary, storage, alice))
+        {
+            Run(with);
+        }
+
+        void Without(Action<HyperaGameHost> act)
+        {
+            using HyperaGameHost host = Stored(Script, Go, binary, storage);
+            act(host);
+            Assert.Null(host.Engine.FaultException);
+        }
+
+        (long, long) Values()
+        {
+            using HyperaGameHost host = Stored(Script, Go, binary, storage, alice);
+            Assert.True(host.Engine.LoadGlobal());
+            Assert.True(host.Engine.LoadFromSlot(1));
+            return (Int(host, "alice.save!EVER"), Int(host, "alice.save!KEPT"));
+        }
+
+        Without(host =>
+        {
+            Assert.True(host.Engine.LoadFromSlot(1));
+            host.Engine.SaveToSlot(1, "x");
+            host.Engine.SaveGlobal();
+        });
+        Assert.Equal((20, 6), Values());
+
+        Without(host => Start(host, "SAVE"));
+        Assert.Equal((20, 0), Values());
+
+        Without(host => Start(host, "RESET"));
+        Assert.Equal((0, 0), Values());
+    }
+
+    [Theory]
+    [InlineData("RESETGLOBAL\nSAVEGLOBAL\n", 0, 6)]
+    [InlineData("RESETDATA\nSAVEDATA 1, \"x\"\n", 20, 0)]
+    [InlineData("RESETGLOBAL\nLOADGLOBAL\nSAVEGLOBAL\n", 20, 6)]
+    public void Saves_DropAnAbsentPluginsValuesWithTheRest(string reset, long ever, long kept)
+    {
+        PluginPackage alice = _kit.Plugin(
+            "alice.save", "@H\nEVER = 20\nKEPT = 6\n", ["GO()=H"], "#DIM GLOBAL SAVEDATA EVER\n#DIM SAVEDATA KEPT\n");
+        string script = "@MAIN\nGO\nSAVEGLOBAL\nSAVEDATA 1, \"x\"\n@OTHER\nLOADGLOBAL\n@RESET\n" + reset;
+        var storage = new InMemoryWritableStorage();
+        using (HyperaGameHost with = Stored(script, Go, false, storage, alice))
+        {
+            Run(with);
+        }
+
+        using (HyperaGameHost without = Stored(script, Go, false, storage))
+        {
+            Start(without, "OTHER");
+            Assert.True(without.Engine.LoadFromSlot(1));
+            Start(without, "RESET");
+            Assert.Null(without.Engine.FaultException);
+        }
+
+        using HyperaGameHost again = Stored(script, Go, false, storage, alice);
+        Assert.True(again.Engine.LoadGlobal());
+        Assert.True(again.Engine.LoadFromSlot(1));
+        Assert.Equal((ever, kept), (Int(again, "alice.save!EVER"), Int(again, "alice.save!KEPT")));
+    }
+
+    [Fact]
+    public void LoadGlobal_SetsAPluginsVariableThatWasZeroWhenSaved()
+    {
+        PluginPackage alice = _kit.Plugin(
+            "alice.save", "@H\nSAVEGLOBAL\nEVER = 20\nLOADGLOBAL\nPRINTFORML {EVER}\n", ["GO()=H"], "#DIM GLOBAL SAVEDATA EVER\n");
+        using HyperaGameHost host = Game("@MAIN\nGO\n", Go, [alice]);
+
+        Assert.Equal("0\n", Run(host));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Saves_KeepAGamesAndAPluginsVariableOfOneNameApart(bool binary)
     {
         const string Variables = "#DIM SAVEDATA KEPT, 3\n#DIMS SAVEDATA WORD\n#DIM GLOBAL SAVEDATA EVER\n";
