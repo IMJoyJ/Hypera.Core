@@ -573,4 +573,27 @@ public sealed class PluginObjectTests : IDisposable
         Assert.Equal("theirs\nours shared\n", Run(host));
         Assert.True(storage.FileExists("alice.one-txt01.txt") || storage.FileExists("sav/alice.one-txt01.txt"));
     }
+
+    [Fact]
+    public void APluginsDataTable_RoundTripsWithTwoArgumentDtFromXml()
+    {
+        PluginPackage alice = _kit.Plugin(
+            Alice,
+            """
+            @H
+            #DIMS XML_DATA
+            DT_CREATE "t"
+            DT_COLUMN_ADD "t", "label", "string"
+            DT_ROW_ADD "t", "label", "saved"
+            XML_DATA '= DT_TOXML("t")
+            DT_CLEAR "t"
+            DT_ROW_ADD "t", "label", "temp"
+            PRINTFORML {DT_FROMXML("t", XML_DATA)} {DT_ROW_LENGTH("t")} %DT_CELL_GETS("t", 0, "label")%
+            PRINTFORML {DT_FROMXML("t", "<broken")} {DT_ROW_LENGTH("t")} %DT_CELL_GETS("t", 0, "label")%
+            """,
+            ["GO()=H"]);
+        using HyperaGameHost host = Game("@MAIN\nGO\n", "#HPR_INSTR GO()\n", [alice]);
+
+        Assert.Equal("1 1 saved\n0 1 saved\n", Run(host));
+    }
 }
