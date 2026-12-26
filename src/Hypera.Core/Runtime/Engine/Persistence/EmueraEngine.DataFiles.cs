@@ -516,8 +516,7 @@ public sealed partial class EmueraEngine
 
         if (gameBase.Version != 0 &&
             header.ScriptVersion != gameBase.Version &&
-            (header.ScriptVersion > gameBase.Version ||
-             gameBase.AllowVersion < 0 ||
+            (gameBase.AllowVersion < 0 ||
              header.ScriptVersion < gameBase.AllowVersion))
         {
             message = "Game version mismatch.";

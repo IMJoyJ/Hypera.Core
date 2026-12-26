@@ -331,7 +331,9 @@ public sealed partial class EmueraEngine
 
     private void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed)
     {
-        vars.ResetSavedGlobalVariables();
+        vars.DataTables.ResetGlobal();
+        vars.Xmls.ResetGlobal();
+        vars.Maps.ResetGlobal();
 
         foreach ((string name, EraSaveValue val) in snap.Variables)
         {

@@ -296,23 +296,6 @@ public sealed partial class VariableStore
         Maps.ResetGlobalAndStatic();
     }
 
-    internal void ResetSavedGlobalVariables()
-    {
-        foreach (VariableSlotStorage slot in EnumerateMaterializedSlots())
-        {
-            if (!IsSavedGlobal(slot) || slot.IsConst || slot.IsCharaData)
-            {
-                continue;
-            }
-
-            slot.ResetToInitialValues();
-        }
-
-        DataTables.ResetGlobal();
-        Xmls.ResetGlobal();
-        Maps.ResetGlobal();
-    }
-
     public long GetPalamLv(long value, long maxLv)
     {
         if (PalamLvSlotId < 0 || maxLv <= 0)

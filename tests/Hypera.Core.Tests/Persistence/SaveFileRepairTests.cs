@@ -46,7 +46,7 @@ public sealed class SaveFileRepairTests
             host.Engine.ConfigureWritableStorage(new InMemoryWritableStorage());
         }
 
-        Assert.Equal("1 0 [] 0 0\n", Run(host));
+        Assert.Equal("1 3 [x] 4 7\n", Run(host));
     }
 
     [Theory]
