@@ -577,4 +577,96 @@ public sealed class ExpressionsAndStrFormTests
             CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = GSETPEN(1, 0, 1, 2)", options: strictOpts));
         Assert.Contains(exTooMany.Diagnostics, d => d.Code == "ERA1444");
     }
+
+    [Fact]
+    public void FindChara_AndFindLastChara_UseCharacterElementSubscript_InCompiledStatementAndDynamicStrForm()
+    {
+        var vfs = new CompilerMemoryVfs()
+            .AddFile("CSV/Chara0.csv", "番号,10\n名前,Zero\n")
+            .AddFile("CSV/Chara1.csv", "番号,20\n名前,One\n")
+            .AddFile("CSV/Chara2.csv", "番号,30\n名前,Two\n")
+            .AddFile("CSV/Chara3.csv", "番号,40\n名前,Three\n")
+            .AddFile("ERB/MAIN.ERB", """
+                @MAIN
+                ADDCHARA 10
+                ADDCHARA 20
+                ADDCHARA 30
+                ADDCHARA 40
+                TARGET = 2
+
+                ; Decoy values at element 0 (explicit chara subscript) and element 2 (implicit TARGET)
+                CFLAG:2:0 = 77
+                CFLAG:0:2 = 77
+                CSTR:2:0 '= "hero"
+                CSTR:0:2 '= "hero"
+
+                ; Real target values at element 10 (int) and element 5 (str)
+                CFLAG:1:10 = 77
+                CFLAG:2:10 = 55
+                CFLAG:3:10 = 77
+                CSTR:1:5 '= "hero"
+                CSTR:2:5 '= "mage"
+                CSTR:3:5 '= "hero"
+
+                ; Compiled expressions: 1D int and str with implicit TARGET and explicit chara subscript
+                A:0 = FINDCHARA(CFLAG:10, 77)
+                A:1 = FINDLASTCHARA(CFLAG:10, 77)
+                A:2 = FINDCHARA(CFLAG:0:10, 77)
+                A:3 = FINDLASTCHARA(CFLAG:0:10, 77)
+                A:4 = FINDCHARA(CSTR:5, "hero")
+                A:5 = FINDLASTCHARA(CSTR:5, "hero")
+                A:6 = FINDCHARA(CSTR:0:5, "hero")
+                A:7 = FINDLASTCHARA(CSTR:0:5, "hero")
+                A:8 = FINDCHARA(CFLAG:10, 77, 2)
+                A:9 = FINDLASTCHARA(CFLAG:10, 77, 0, 3)
+
+                ; 0D character variables with explicit subscript still ignore subscript (ArrayRank == 0)
+                A:10 = FINDCHARA(NO:0, 40)
+                A:11 = FINDLASTCHARA(NAME:0, "Two")
+
+                ; Statement-form FINDCHARA / FINDLASTCHARA
+                FINDCHARA CFLAG:10, 77
+                A:12 = RESULT
+                FINDLASTCHARA CFLAG:10, 77
+                A:13 = RESULT
+                FINDCHARA CFLAG:0:10, 77
+                A:14 = RESULT
+                FINDCHARA CSTR:5, "hero"
+                A:15 = RESULT
+                FINDLASTCHARA CSTR:5, "hero"
+                A:16 = RESULT
+
+                ; Dynamic STRFORM evaluation
+                STR:0 '= STRFORM("{FINDCHARA(CFLAG:10, 77)}|{FINDLASTCHARA(CFLAG:10, 77)}|{FINDCHARA(CFLAG:0:10, 77)}|{FINDLASTCHARA(CFLAG:0:10, 77)}")
+                STR:1 '= STRFORM("{FINDCHARA(CSTR:5, \"hero\")}|{FINDLASTCHARA(CSTR:5, \"hero\")}|{FINDCHARA(CSTR:0:5, \"hero\")}|{FINDLASTCHARA(CSTR:0:5, \"hero\")}")
+                STR:2 '= STRFORM("{FINDCHARA(NO:0, 40)}|{FINDLASTCHARA(NAME:0, \"Two\")}")
+                """);
+
+        var options = CompilerOptions.Default with { SystemNoTarget = false };
+        GameData gd = CsvGameDataLoader.Default.Load(vfs, options);
+        CompilerExternalContext ext = CompilerExternalContext.FromGameData(gd, options.IgnoreCase);
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRunVfs(vfs, options: options, external: ext, gameData: gd);
+
+        Assert.Equal(1L, run.GetInt("A", 0));
+        Assert.Equal(3L, run.GetInt("A", 1));
+        Assert.Equal(1L, run.GetInt("A", 2));
+        Assert.Equal(3L, run.GetInt("A", 3));
+        Assert.Equal(1L, run.GetInt("A", 4));
+        Assert.Equal(3L, run.GetInt("A", 5));
+        Assert.Equal(1L, run.GetInt("A", 6));
+        Assert.Equal(3L, run.GetInt("A", 7));
+        Assert.Equal(3L, run.GetInt("A", 8));
+        Assert.Equal(1L, run.GetInt("A", 9));
+        Assert.Equal(3L, run.GetInt("A", 10));
+        Assert.Equal(2L, run.GetInt("A", 11));
+        Assert.Equal(1L, run.GetInt("A", 12));
+        Assert.Equal(3L, run.GetInt("A", 13));
+        Assert.Equal(1L, run.GetInt("A", 14));
+        Assert.Equal(1L, run.GetInt("A", 15));
+        Assert.Equal(3L, run.GetInt("A", 16));
+        Assert.Equal("1|3|1|3", run.GetStr("STR", 0));
+        Assert.Equal("1|3|1|3", run.GetStr("STR", 1));
+        Assert.Equal("3|2", run.GetStr("STR", 2));
+    }
 }
