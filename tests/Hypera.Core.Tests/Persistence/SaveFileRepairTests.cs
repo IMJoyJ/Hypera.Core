@@ -153,17 +153,17 @@ public sealed class SaveFileRepairTests
     }
 
     [Fact]
-    public void PluginCheck_NamesTheSaveDataThatATextSaveCannotHold()
+    public void PluginCheck_AllowsMultidimensionalSaveDataInTextSaves()
     {
         using var dir = new PluginTestDirectory();
         string root = PluginTestDirectory.Plugin(dir.Root, "p", PluginTestDirectory.Manifest("a.deep", "1.0.0", instructions: ""), "@H\n");
         File.WriteAllText(
             Path.Combine(root, "ERB", "main.ERH"),
-            "#DIM SAVEDATA CUBE, 2, 2, 2\n#DIMS SAVEDATA GRID, 2, 2\n#DIM SAVEDATA FLAT, 2, 2\n#DIM WORK, 2, 2, 2\n");
+            "#DIM SAVEDATA CUBE, 2, 2, 2\n#DIMS SAVEDATA GRID, 2, 2\n#DIMS SAVEDATA STR_CUBE, 2, 2, 2\n#DIM SAVEDATA FLAT, 2, 2\n#DIM WORK, 2, 2, 2\n");
 
         PluginLoadResult checkedPlugin = PluginPackage.Check(root);
 
         Assert.NotNull(checkedPlugin.Package);
-        Assert.Equal(["CUBE", "GRID"], checkedPlugin.Problems.Where(p => p.Code == "HPX1160").Select(p => p.Arguments[0]).Order());
+        Assert.DoesNotContain(checkedPlugin.Problems, p => p.Code == "HPX1160");
     }
 }

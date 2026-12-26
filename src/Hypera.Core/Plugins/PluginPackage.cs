@@ -182,26 +182,7 @@ public sealed class PluginPackage
     /// Opens a plugin as <see cref="Open(string)"/> does and, for a folder, also gives the compiler's information
     /// messages, such as the names that are looked up in the game. For tools that check a plugin for its author.
     /// </summary>
-    public static PluginLoadResult Check(string path)
-    {
-        PluginLoadResult result = Open(path, keepInformation: true);
-        if (result.Package is not { } package)
-        {
-            return result;
-        }
-
-        // The text form of a save has no place for these.
-        IEnumerable<Diagnostic> notKept = package.Module.StaticVariables
-            .Where(static v => v.IsSavedata && !BuiltinVariableCatalog.CaseInsensitive.ContainsKey(v.Name)
-                && (v.ValueKind == VariableValueKind.Str && v.Dimensions.Length >= 2
-                    || v.ValueKind == VariableValueKind.Int && v.Dimensions.Length >= 3))
-            .Select(v => PluginProblems.Warning(
-                "HPX1160",
-                result.Location,
-                "A text save does not keep '{0}': 3-D numbers and 2-D or 3-D strings are kept only by binary saves.",
-                v.Name));
-        return result with { Problems = PluginProblems.Limit([.. result.Problems, .. notKept], result.Location) };
-    }
+    public static PluginLoadResult Check(string path) => Open(path, keepInformation: true);
 
     private static PluginLoadResult Open(string path, bool keepInformation)
     {

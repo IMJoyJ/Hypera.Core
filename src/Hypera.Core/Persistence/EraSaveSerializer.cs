@@ -104,7 +104,15 @@ public static partial class EraSaveSerializer
         if (format == EraSaveFormat.Text)
         {
             string text = (encodingDetector ?? EncodingDetector.Default).Decode(data, out _);
-            return PeekTextHeader(text);
+            using var sr = new StringReader(text);
+            long code = ReadLineLong(sr);
+            long version = ReadLineLong(sr);
+            string saveText = UnescapeTextLine(sr.ReadLine() ?? string.Empty);
+            string? fourthLine = sr.ReadLine();
+            EraSaveFileType fileType = fourthLine is not null && IsEmueraStartMarker(fourthLine)
+                ? EraSaveFileType.Global
+                : EraSaveFileType.Normal;
+            return new EraSaveHeader(code, version, saveText, fileType, CurrentBinaryVersion, EraSaveFormat.Text);
         }
 
         using var ms = new MemoryStream(data.ToArray(), writable: false);
