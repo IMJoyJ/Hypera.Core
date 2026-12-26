@@ -937,9 +937,9 @@ public static class ConsoleButtonNavigator
         List<ConsoleFocusableTarget> targets)
     {
         IReadOnlyList<ConsoleLine> physicalLines = buffer.PhysicalLines;
-        ConsoleLine? pendingLine = buffer.GetOrBuildPendingLine();
+        IReadOnlyList<ConsoleLine> pendingLines = buffer.GetOrBuildPendingLines();
         int physicalCount = physicalLines.Count;
-        int totalCount = physicalCount + (pendingLine is not null ? 1 : 0);
+        int totalCount = physicalCount + pendingLines.Count;
         if (totalCount == 0)
         {
             return;
@@ -948,7 +948,7 @@ public static class ConsoleButtonNavigator
         long[] prefix = new long[totalCount + 1];
         for (int i = 0; i < totalCount; i++)
         {
-            ConsoleLine line = i < physicalCount ? physicalLines[i] : pendingLine!;
+            ConsoleLine line = i < physicalCount ? physicalLines[i] : pendingLines[i - physicalCount];
             prefix[i + 1] = prefix[i] + Math.Max(1, line.LineHeight);
         }
 
@@ -963,7 +963,7 @@ public static class ConsoleButtonNavigator
 
         for (int i = 0; i < totalCount; i++)
         {
-            ConsoleLine line = i < physicalCount ? physicalLines[i] : pendingLine!;
+            ConsoleLine line = i < physicalCount ? physicalLines[i] : pendingLines[i - physicalCount];
             if (!MayContainActiveButton(line, activeGen))
             {
                 continue;

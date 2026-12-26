@@ -270,21 +270,21 @@ public sealed partial class VirtualConsoleBuffer
             : outline;
     }
 
-    internal ConsoleLine? GetOrBuildPendingLine()
+    internal IReadOnlyList<ConsoleLine> GetOrBuildPendingLines()
     {
         if (!HasPendingLine)
         {
-            return null;
+            return [];
         }
 
         HtmlParseStyle style = BuildCurrentParseStyle();
-        if (_cachedPendingLine is not null &&
+        if (_cachedPendingLines is not null &&
             _cachedPendingVersion == _pendingVersion &&
             _cachedPendingGeneration == _buttonGeneration &&
             _cachedPendingViewport == Viewport &&
             style.Equals(_cachedPendingStyle))
         {
-            return _cachedPendingLine;
+            return _cachedPendingLines;
         }
 
         string pendingHtml;
@@ -312,19 +312,19 @@ public sealed partial class VirtualConsoleBuffer
             noWrapOverride: false,
             structuralDepth: 0);
 
-        _cachedPendingLine = parsedPending.Count > 0 ? parsedPending[^1] : null;
+        _cachedPendingLines = parsedPending;
         _cachedPendingVersion = _pendingVersion;
         _cachedPendingGeneration = _buttonGeneration;
         _cachedPendingViewport = Viewport;
         _cachedPendingStyle = style;
-        return _cachedPendingLine;
+        return _cachedPendingLines;
     }
 
     private void InvalidatePendingCache()
     {
         _pendingVersion++;
         _visualMutationVersion++;
-        _cachedPendingLine = null;
+        _cachedPendingLines = null;
     }
 
     private ConsoleLine CreateBlankPaddingLine()
