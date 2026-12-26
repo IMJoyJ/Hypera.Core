@@ -244,4 +244,156 @@ public sealed class PreprocessorAndLexerTests
 
         Assert.Equal(777L, run.GetInt("A", 0));
     }
+
+    [Fact]
+    public void Preprocessor_ErhFiles_EvaluateSkipStart_IfDebug_AndCrossFileIfMacros()
+    {
+        string erh1 = """
+            [SKIPSTART]
+            Block comment text without leading hash or semicolon
+            THIS_IS_INVALID_ERH_SYNTAX @#$%
+            [IF SHOULD_BE_IGNORED_INSIDE_SKIP]
+            [SKIPEND]
+            #DEFINE FEATURE_ALPHA
+            """;
+
+        string erh2 = """
+            [IF FEATURE_ALPHA]
+                #DIM CONST VAL_FROM_IF = 10
+            [ELSE]
+                #DIM CONST VAL_FROM_IF = 99
+            [ENDIF]
+            [IF MISSING_MACRO]
+                #DIM CONST VAL_FROM_ELSEIF = 99
+            [ELSEIF FEATURE_ALPHA]
+                #DIM CONST VAL_FROM_ELSEIF = 20
+            [ELSE]
+                #DIM CONST VAL_FROM_ELSEIF = 88
+            [ENDIF]
+            [IF_DEBUG]
+                #DIM CONST VAL_DEBUG = 1
+            [ELSE]
+                #DIM CONST VAL_DEBUG = 2
+            [ENDIF]
+            [IF_NDEBUG]
+                #DIM CONST VAL_NDEBUG = 30
+            [ELSE]
+                #DIM CONST VAL_NDEBUG = 40
+            [ENDIF]
+            """;
+
+        string erb = """
+            @MAIN
+            A:0 = VAL_FROM_IF
+            A:1 = VAL_FROM_ELSEIF
+            A:2 = VAL_DEBUG
+            A:3 = VAL_NDEBUG
+            """;
+
+        var vfs = new CompilerMemoryVfs()
+            .AddFile("ERH/01_FIRST.ERH", erh1)
+            .AddFile("ERH/02_SECOND.ERH", erh2)
+            .AddFile("ERB/MAIN.ERB", erb);
+
+        ExecutedRun releaseRun = CompilerTestHarness.CompileAndRunVfs(
+            vfs,
+            external: new CompilerExternalContext { IsDebugMode = false });
+
+        Assert.Equal(10L, releaseRun.GetInt("A", 0));
+        Assert.Equal(20L, releaseRun.GetInt("A", 1));
+        Assert.Equal(2L, releaseRun.GetInt("A", 2));
+        Assert.Equal(30L, releaseRun.GetInt("A", 3));
+
+        ExecutedRun debugRun = CompilerTestHarness.CompileAndRunVfs(
+            vfs,
+            external: new CompilerExternalContext { IsDebugMode = true });
+
+        Assert.Equal(10L, debugRun.GetInt("A", 0));
+        Assert.Equal(20L, debugRun.GetInt("A", 1));
+        Assert.Equal(1L, debugRun.GetInt("A", 2));
+        Assert.Equal(40L, debugRun.GetInt("A", 3));
+    }
+
+    [Fact]
+    public void Preprocessor_ErhFiles_PreserveRenameTokens_AndDoNotTreatDoubleBracketsAsDirectives()
+    {
+        var renameDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["DECL_MACRO"] = "#DIM CONST RENAMED_CONST = 123",
+        };
+
+        string mappedErh = """
+            [[DECL_MACRO]]
+            """;
+        string erb = """
+            @MAIN
+            A:0 = RENAMED_CONST
+            """;
+
+        // ERH files always apply _Rename.csv even when UseRenameFile is false
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(
+            erb,
+            erhSource: mappedErh,
+            options: CompilerOptions.Default with { UseRenameFile = false },
+            external: new CompilerExternalContext { RenameDictionary = renameDict });
+
+        Assert.Equal(123L, run.GetInt("A", 0));
+
+        // An unmapped [[TOKEN]] at column 1 must NOT be parsed as a preprocessor directive (no ERA1006/ERA1014);
+        // instead it passes through to ErhCompiler and fails with ERA1501.
+        string unmappedErh = """
+            [[UNKNOWN_RENAME_TOKEN]]
+            """;
+
+        var ex = Assert.Throws<EmueraCompileException>(() =>
+            CompilerTestHarness.CompileSingleErb("@MAIN\n", erhSource: unmappedErh));
+        Assert.Contains(ex.Diagnostics, d => d.Code == "ERA1501");
+        Assert.DoesNotContain(ex.Diagnostics, d => d.Code is "ERA1006" or "ERA1014");
+    }
+
+    [Fact]
+    public void Preprocessor_ErhFiles_UnclosedSkipStartOrIf_ReportsErrorAndResetsPerFile()
+    {
+        string unclosedSkipErh = """
+            [SKIPSTART]
+            #DIM CONST SKIPPED_CONST = 1
+            """;
+
+        string validNextErh = """
+            #DIM CONST NEXT_HEADER_CONST = 42
+            """;
+
+        string erb = """
+            @MAIN
+            A:0 = NEXT_HEADER_CONST
+            """;
+
+        var skipVfs = new CompilerMemoryVfs()
+            .AddFile("ERH/01_UNCLOSED_SKIP.ERH", unclosedSkipErh)
+            .AddFile("ERH/02_VALID.ERH", validNextErh)
+            .AddFile("ERB/MAIN.ERB", erb);
+
+        var compiler = new ErbProjectCompiler();
+        CompilationResult skipResult = compiler.CompileProject(skipVfs, throwOnError: false);
+
+        Assert.Contains(skipResult.Diagnostics, d => d.Code == "ERA1015" && d.Severity == DiagnosticSeverity.Error);
+        // Subsequent .ERH file must not be swallowed by the unclosed [SKIPSTART] in the first file.
+        Assert.True(skipResult.Symbols.TryResolveVariable("NEXT_HEADER_CONST", null, null, out _));
+
+        string unclosedIfErh = """
+            [IF MISSING_MACRO]
+            #DIM CONST HIDDEN_CONST = 1
+            """;
+
+        var ifVfs = new CompilerMemoryVfs()
+            .AddFile("ERH/01_UNCLOSED_IF.ERH", unclosedIfErh)
+            .AddFile("ERH/02_VALID.ERH", validNextErh)
+            .AddFile("ERB/MAIN.ERB", erb);
+
+        CompilationResult ifResult = compiler.CompileProject(ifVfs, throwOnError: false);
+
+        Assert.Contains(ifResult.Diagnostics, d => d.Code == "ERA1015" && d.Severity == DiagnosticSeverity.Error);
+        // Subsequent .ERH file must not remain disabled by the unclosed [IF] in the first file.
+        Assert.True(ifResult.Symbols.TryResolveVariable("NEXT_HEADER_CONST", null, null, out _));
+    }
 }

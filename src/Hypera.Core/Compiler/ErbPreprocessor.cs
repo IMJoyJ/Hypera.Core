@@ -126,7 +126,7 @@ public sealed partial class ErbPreprocessor
 
             // Preprocessor directive: [SKIPSTART], [SKIPEND], [IF ...], [ELSEIF ...], [ELSE], [ENDIF], [IF_DEBUG], [IF_NDEBUG]
             // Note: [[...]] is a rename token, NOT a preprocessor directive.
-            if (!isErhFile && working[pos] == '[' && (pos + 1 >= working.Length || working[pos + 1] != '['))
+            if (working[pos] == '[' && (pos + 1 >= working.Length || working[pos + 1] != '['))
             {
                 ProcessDirectiveLine(fileId, virtualPath, lineNo, working, pos, rawPhysical, ppState, diagnostics);
                 continue;

@@ -168,7 +168,6 @@ public sealed partial class ErbProjectCompiler
         // Phase 1: Discover & Compile .ERH Headers
         // ---------------------------------------------------------------------
         List<string> erhPaths = DiscoverErhFiles(vfs, preprocessor, seenFiles);
-        var erhPreprocessed = new List<ImmutableArray<PreprocessedLine>>(erhPaths.Count);
         foreach (string erhPath in erhPaths)
         {
             int fileId = moduleBuilder.SourceMap.GetOrAddFile(erhPath);
@@ -180,11 +179,6 @@ public sealed partial class ErbProjectCompiler
                 diagnostics,
                 symbols.IsMacroDefined,
                 isErhFile: true);
-            erhPreprocessed.Add(lines);
-        }
-
-        foreach (ImmutableArray<PreprocessedLine> lines in erhPreprocessed)
-        {
             erhCompiler.ProcessHeaderLines(lines, diagnostics);
         }
 
