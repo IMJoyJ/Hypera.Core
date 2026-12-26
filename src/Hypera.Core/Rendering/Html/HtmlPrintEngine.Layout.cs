@@ -66,6 +66,7 @@ public static partial class HtmlPrintEngine
 
         int baseClearButtonDepth = clearButtonStack.Count;
         TextAlignment alignment = baseStyle.Alignment;
+        TextAlignment lineAlignment = baseStyle.Alignment;
         bool noWrap = noWrapOverride;
         bool lineHadNoWrap = noWrapOverride;
 
@@ -90,12 +91,12 @@ public static partial class HtmlPrintEngine
             }
 
             float contentW = MathF.Max(lineMaxRight, cursorX);
-            List<ConsoleRenderPart> finalParts = ApplyAlignment(currentParts, alignment, maxWidth, contentW);
+            List<ConsoleRenderPart> finalParts = ApplyAlignment(currentParts, lineAlignment, maxWidth, contentW);
 
             lines.Add(new ConsoleLine(
                 LogicalLineId: logicalLineId,
                 IsLogicalLine: firstPhysicalLine,
-                Alignment: alignment,
+                Alignment: lineAlignment,
                 NoWrap: noWrap || lineHadNoWrap,
                 RawHtml: firstPhysicalLine ? html : string.Empty,
                 PlainText: currentPlain.ToString(),
@@ -108,6 +109,7 @@ public static partial class HtmlPrintEngine
             currentPlain.Clear();
             cursorX = 0f;
             lineMaxRight = 0f;
+            lineAlignment = alignment;
             lineHadNoWrap = noWrap;
         }
 
@@ -156,14 +158,36 @@ public static partial class HtmlPrintEngine
                 switch (lower)
                 {
                     case "p":
-                        if (!isClosing && attrs.TryGetValue("align", out string? alignVal))
+                        if (isClosing)
                         {
-                            alignment = alignVal.ToLowerInvariant() switch
+                            alignment = baseStyle.Alignment;
+                        }
+                        else if (isSelfClosing)
+                        {
+                            if (currentParts.Count > 0)
                             {
-                                "center" => TextAlignment.Center,
-                                "right" => TextAlignment.Right,
-                                _ => TextAlignment.Left,
-                            };
+                                FlushCurrentLine();
+                            }
+
+                            alignment = baseStyle.Alignment;
+                            lineAlignment = alignment;
+                        }
+                        else
+                        {
+                            if (currentParts.Count > 0)
+                            {
+                                FlushCurrentLine();
+                            }
+
+                            alignment = attrs.TryGetValue("align", out string? alignVal)
+                                ? alignVal.ToLowerInvariant() switch
+                                {
+                                    "center" => TextAlignment.Center,
+                                    "right" => TextAlignment.Right,
+                                    _ => TextAlignment.Left,
+                                }
+                                : baseStyle.Alignment;
+                            lineAlignment = alignment;
                         }
 
                         break;

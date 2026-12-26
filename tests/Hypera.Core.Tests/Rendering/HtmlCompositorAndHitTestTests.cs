@@ -343,6 +343,106 @@ public sealed class HtmlCompositorAndHitTestTests
     }
 
     [Fact]
+    public void HtmlPrint_ParagraphAlignment_ResetsOnClosingBareAndSelfClosingPTags()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        var style = new HtmlParseStyle("Arial", FontSize: 16, LineHeight: 18, ForeColorRgba: 0xFFFFFFFFu, FocusColorRgba: 0xFFFF00FFu);
+
+        // 1. Closing </p> followed by <br> resets alignment without emitting an extra blank line
+        IReadOnlyList<ConsoleLine> closedThenBr = HtmlPrintEngine.ParseToLines(
+            "<p align='center'>Header</p><br>Body",
+            logicalLineId: 1,
+            maxWidth: 400,
+            buttonGeneration: 1,
+            style,
+            measurer);
+        Assert.Equal(2, closedThenBr.Count);
+        Assert.Equal("Header", closedThenBr[0].PlainText);
+        Assert.Equal(TextAlignment.Center, closedThenBr[0].Alignment);
+        Assert.True(closedThenBr[0].Parts[0].X > 100f);
+        Assert.Equal("Body", closedThenBr[1].PlainText);
+        Assert.Equal(TextAlignment.Left, closedThenBr[1].Alignment);
+        Assert.Equal(0f, closedThenBr[1].Parts[0].X, precision: 3);
+
+        // 2. Closing </p> followed by bare <p> starts a new line and restores base alignment
+        IReadOnlyList<ConsoleLine> closedThenBareP = HtmlPrintEngine.ParseToLines(
+            "<p align='center'>Header</p><p>Body</p>",
+            logicalLineId: 2,
+            maxWidth: 400,
+            buttonGeneration: 1,
+            style,
+            measurer);
+        Assert.Equal(2, closedThenBareP.Count);
+        Assert.Equal("Header", closedThenBareP[0].PlainText);
+        Assert.Equal(TextAlignment.Center, closedThenBareP[0].Alignment);
+        Assert.True(closedThenBareP[0].Parts[0].X > 100f);
+        Assert.Equal("Body", closedThenBareP[1].PlainText);
+        Assert.Equal(TextAlignment.Left, closedThenBareP[1].Alignment);
+        Assert.Equal(0f, closedThenBareP[1].Parts[0].X, precision: 3);
+
+        // 3. Multi-line <p> block keeps alignment across internal <br> and resets after </p>
+        IReadOnlyList<ConsoleLine> multiLineP = HtmlPrintEngine.ParseToLines(
+            "<p align='right'>Line1<br>Line2</p><br>Body",
+            logicalLineId: 3,
+            maxWidth: 400,
+            buttonGeneration: 1,
+            style,
+            measurer);
+        Assert.Equal(3, multiLineP.Count);
+        Assert.Equal("Line1", multiLineP[0].PlainText);
+        Assert.Equal(TextAlignment.Right, multiLineP[0].Alignment);
+        Assert.True(multiLineP[0].Parts[0].X > 200f);
+        Assert.Equal("Line2", multiLineP[1].PlainText);
+        Assert.Equal(TextAlignment.Right, multiLineP[1].Alignment);
+        Assert.True(multiLineP[1].Parts[0].X > 200f);
+        Assert.Equal("Body", multiLineP[2].PlainText);
+        Assert.Equal(TextAlignment.Left, multiLineP[2].Alignment);
+        Assert.Equal(0f, multiLineP[2].Parts[0].X, precision: 3);
+
+        // 4. Non-left baseStyle.Alignment is restored by </p> and bare <p>
+        var rightBaseStyle = style with { Alignment = TextAlignment.Right };
+        IReadOnlyList<ConsoleLine> rightBase = HtmlPrintEngine.ParseToLines(
+            "<p align='center'>Header</p><p>Body</p><br><p align='left'>Left</p><br>DefaultRight",
+            logicalLineId: 4,
+            maxWidth: 400,
+            buttonGeneration: 1,
+            rightBaseStyle,
+            measurer);
+        Assert.Equal(4, rightBase.Count);
+        Assert.Equal("Header", rightBase[0].PlainText);
+        Assert.Equal(TextAlignment.Center, rightBase[0].Alignment);
+        Assert.Equal("Body", rightBase[1].PlainText);
+        Assert.Equal(TextAlignment.Right, rightBase[1].Alignment);
+        Assert.True(rightBase[1].Parts[0].X > 200f);
+        Assert.Equal("Left", rightBase[2].PlainText);
+        Assert.Equal(TextAlignment.Left, rightBase[2].Alignment);
+        Assert.Equal(0f, rightBase[2].Parts[0].X, precision: 3);
+        Assert.Equal("DefaultRight", rightBase[3].PlainText);
+        Assert.Equal(TextAlignment.Right, rightBase[3].Alignment);
+        Assert.True(rightBase[3].Parts[0].X > 200f);
+
+        // 5. Self-closing <p/> and <p align='center'/> do not leak alignment
+        IReadOnlyList<ConsoleLine> selfClosing = HtmlPrintEngine.ParseToLines(
+            "<p align='center'/>First<br><p align='center'>Centered</p><p/>Reset",
+            logicalLineId: 5,
+            maxWidth: 400,
+            buttonGeneration: 1,
+            style,
+            measurer);
+        Assert.Equal(3, selfClosing.Count);
+        Assert.Equal("First", selfClosing[0].PlainText);
+        Assert.Equal(TextAlignment.Left, selfClosing[0].Alignment);
+        Assert.Equal(0f, selfClosing[0].Parts[0].X, precision: 3);
+        Assert.Equal("Centered", selfClosing[1].PlainText);
+        Assert.Equal(TextAlignment.Center, selfClosing[1].Alignment);
+        Assert.True(selfClosing[1].Parts[0].X > 100f);
+        Assert.Equal("Reset", selfClosing[2].PlainText);
+        Assert.Equal(TextAlignment.Left, selfClosing[2].Alignment);
+        Assert.Equal(0f, selfClosing[2].Parts[0].X, precision: 3);
+    }
+
+    [Fact]
     public void CompositorAndHitTester_DepthZeroPaintersOrder_RoomBackgroundBehindLaterBars_AndNegativeYposOverlayOnTop()
     {
         using var fonts = new FontRegistry();
