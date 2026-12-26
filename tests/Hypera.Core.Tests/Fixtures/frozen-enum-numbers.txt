@@ -818,6 +818,7 @@ PrintModifierFlags, HtmlNoNewLine, 1024
 PrintModifierFlags, HtmlIslandDepthReg, 2048
 PrintModifierFlags, ConstString, 4096
 PrintModifierFlags, FromStrForm, 8192
+PrintModifierFlags, RightAlignColumn, 16384
 CmpPredicate, Eq, 0
 CmpPredicate, Ne, 1
 CmpPredicate, Lt, 2

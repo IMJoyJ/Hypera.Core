@@ -124,7 +124,20 @@ internal static partial class VmBuiltinExecutor
             {
                 string label = (strRegs[insn.A] ?? string.Empty).Replace("\n", string.Empty, StringComparison.Ordinal);
                 bool isStrButton = (insn.Aux & 0x8000) != 0;
-                if (isStrButton)
+                bool rightAlign = (styleFlags & PrintModifierFlags.RightAlignColumn) != 0;
+                bool leftAlign = (styleFlags & PrintModifierFlags.LeftAlignColumn) != 0;
+                if (rightAlign || leftAlign)
+                {
+                    if (isStrButton)
+                    {
+                        engine.PrintButtonColumn(label, isInt: false, intVal: 0L, strVal: strRegs[insn.B] ?? string.Empty, rightAlign: rightAlign);
+                    }
+                    else
+                    {
+                        engine.PrintButtonColumn(label, isInt: true, intVal: intRegs[insn.B], strVal: null, rightAlign: rightAlign);
+                    }
+                }
+                else if (isStrButton)
                 {
                     engine.PrintButtonSpan(label, isInt: false, intVal: 0L, strVal: strRegs[insn.B] ?? string.Empty);
                 }
