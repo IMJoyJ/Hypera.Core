@@ -426,7 +426,7 @@ public sealed partial class CsvGameDataLoader
         string? line;
         while ((line = reader.ReadLine()) is not null)
         {
-            string cleaned = StripInlineComment(line).Trim();
+            string cleaned = StripLeadingComment(line);
             if (cleaned.Length == 0)
             {
                 continue;
@@ -444,7 +444,7 @@ public sealed partial class CsvGameDataLoader
         while ((line = reader.ReadLine()) is not null)
         {
             lineNo++;
-            string cleaned = StripInlineComment(line).Trim();
+            string cleaned = StripLeadingComment(line);
             if (cleaned.Length == 0)
             {
                 continue;
@@ -454,10 +454,10 @@ public sealed partial class CsvGameDataLoader
         }
     }
 
-    private static string StripInlineComment(string line)
+    private static string StripLeadingComment(string line)
     {
-        int semi = line.IndexOf(';');
-        return semi >= 0 ? line[..semi] : line;
+        string trimmed = line.Trim();
+        return trimmed.StartsWith(';') ? string.Empty : trimmed;
     }
 
     private static bool TryParseLong(string text, out long value) =>

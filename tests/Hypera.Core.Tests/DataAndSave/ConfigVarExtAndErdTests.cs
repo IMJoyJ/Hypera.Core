@@ -143,7 +143,8 @@ public sealed class ConfigVarExtAndErdTests
         string csv = """
             ; Standard EM+EE VarExt*.csv format (all 9 row headers)
             SAVE_MAPS, SaveMapA, SaveMapB,
-            GLOBAL_MAPS, GlobalMapA ; trailing comment
+            ; Full-line comment before GLOBAL_MAPS
+            GLOBAL_MAPS, GlobalMapA
             STATIC_MAPS, StaticMapA, StaticMapB
             SAVE_XMLS, 10, SaveXmlA
             GLOBAL_XMLS, GlobalXmlA
