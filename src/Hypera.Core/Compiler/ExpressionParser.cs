@@ -424,6 +424,53 @@ public sealed partial class ExpressionParser
         return varExpr;
     }
 
+    public VariableAccessExpr? ParseSortCharaKey(
+        TokenStream stream,
+        UserFunctionSymbol? activeFunction,
+        string? filePath,
+        DiagnosticBag diagnostics,
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+    {
+        int errorsBefore = diagnostics.ErrorCount;
+        var ctx = new ParseContext(
+            stream,
+            activeFunction,
+            filePath,
+            diagnostics,
+            StopAtComma: true,
+            StopAtAssign: true,
+            AllowToKeyword: false,
+            StopAtPxSuffix: false,
+            InSubscript: false,
+            SubscriptVar: null,
+            SubscriptDimension: 0,
+            onUserFunctionReferenced,
+            ExpectedValueKind: null,
+            MissingFunctionHandler,
+            IsSortCharaKey: true);
+        ExprNode expr = Nesting.IsOutermost ? ParseWholeExpression(ref ctx) : ParseTernary(ref ctx);
+        VariableAccessExpr? varExpr = expr switch
+        {
+            VariableAccessExpr va => va,
+            IntLiteralExpr { ConstArraySource: { } constIntRef } => constIntRef,
+            RealLiteralExpr { ConstArraySource: { } constRealRef } => constRealRef,
+            StrLiteralExpr { ConstArraySource: { } constStrRef } => constStrRef,
+            _ => null,
+        };
+        if (varExpr is null)
+        {
+            if (diagnostics.ErrorCount > errorsBefore)
+            {
+                return null;
+            }
+
+            diagnostics.ReportError("ERA1410", "Expected a variable reference.", expr.Span, filePath);
+            return null;
+        }
+
+        return varExpr;
+    }
+
     private ExprNode BuildImplicitTargetExpr(SourceSpan span)
     {
         _symbols.TryResolveVariable("TARGET", null, null, out ResolvedVariable? targetSym);
@@ -567,5 +614,6 @@ public sealed partial class ExpressionParser
         int SubscriptDimension,
         Action<UserFunctionSymbol>? OnUserFunctionReferenced,
         VariableValueKind? ExpectedValueKind,
-        Action<string, string, SourceSpan, ImmutableArray<string>>? OnMissingFunction);
+        Action<string, string, SourceSpan, ImmutableArray<string>>? OnMissingFunction,
+        bool IsSortCharaKey = false);
 }

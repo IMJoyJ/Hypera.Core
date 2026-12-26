@@ -93,6 +93,18 @@ internal static partial class VmBuiltinExecutor
                     slotId = sId;
                     fixedSubValue = fixedSub;
                     ascending = !w.HasArg(1) || w.GetInt(1, 1L) >= 0;
+                    if (w.Count >= 3)
+                    {
+                        int subCount = w.Count - 2;
+                        Span<long> subs = subCount <= 16 ? stackalloc long[subCount] : new long[subCount];
+                        for (int i = 0; i < subCount; i++)
+                        {
+                            subs[i] = w.GetInt(2 + i);
+                        }
+
+                        chars.SortCharacters(slotId, subs, ascending, fixMaster: true);
+                        return null;
+                    }
                 }
                 else if (w.Count >= 1)
                 {

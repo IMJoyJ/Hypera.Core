@@ -425,6 +425,7 @@ public sealed partial class ExpressionParser
                 InSubscript = false,
                 SubscriptVar = null,
                 SubscriptDimension = 0,
+                IsSortCharaKey = false,
             };
             if (innerCtx.Stream.Match(ErbTokenKind.CloseParen))
             {

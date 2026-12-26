@@ -283,7 +283,7 @@ public sealed partial class ErbProjectCompiler
                 return;
             }
 
-            VariableAccessExpr? keyVar = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics, requireWritable: false);
+            VariableAccessExpr? keyVar = _exprParser.ParseSortCharaKey(ts, _fn, _fn.FilePath, _diagnostics);
             if (keyVar is null) return;
             long order = 1L;
             if (ts.Match(ErbTokenKind.Comma) && ts.Current.Kind == ErbTokenKind.Identifier && ts.Current.Text is not null)
@@ -291,11 +291,18 @@ public sealed partial class ErbProjectCompiler
                 order = ts.Advance().Text!.Equals("BACK", StringComparison.OrdinalIgnoreCase) ? -1L : 1L;
             }
 
-            VariableAccessExpr encodedRef = keyVar.Subscripts.Length >= 2
-                ? new VariableAccessExpr(keyVar.Variable, [keyVar.Subscripts[1]], IsBareArrayReference: false, keyVar.Span)
-                : new VariableAccessExpr(keyVar.Variable, [], IsBareArrayReference: true, keyVar.Span);
+            var bareRef = new VariableAccessExpr(keyVar.Variable, [], IsBareArrayReference: true, keyVar.Span);
+            var args = new List<ExprNode?>(2 + keyVar.Subscripts.Length)
+            {
+                bareRef,
+                new IntLiteralExpr(order, lineSpan),
+            };
+            foreach (ExprNode sub in keyVar.Subscripts)
+            {
+                args.Add(sub);
+            }
 
-            _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.SORTCHARA, [encodedRef, new IntLiteralExpr(order, lineSpan)], static idx => idx == 0);
+            _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.SORTCHARA, args, static idx => idx == 0);
         }
 
         private void CompileDtColumnOptions(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
