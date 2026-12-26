@@ -225,26 +225,16 @@ public sealed partial class VirtualConsoleBuffer
 
     public IReadOnlyList<string> GetAllPlainTextLines()
     {
-        var list = new List<string>(_physicalLines.Count + (HasPendingLine ? 1 : 0));
+        IReadOnlyList<ConsoleLine> pendingLines = GetOrBuildPendingLines();
+        var list = new List<string>(_physicalLines.Count + pendingLines.Count);
         for (int i = 0; i < _physicalLines.Count; i++)
         {
             list.Add(_physicalLines[i].PlainText);
         }
 
-        if (HasPendingLine)
+        for (int i = 0; i < pendingLines.Count; i++)
         {
-            var sb = new StringBuilder();
-            if (_pendingHtmlBuffer.Length > 0)
-            {
-                sb.Append(HtmlPrintEngine.ToPlainText(_pendingHtmlBuffer.ToString()));
-            }
-
-            for (int i = 0; i < _pendingStyledRuns.Count; i++)
-            {
-                sb.Append(_pendingStyledRuns[i].Text);
-            }
-
-            list.Add(sb.ToString());
+            list.Add(pendingLines[i].PlainText);
         }
 
         return list;

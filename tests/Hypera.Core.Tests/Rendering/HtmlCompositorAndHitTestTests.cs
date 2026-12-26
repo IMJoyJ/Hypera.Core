@@ -829,4 +829,64 @@ public sealed class HtmlCompositorAndHitTestTests
         Assert.Equal("Committed only", emptyPendingScene.VisibleLines[0].PlainText);
         Assert.Empty(ConsoleButtonNavigator.CollectActiveTargets(console, emptyPendingScene));
     }
+
+    [Fact]
+    public void PendingMultiLineHtmlPrint_ExceedingViewport_UpdatesMaxScrollOffsetAndNavigatorReveal()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        var vp = new LogicalViewport(LogicalWidth: 240, LogicalHeight: 72, FontSize: 16, LineHeight: 24);
+        var console = new VirtualConsoleBuffer(vp, measurer, defaultFontFamily: "Arial");
+
+        // 1 committed line + 6 pending <br>-split lines = 7 total lines; visibleCapacity = 72 / 24 = 3 => MaxScrollOffsetLines = 4
+        console.PrintLine("Committed header");
+        console.HtmlPrint(
+            "<button value='301'>TopPending</button><br>" +
+            "Pending1<br>" +
+            "Pending2<br>" +
+            "Pending3<br>" +
+            "Pending4<br>" +
+            "<button value='302'>BottomPending</button>",
+            noNewLine: true);
+
+        Assert.True(console.HasPendingLine);
+        Assert.Equal(1, console.PhysicalLineCount);
+        Assert.Equal(4, console.MaxScrollOffsetLines);
+
+        // At scroll offset 0, the top pending button is scrolled off-screen and must get an achievable PreferredScrollOffsetLines <= MaxScrollOffsetLines
+        ConsoleScene bottomScene = console.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> bottomTargets = ConsoleButtonNavigator.CollectActiveTargets(console, bottomScene);
+        ConsoleFocusableTarget topTarget = Assert.Single(bottomTargets, t => t.HtmlButton?.IntValue == 301L);
+        ConsoleFocusableTarget bottomTarget = Assert.Single(bottomTargets, t => t.HtmlButton?.IntValue == 302L);
+        Assert.True(bottomTarget.IsVisible);
+        Assert.False(topTarget.IsVisible);
+        Assert.NotNull(topTarget.PreferredScrollOffsetLines);
+        Assert.InRange(topTarget.PreferredScrollOffsetLines!.Value, 1, console.MaxScrollOffsetLines);
+
+        // Scrolling to PreferredScrollOffsetLines reveals the top pending button
+        console.ScrollOffsetLines = topTarget.PreferredScrollOffsetLines.Value;
+        Assert.Equal(topTarget.PreferredScrollOffsetLines.Value, console.ScrollOffsetLines);
+        ConsoleScene revealedScene = console.CaptureScene();
+        IReadOnlyList<ConsoleFocusableTarget> revealedTargets = ConsoleButtonNavigator.CollectActiveTargets(console, revealedScene);
+        ConsoleFocusableTarget revealedTop = Assert.Single(revealedTargets, t => t.HtmlButton?.IntValue == 301L);
+        Assert.True(revealedTop.IsVisible);
+
+        // Scrolling all the way to MaxScrollOffsetLines brings the earliest committed line into view
+        console.ScrollOffsetLines = console.MaxScrollOffsetLines;
+        Assert.Equal(4, console.ScrollOffsetLines);
+        ConsoleScene topScene = console.CaptureScene();
+        Assert.Equal("Committed header", topScene.VisibleLines[0].PlainText);
+        Assert.Contains(topScene.VisibleLines, l => l.PlainText == "TopPending");
+
+        // GetAllPlainTextLines matches before and after NewLine()
+        IReadOnlyList<string> plainBeforeNewLine = console.GetAllPlainTextLines();
+        Assert.Equal(
+            ["Committed header", "TopPending", "Pending1", "Pending2", "Pending3", "Pending4", "BottomPending"],
+            plainBeforeNewLine);
+
+        console.NewLine();
+        Assert.False(console.HasPendingLine);
+        Assert.Equal(plainBeforeNewLine, console.GetAllPlainTextLines());
+        Assert.Equal(4, console.MaxScrollOffsetLines);
+    }
 }
