@@ -770,4 +770,61 @@ RETURN
         Assert.Equal("TDEF", vars.GetStr("SAVESTR", 4));
         Assert.Equal("ANY", vars.GetStr("SAVESTR", 5));
     }
+
+    [Fact]
+    public void TimedWait_ForceNoSkip_RejectsNonTimeoutInputAndAcceptsTimeout()
+    {
+        const string erb = """
+@MAIN
+TWAIT 500, 1
+A = 42
+RETURN
+""";
+        using EmueraEngine engine = CompileAndCreateEngine(erb);
+        StepUntilNotRunning(engine);
+
+        Assert.Equal(EngineStepStatus.WaitingInput, engine.Status);
+        InputRequest req = Assert.IsType<InputRequest>(engine.PendingInputRequest);
+        Assert.Equal(InputRequestKind.TimedWait, req.Kind);
+        Assert.False(req.CanSkipWithMessageSkip);
+        long gen = req.GenerationId;
+
+        engine.SubmitInput(new InputResponse(gen, IsTimeout: false, StringValue: " "));
+        StepUntilNotRunning(engine);
+
+        Assert.Equal(EngineStepStatus.WaitingInput, engine.Status);
+        Assert.Equal(gen, engine.PendingInputRequest?.GenerationId);
+        Assert.Equal(0L, engine.FastVariables!.GetInt("A", 0));
+
+        engine.SubmitInput(new InputResponse(gen, IsTimeout: true));
+        StepUntilNotRunning(engine);
+
+        Assert.Equal(EngineStepStatus.Completed, engine.Status);
+        Assert.Equal(42L, engine.FastVariables.GetInt("A", 0));
+    }
+
+    [Fact]
+    public void TimedWait_Skippable_AcceptsNonTimeoutInput()
+    {
+        const string erb = """
+@MAIN
+TWAIT 500, 0
+A = 7
+RETURN
+""";
+        using EmueraEngine engine = CompileAndCreateEngine(erb);
+        StepUntilNotRunning(engine);
+
+        Assert.Equal(EngineStepStatus.WaitingInput, engine.Status);
+        InputRequest req = Assert.IsType<InputRequest>(engine.PendingInputRequest);
+        Assert.Equal(InputRequestKind.TimedWait, req.Kind);
+        Assert.True(req.CanSkipWithMessageSkip);
+        long gen = req.GenerationId;
+
+        engine.SubmitInput(new InputResponse(gen, IsTimeout: false));
+        StepUntilNotRunning(engine);
+
+        Assert.Equal(EngineStepStatus.Completed, engine.Status);
+        Assert.Equal(7L, engine.FastVariables!.GetInt("A", 0));
+    }
 }
