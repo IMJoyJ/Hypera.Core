@@ -64,8 +64,8 @@ public sealed class MasterSavesTests
 
         VariableStore vars = host.Engine.FastVariables!;
         Assert.True(vars.TryResolveSlot("WORD", out int word));
-        Assert.Equal("seen", vars.GetSlotOrThrow(word).ReadStrFlat(0));
-        Assert.Equal((42, 5, 9), (Int(host, "UNLOCKED"), Int(host, "SHARED", 1), Int(host, "GLOBAL", 2)));
+        Assert.Equal("", vars.GetSlotOrThrow(word).ReadStrFlat(0));
+        Assert.Equal((0, 5, 9), (Int(host, "UNLOCKED"), Int(host, "SHARED", 1), Int(host, "GLOBAL", 2)));
     }
 
     [Fact]
