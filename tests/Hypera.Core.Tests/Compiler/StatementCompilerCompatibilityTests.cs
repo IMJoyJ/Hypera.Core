@@ -547,6 +547,219 @@ public sealed class StatementCompilerCompatibilityTests
     }
 
     [Fact]
+    public void SortChara_CompilesUnderSystemNoTarget_AndSortsBy2DCharacterVariables()
+    {
+        CompilerOptions noTargetOpts = CompilerOptions.Default with
+        {
+            SystemNoTarget = true,
+            IgnoreUncalledFunction = false,
+        };
+
+        // Test 1: 0D, 1D, and explicit-character-index 1D keys under SystemNoTarget = true
+        string erb1 = """
+            @MAIN
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            MASTER = 0
+            NO:0 = 100
+            NO:1 = 10
+            NO:2 = 30
+            NO:3 = 20
+
+            BASE:0:0 = 999
+            BASE:1:0 = 200
+            BASE:2:0 = 100
+            BASE:3:0 = 300
+
+            BASE:0:1 = 999
+            BASE:1:1 = 50
+            BASE:2:1 = 30
+            BASE:3:1 = 40
+
+            CFLAG:0:2 = 999
+            CFLAG:1:2 = 5
+            CFLAG:2:2 = 15
+            CFLAG:3:2 = 25
+
+            SORTCHARA NO, BACK
+            A:0 = NO:0
+            A:1 = NO:1
+            A:2 = NO:2
+            A:3 = NO:3
+
+            SORTCHARA BASE:0, FORWARD
+            A:4 = NO:0
+            A:5 = NO:1
+            A:6 = NO:2
+            A:7 = NO:3
+
+            SORTCHARA CFLAG:2, BACK
+            A:8 = NO:0
+            A:9 = NO:1
+            A:10 = NO:2
+            A:11 = NO:3
+
+            SORTCHARA BASE:0:1, FORWARD
+            A:12 = NO:0
+            A:13 = NO:1
+            A:14 = NO:2
+            A:15 = NO:3
+            """;
+
+        CompilationResult res1 = CompilerTestHarness.CompileSingleErb(erb1, options: noTargetOpts, throwOnError: false);
+        Assert.DoesNotContain(res1.Diagnostics, d => d.Code == "ERA1429");
+        Assert.DoesNotContain(res1.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+        ExecutedRun run1 = CompilerTestHarness.CompileAndRun(erb1, options: noTargetOpts);
+        // After SORTCHARA NO, BACK: [100, 30, 20, 10]
+        Assert.Equal(100L, run1.GetInt("A", 0));
+        Assert.Equal(30L, run1.GetInt("A", 1));
+        Assert.Equal(20L, run1.GetInt("A", 2));
+        Assert.Equal(10L, run1.GetInt("A", 3));
+
+        // After SORTCHARA BASE:0, FORWARD: NO=30 (100), NO=10 (200), NO=20 (300)
+        Assert.Equal(100L, run1.GetInt("A", 4));
+        Assert.Equal(30L, run1.GetInt("A", 5));
+        Assert.Equal(10L, run1.GetInt("A", 6));
+        Assert.Equal(20L, run1.GetInt("A", 7));
+
+        // After SORTCHARA CFLAG:2, BACK: NO=20 (25), NO=30 (15), NO=10 (5)
+        Assert.Equal(100L, run1.GetInt("A", 8));
+        Assert.Equal(20L, run1.GetInt("A", 9));
+        Assert.Equal(30L, run1.GetInt("A", 10));
+        Assert.Equal(10L, run1.GetInt("A", 11));
+
+        // After SORTCHARA BASE:0:1, FORWARD: NO=30 (30), NO=20 (40), NO=10 (50)
+        Assert.Equal(100L, run1.GetInt("A", 12));
+        Assert.Equal(30L, run1.GetInt("A", 13));
+        Assert.Equal(20L, run1.GetInt("A", 14));
+        Assert.Equal(10L, run1.GetInt("A", 15));
+
+        // Test 2: 2D character variable CDFLAG:1:2 (and explicit-chara CDFLAG:0:1:2)
+        // where CDFLAG:c:1:0 and CDFLAG:c:1:2 have opposite orderings.
+        string erb2 = """
+            @MAIN
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            MASTER = 0
+            NO:0 = 0
+            NO:1 = 1
+            NO:2 = 2
+            NO:3 = 3
+
+            CDFLAG:1:1:0 = 10
+            CDFLAG:1:1:2 = 300
+            CDFLAG:2:1:0 = 20
+            CDFLAG:2:1:2 = 100
+            CDFLAG:3:1:0 = 30
+            CDFLAG:3:1:2 = 200
+
+            SORTCHARA CDFLAG:1:2, BACK
+            A:0 = NO:0
+            A:1 = NO:1
+            A:2 = NO:2
+            A:3 = NO:3
+
+            SORTCHARA CDFLAG:1:2, FORWARD
+            A:4 = NO:0
+            A:5 = NO:1
+            A:6 = NO:2
+            A:7 = NO:3
+
+            SORTCHARA CDFLAG:1:2, BACK
+            SORTCHARA CDFLAG:0:1:2, FORWARD
+            A:8 = NO:0
+            A:9 = NO:1
+            A:10 = NO:2
+            A:11 = NO:3
+            """;
+
+        var cdflagExternal = new CompilerExternalContext
+        {
+            VariableSizes = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CDFLAG"] = [4, 4],
+            },
+        };
+
+        CompilationResult res2 = CompilerTestHarness.CompileSingleErb(erb2, options: noTargetOpts, external: cdflagExternal, throwOnError: false);
+        Assert.DoesNotContain(res2.Diagnostics, d => d.Code == "ERA1428");
+        Assert.DoesNotContain(res2.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+        ExecutedRun run2 = CompilerTestHarness.CompileAndRun(erb2, options: noTargetOpts, external: cdflagExternal);
+        // CDFLAG:1:2 BACK -> NO=1 (300), NO=3 (200), NO=2 (100)
+        Assert.Equal(0L, run2.GetInt("A", 0));
+        Assert.Equal(1L, run2.GetInt("A", 1));
+        Assert.Equal(3L, run2.GetInt("A", 2));
+        Assert.Equal(2L, run2.GetInt("A", 3));
+
+        // CDFLAG:1:2 FORWARD -> NO=2 (100), NO=3 (200), NO=1 (300)
+        Assert.Equal(0L, run2.GetInt("A", 4));
+        Assert.Equal(2L, run2.GetInt("A", 5));
+        Assert.Equal(3L, run2.GetInt("A", 6));
+        Assert.Equal(1L, run2.GetInt("A", 7));
+
+        // CDFLAG:0:1:2 FORWARD -> NO=2 (100), NO=3 (200), NO=1 (300)
+        Assert.Equal(0L, run2.GetInt("A", 8));
+        Assert.Equal(2L, run2.GetInt("A", 9));
+        Assert.Equal(3L, run2.GetInt("A", 10));
+        Assert.Equal(1L, run2.GetInt("A", 11));
+
+        // Test 3: CSV keyword subscript on 1D character variable resolves dimension 1 under SystemNoTarget = true
+        var external = new CompilerExternalContext
+        {
+            KeywordResolver = (string varName, int dimIdx, string kw, out long idx) =>
+            {
+                if (varName.Equals("BASE", StringComparison.OrdinalIgnoreCase) && dimIdx == 1 && kw == "体力")
+                {
+                    idx = 3;
+                    return true;
+                }
+
+                idx = 0;
+                return false;
+            },
+        };
+
+        string erb3 = """
+            @MAIN
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            ADDVOIDCHARA
+            MASTER = 0
+            NO:0 = 99
+            NO:1 = 1
+            NO:2 = 2
+            NO:3 = 3
+
+            BASE:1:3 = 500
+            BASE:2:3 = 900
+            BASE:3:3 = 700
+
+            SORTCHARA BASE:体力, BACK
+            A:0 = NO:0
+            A:1 = NO:1
+            A:2 = NO:2
+            A:3 = NO:3
+            """;
+
+        CompilationResult res3 = CompilerTestHarness.CompileSingleErb(erb3, options: noTargetOpts, external: external, throwOnError: false);
+        Assert.DoesNotContain(res3.Diagnostics, d => d.Code == "ERA1429");
+        Assert.DoesNotContain(res3.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+        ExecutedRun run3 = CompilerTestHarness.CompileAndRun(erb3, options: noTargetOpts, external: external);
+        Assert.Equal(99L, run3.GetInt("A", 0));
+        Assert.Equal(2L, run3.GetInt("A", 1));
+        Assert.Equal(3L, run3.GetInt("A", 2));
+        Assert.Equal(1L, run3.GetInt("A", 3));
+    }
+
+    [Fact]
     public void H13_PutFormInHelper_AndLabelBeforeFirstCaseInSelectCase()
     {
         string erb = """
