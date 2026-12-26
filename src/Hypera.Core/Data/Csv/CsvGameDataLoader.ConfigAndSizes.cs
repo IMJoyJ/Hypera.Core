@@ -1,3 +1,4 @@
+using System.Text;
 using Hypera.Configuration;
 using Hypera.Diagnostics;
 
@@ -249,7 +250,7 @@ public sealed partial class CsvGameDataLoader
     public static Dictionary<string, string> ParseRenameCsv(string csvText, StringComparer? comparer = null)
     {
         var dict = new Dictionary<string, string>(comparer ?? StringComparer.Ordinal);
-        foreach (string[] cols in ReadCsvRows(csvText))
+        foreach (string[] cols in ReadRenameCsvRows(csvText))
         {
             if (cols.Length < 2)
             {
@@ -263,12 +264,68 @@ public sealed partial class CsvGameDataLoader
                 continue;
             }
 
-            // Normalize [[key]] -> store both with and without brackets if brackets present,
-            // keeping the exact bracketed token as primary key for [[...]] replacement.
+            // Normalize every macro key into canonical [[...]] form so later unbracketed
+            // overrides replace earlier bracketed definitions cleanly.
+            if (!key.StartsWith("[[", StringComparison.Ordinal))
+            {
+                key = "[[" + key;
+            }
+
+            if (!key.EndsWith("]]", StringComparison.Ordinal))
+            {
+                key += "]]";
+            }
+
             dict[key] = value;
         }
 
         return dict;
+    }
+
+    private static IEnumerable<string[]> ReadRenameCsvRows(string text)
+    {
+        using var reader = new StringReader(text);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            string cleaned = StripLeadingComment(line);
+            if (cleaned.Length == 0)
+            {
+                continue;
+            }
+
+            yield return SplitRenameCsvColumns(cleaned);
+        }
+    }
+
+    private static string[] SplitRenameCsvColumns(string line)
+    {
+        var columns = new List<string>(2);
+        var current = new StringBuilder(line.Length);
+
+        for (int i = 0; i < line.Length; )
+        {
+            if (line[i] == '\\' && i + 1 < line.Length && line[i + 1] == ',')
+            {
+                current.Append(',');
+                i += 2;
+                continue;
+            }
+
+            if (line[i] == ',')
+            {
+                columns.Add(current.ToString());
+                current.Clear();
+                i++;
+                continue;
+            }
+
+            current.Append(line[i]);
+            i++;
+        }
+
+        columns.Add(current.ToString());
+        return [.. columns];
     }
 
     public static void ApplyVariableSizeCsv(string csvText, Dictionary<string, int[]> sizes) =>

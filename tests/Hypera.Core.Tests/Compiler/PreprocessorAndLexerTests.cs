@@ -1,5 +1,6 @@
 using Hypera.Compiler;
 using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Xunit;
 
@@ -61,6 +62,41 @@ public sealed class PreprocessorAndLexerTests
         ExecutedRun releaseRun = CompilerTestHarness.CompileAndRun(erb, options: options, external: externalRelease);
         Assert.Equal(150L, releaseRun.GetInt("A", 0));
         Assert.Equal(300L, releaseRun.GetInt("A", 1));
+    }
+
+    [Fact]
+    public void Preprocessor_ApplyRename_UsesUnbracketedOverrideAndEscapedCommaFromRenameCsv()
+    {
+        string renameCsv =
+            "100,[[BASE_SCORE]]\n" +
+            "250,BASE_SCORE\n" +
+            "CALL ADD_PAIR\\, 10\\, 20,[[INVOKE_ADD]]\n";
+
+        Dictionary<string, string> renameDict = CsvGameDataLoader.ParseRenameCsv(renameCsv, StringComparer.OrdinalIgnoreCase);
+
+        var options = CompilerOptions.Default with
+        {
+            UseRenameFile = true,
+        };
+        var external = new CompilerExternalContext
+        {
+            RenameDictionary = renameDict,
+        };
+
+        string erb = """
+            @MAIN
+            A:0 = [[BASE_SCORE]]
+            [[INVOKE_ADD]]
+            RETURN
+
+            @ADD_PAIR(ARG, ARG:1)
+            A:1 = ARG + ARG:1
+            RETURN
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, options: options, external: external);
+        Assert.Equal(250L, run.GetInt("A", 0));
+        Assert.Equal(30L, run.GetInt("A", 1));
     }
 
     [Fact]

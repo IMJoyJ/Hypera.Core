@@ -789,5 +789,35 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal([10, 20], varSizes["CDFLAG"]);
     }
 
+    [Fact]
+    public void ParseRenameCsv_UnescapesCommas_TrimsBothColumns_AndNormalizesKeys()
+    {
+        string renameCsv =
+            "; comment line\n" +
+            "   ; indented comment line\n" +
+            "SINGLE_COLUMN_ONLY\n" +
+            "EMPTY_KEY_VAL,   \n" +
+            "CALL FOO\\, 1,[[MY_MACRO]]\n" +
+            "A\\, B\\, C, MULTI_COMMA\n" +
+            "  hello\\, world  ,  TRIM_KEY  \n" +
+            "OLD,[[OVERRIDE_KEY]]\n" +
+            "NEW,OVERRIDE_KEY\n" +
+            "LEFT_VAL,[[LEFT_ONLY\n" +
+            "RIGHT_VAL,RIGHT_ONLY]]\n" +
+            "C:\\dir\\file\\nline,[[KEEP_BACKSLASH]]\n";
+
+        Dictionary<string, string> renames = CsvGameDataLoader.ParseRenameCsv(renameCsv);
+
+        Assert.Equal(7, renames.Count);
+        Assert.Equal("CALL FOO, 1", renames["[[MY_MACRO]]"]);
+        Assert.Equal("A, B, C", renames["[[MULTI_COMMA]]"]);
+        Assert.Equal("hello, world", renames["[[TRIM_KEY]]"]);
+        Assert.Equal("NEW", renames["[[OVERRIDE_KEY]]"]);
+        Assert.False(renames.ContainsKey("OVERRIDE_KEY"));
+        Assert.Equal("LEFT_VAL", renames["[[LEFT_ONLY]]"]);
+        Assert.Equal("RIGHT_VAL", renames["[[RIGHT_ONLY]]"]);
+        Assert.Equal("C:\\dir\\file\\nline", renames["[[KEEP_BACKSLASH]]"]);
+    }
+
     private static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
 }
