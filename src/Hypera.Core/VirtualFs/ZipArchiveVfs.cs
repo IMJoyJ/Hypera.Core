@@ -35,11 +35,7 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
         IEncodingDetector? encodingDetector = null,
         HepReadOptions? options = null)
         : this(
-            new FileStream(
-                Path.GetFullPath(zipPath),
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read),
+            OpenZipFileStream(zipPath, options),
             Path.GetFullPath(zipPath),
             leaveOpen: false,
             encodingDetector: encodingDetector,
@@ -55,25 +51,35 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
         HepReadOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        RootDescription = rootDescription;
-        _encodingDetector = encodingDetector ?? EncodingDetector.Default;
-        _options = options ?? HepReadOptions.Default;
-        ValidateReadOptions(_options);
-        _archiveCompressedBytes = stream.CanSeek ? Math.Max(0L, stream.Length) : 0L;
-        _archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen);
-        _fileIndex = new Dictionary<string, ZipArchiveEntry>(VfsPathNormalizer.Comparer);
-        _directoryIndex = new HashSet<string>(VfsPathNormalizer.Comparer) { string.Empty };
-        _approvedSingleEntries = new HashSet<string>(VfsPathNormalizer.Comparer);
-        _measuredEntryBytes = new Dictionary<string, long>(VfsPathNormalizer.Comparer);
-
+        ZipArchive? archive = null;
         try
         {
+            RootDescription = rootDescription;
+            _encodingDetector = encodingDetector ?? EncodingDetector.Default;
+            _options = options ?? HepReadOptions.Default;
+            ValidateReadOptions(_options);
+            _archiveCompressedBytes = stream.CanSeek ? Math.Max(0L, stream.Length) : 0L;
+            archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen);
+            _archive = archive;
+            _fileIndex = new Dictionary<string, ZipArchiveEntry>(VfsPathNormalizer.Comparer);
+            _directoryIndex = new HashSet<string>(VfsPathNormalizer.Comparer) { string.Empty };
+            _approvedSingleEntries = new HashSet<string>(VfsPathNormalizer.Comparer);
+            _measuredEntryBytes = new Dictionary<string, long>(VfsPathNormalizer.Comparer);
+
             BuildIndex();
         }
         catch
         {
             _disposed = true;
-            _archive.Dispose();
+            if (archive is not null)
+            {
+                archive.Dispose();
+            }
+            else if (!leaveOpen)
+            {
+                stream.Dispose();
+            }
+
             throw;
         }
     }
@@ -343,16 +349,7 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
                     $"Cumulative uncompressed size overflow at ZIP entry '{normalized}'.");
             }
 
-            long newTotal = runningDeclaredTotal + declaredLength;
-            long effectiveMaxTotal = Math.Max(_options.MaxTotalUncompressedBytes, _approvedTotalUncompressedBytes);
-            if (!_totalUncompressedSoftLimitApproved && newTotal > effectiveMaxTotal)
-            {
-                EnforceTotalUncompressedSoftLimit(normalized, newTotal);
-                _totalUncompressedSoftLimitApproved = true;
-                _approvedTotalUncompressedBytes = Math.Max(_approvedTotalUncompressedBytes, newTotal);
-            }
-
-            runningDeclaredTotal = newTotal;
+            runningDeclaredTotal += declaredLength;
 
             string parent = VfsPathNormalizer.GetDirectoryName(normalized);
             if (parent.Length > 0)
@@ -361,9 +358,11 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
             }
         }
 
-        if (_totalUncompressedSoftLimitApproved)
+        if (runningDeclaredTotal > _options.MaxTotalUncompressedBytes)
         {
-            _approvedTotalUncompressedBytes = Math.Max(_approvedTotalUncompressedBytes, runningDeclaredTotal);
+            EnforceTotalUncompressedSoftLimit(entryPath: null, runningDeclaredTotal);
+            _totalUncompressedSoftLimitApproved = true;
+            _approvedTotalUncompressedBytes = runningDeclaredTotal;
         }
     }
 
@@ -418,12 +417,12 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
         _approvedSingleEntries.Add(normalized);
     }
 
-    private void EnforceTotalUncompressedSoftLimit(string normalized, long totalUncompressedBytes)
+    private void EnforceTotalUncompressedSoftLimit(string? entryPath, long totalUncompressedBytes)
     {
         var context = new ResourceLimitPromptContext(
             Kind: ResourceLimitKind.HepTotalUncompressedBytes,
             PackagePath: RootDescription,
-            EntryPath: normalized,
+            EntryPath: entryPath,
             PackageFingerprint: null,
             CompressedBytes: _archiveCompressedBytes,
             UncompressedBytes: totalUncompressedBytes,
@@ -436,6 +435,17 @@ public sealed class ZipArchiveVfs : IVirtualFileSystem
             context,
             _options.SoftLimitApprovalCallback,
             $"ZIP cumulative uncompressed size ({totalUncompressedBytes}) exceeds MaxTotalUncompressedBytes ({_options.MaxTotalUncompressedBytes}).");
+    }
+
+    private static FileStream OpenZipFileStream(string zipPath, HepReadOptions? options)
+    {
+        ArgumentNullException.ThrowIfNull(zipPath);
+        ValidateReadOptions(options ?? HepReadOptions.Default);
+        return new FileStream(
+            Path.GetFullPath(zipPath),
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read);
     }
 
     private static void ValidateReadOptions(HepReadOptions options)

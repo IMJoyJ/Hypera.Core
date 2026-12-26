@@ -129,23 +129,32 @@ public sealed class ZipArchiveVfsResourceLimitTests
             ResourceLimitExceededException ex = Assert.Throws<ResourceLimitExceededException>(
                 () => new ZipArchiveVfs(ms, "total.zip", leaveOpen: true, options: tightOpts));
             Assert.Equal(ResourceLimitKind.HepTotalUncompressedBytes, ex.Context.Kind);
+            Assert.Null(ex.Context.EntryPath);
             Assert.Equal(20_000L, ex.Context.LimitBytesOrCount);
-            Assert.Equal(32 * 1024L, ex.Context.ActualBytesOrCount);
+            Assert.Equal(48 * 1024L, ex.Context.ActualBytesOrCount);
+            Assert.Equal(48 * 1024L, ex.Context.UncompressedBytes);
         }
 
         int calls = 0;
+        ResourceLimitPromptContext? capturedContext = null;
         using (var ms = new MemoryStream(zipBytes, writable: false))
         {
             var allowOpts = tightOpts with
             {
-                SoftLimitApprovalCallback = _ =>
+                SoftLimitApprovalCallback = ctx =>
                 {
                     calls++;
+                    capturedContext = ctx;
                     return true;
                 },
             };
             using var vfs = new ZipArchiveVfs(ms, "total.zip", leaveOpen: true, options: allowOpts);
             Assert.Equal(1, calls);
+            Assert.NotNull(capturedContext);
+            Assert.Equal(ResourceLimitKind.HepTotalUncompressedBytes, capturedContext.Kind);
+            Assert.Null(capturedContext.EntryPath);
+            Assert.Equal(48 * 1024L, capturedContext.ActualBytesOrCount);
+            Assert.Equal(48 * 1024L, capturedContext.UncompressedBytes);
             Assert.Equal(part, vfs.ReadAllBytes("a.bin"));
             Assert.Equal(part, vfs.ReadAllBytes("b.bin"));
             Assert.Equal(part, vfs.ReadAllBytes("c.bin"));
@@ -300,6 +309,38 @@ public sealed class ZipArchiveVfsResourceLimitTests
             ResourceLimitExceededException ex = Assert.Throws<ResourceLimitExceededException>(
                 () => HyperaGameHost.LoadFromZipArchive(tempZip, loadOptions));
             Assert.Equal(ResourceLimitKind.HepSingleEntryUncompressedBytes, ex.Context.Kind);
+        }
+        finally
+        {
+            if (File.Exists(tempZip))
+            {
+                File.Delete(tempZip);
+            }
+        }
+    }
+
+    [Fact]
+    public void ZipArchiveVfs_InvalidNegativeOptions_DisposesStreamCleanly()
+    {
+        byte[] zipBytes = CreateZipBytes([("test.txt", "hello"u8.ToArray())]);
+        var invalidOpts = new HepReadOptions { MaxTotalUncompressedBytes = -1 };
+
+        // 1. Stream constructor with leaveOpen: false disposes stream on invalid options.
+        var ownedStream = new MemoryStream(zipBytes, writable: false);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new ZipArchiveVfs(ownedStream, "invalid.zip", leaveOpen: false, options: invalidOpts));
+        Assert.Throws<ObjectDisposedException>(() => _ = ownedStream.Length);
+
+        // 2. Path constructor does not leak an open FileStream when options validation fails.
+        string tempZip = Path.Combine(Path.GetTempPath(), $"hypera_invalid_opts_{Guid.NewGuid():N}.zip");
+        try
+        {
+            File.WriteAllBytes(tempZip, zipBytes);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new ZipArchiveVfs(tempZip, options: invalidOpts));
+
+            // Exclusive access verifies no lingering open file handle remains.
+            using var exclusive = new FileStream(tempZip, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            Assert.True(exclusive.Length > 0);
         }
         finally
         {
