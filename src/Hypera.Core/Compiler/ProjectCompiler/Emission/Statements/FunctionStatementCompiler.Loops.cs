@@ -319,28 +319,6 @@ public sealed partial class ErbProjectCompiler
             }
 
             LoopFrame frame = _loopStack.Peek();
-            if (frame.Kind == LoopKind.For && frame.ForCounterVar is not null)
-            {
-                var mark = _emitter.MarkTempRegs();
-                ushort cur = _emitter.AllocateIntReg();
-                _emitter.EmitVariableLoadInt(frame.ForCounterVar, cur);
-                _module.Emit(Instruction.Reg3(OpCode.AddInt, cur, cur, frame.StepReg));
-                _emitter.EmitVariableStoreInt(frame.ForCounterVar, cur);
-                _emitter.ReleaseTempRegs(mark);
-            }
-            else if (frame.Kind == LoopKind.Repeat && _symbols.TryResolveVariable("COUNT", null, null, out ResolvedVariable? countVar) && countVar is not null)
-            {
-                var mark = _emitter.MarkTempRegs();
-                var countAccess = new VariableAccessExpr(countVar, [new IntLiteralExpr(0, lineSpan)], IsBareArrayReference: false, lineSpan);
-                ushort cur = _emitter.AllocateIntReg();
-                ushort one = _emitter.AllocateIntReg();
-                _emitter.EmitVariableLoadInt(countAccess, cur);
-                _emitter.EmitLoadIntLiteral(one, 1L);
-                _module.Emit(Instruction.Reg3(OpCode.AddInt, cur, cur, one));
-                _emitter.EmitVariableStoreInt(countAccess, cur);
-                _emitter.ReleaseTempRegs(mark);
-            }
-
             frame.BreakJumps.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));
         }
 

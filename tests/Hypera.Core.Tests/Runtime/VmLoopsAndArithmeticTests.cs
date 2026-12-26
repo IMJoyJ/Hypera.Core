@@ -232,10 +232,85 @@ public sealed class VmLoopsAndArithmeticTests
         engine.PushEntryFrame(entry);
         Assert.Equal(EngineStepStatus.Completed, engine.Step());
 
-        // 10+20+30+40+50 = 150; BREAK at COUNT==2 increments COUNT to 3 -> 153!
-        Assert.Equal(153L, vars.Result);
+        // 10+20+30+40+50 = 150; BREAK at COUNT==2 preserves COUNT at 2 -> 152
+        Assert.Equal(152L, vars.Result);
+        Assert.Equal(2L, vars.Count);
+        Assert.Equal("Total=150,Count=2,First=100", engine.ConsoleBuffer.GetDisplayLinePlainText(0));
+    }
+
+    [Fact]
+    public void BreakInForAndNestedRepeat_PreservesCounterValuesWithoutExtraIncrement()
+    {
+        var vfs = new MemoryTestVfs();
+        vfs.AddFile("ERB/HEADER.ERH", "#DIM OUT_VALS, 10");
+        vfs.AddFile("ERB/MAIN.ERB", """
+            @ENTRY
+            ; Positive-step FOR with BREAK
+            FOR LOCAL:0, 1, 10, 2
+                IF LOCAL:0 == 5
+                    BREAK
+                ENDIF
+            NEXT
+            OUT_VALS:0 = LOCAL:0
+
+            ; Negative-step FOR with BREAK
+            FOR LOCAL:1, 10, 0, -3
+                IF LOCAL:1 == 4
+                    BREAK
+                ENDIF
+            NEXT
+            OUT_VALS:1 = LOCAL:1
+
+            ; Zero-iteration FOR preserves initial counter
+            FOR LOCAL:2, 5, 5, 1
+                BREAK
+            NEXT
+            OUT_VALS:2 = LOCAL:2
+
+            ; Nested REPEAT with BREAK preserves inner COUNT without mutating it
+            REPEAT 4
+                REPEAT 6
+                    IF COUNT == 2
+                        BREAK
+                    ENDIF
+                REND
+                OUT_VALS:3 = COUNT
+                BREAK
+            REND
+            OUT_VALS:4 = COUNT
+
+            ; Outer FOR with inner REPEAT BREAK preserves both inner COUNT and outer FOR counter
+            FOR LOCAL:3, 10, 20, 2
+                REPEAT 5
+                    IF COUNT == 3
+                        BREAK
+                    ENDIF
+                REND
+                OUT_VALS:5 = COUNT
+                IF LOCAL:3 == 12
+                    BREAK
+                ENDIF
+            NEXT
+            OUT_VALS:6 = LOCAL:3
+            """);
+
+        CompilationResult compiled = new ErbProjectCompiler(CompilerOptions.Default, CompilerExternalContext.Empty)
+            .CompileProject(vfs, throwOnError: true);
+        var vars = new VariableStore(compiled.Module);
+        using var engine = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default, vars, vars.Characters);
+
+        FunctionDescriptor entry = compiled.Module.Functions.First(f => f.Name == "ENTRY");
+        engine.PushEntryFrame(entry);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step());
+
+        Assert.Equal(5L, vars.GetInt("OUT_VALS", 0));   // Positive-step FOR BREAK at 5
+        Assert.Equal(4L, vars.GetInt("OUT_VALS", 1));   // Negative-step FOR BREAK at 4
+        Assert.Equal(5L, vars.GetInt("OUT_VALS", 2));   // Zero-iteration FOR stays at 5
+        Assert.Equal(2L, vars.GetInt("OUT_VALS", 3));   // Inner REPEAT BREAK at COUNT == 2
+        Assert.Equal(2L, vars.GetInt("OUT_VALS", 4));   // Outer REPEAT BREAK keeps COUNT == 2
+        Assert.Equal(3L, vars.GetInt("OUT_VALS", 5));   // Inner REPEAT BREAK at COUNT == 3
+        Assert.Equal(12L, vars.GetInt("OUT_VALS", 6));  // Outer FOR BREAK at 12
         Assert.Equal(3L, vars.Count);
-        Assert.Equal("Total=150,Count=3,First=100", engine.ConsoleBuffer.GetDisplayLinePlainText(0));
     }
 
     [Fact]

@@ -11,7 +11,7 @@ namespace Hypera.Tests.Compiler;
 public sealed class ControlFlowLoopsAndDiagnosticsTests
 {
     [Fact]
-    public void Loops_EmitForStepAndRepeatStepSuperinstructions_AndHonorEmueraBreakIncrementSemantics()
+    public void Loops_EmitForStepAndRepeatStepSuperinstructions_AndPreserveCounterOnBreak()
     {
         string erb = """
             @MAIN
@@ -23,7 +23,7 @@ public sealed class ControlFlowLoopsAndDiagnosticsTests
             NEXT
             A:1 = LOCAL:0
 
-            ; FOR loop BREAK increments counter by step (Emuera rule!)
+            ; FOR loop BREAK exits immediately without modifying the loop counter
             FOR LOCAL:1, 10, 0, -2
                 IF LOCAL:1 == 6
                     BREAK
@@ -32,7 +32,7 @@ public sealed class ControlFlowLoopsAndDiagnosticsTests
             NEXT
             A:3 = LOCAL:1
 
-            ; REPEAT / REND normal + BREAK increments COUNT
+            ; REPEAT / REND normal + BREAK preserves COUNT
             REPEAT 4
                 A:4 += COUNT + 1
             REND
@@ -66,10 +66,10 @@ public sealed class ControlFlowLoopsAndDiagnosticsTests
         Assert.Equal(0 + 1 + 3 + 4, run.GetInt("A", 0));
         Assert.Equal(5L, run.GetInt("A", 1));   // Normal FOR termination value
         Assert.Equal(2L, run.GetInt("A", 2));   // Ran for 10, 8
-        Assert.Equal(4L, run.GetInt("A", 3));   // BREAK at 6 added step (-2) -> 4!
+        Assert.Equal(6L, run.GetInt("A", 3));   // BREAK at 6 preserves counter -> 6
         Assert.Equal(10L, run.GetInt("A", 4));  // 1+2+3+4
         Assert.Equal(4L, run.GetInt("A", 5));   // Normal REPEAT exit COUNT == 4
-        Assert.Equal(3L, run.GetInt("A", 6));   // BREAK at COUNT == 2 incremented COUNT -> 3!
+        Assert.Equal(2L, run.GetInt("A", 6));   // BREAK at COUNT == 2 preserves COUNT -> 2
         Assert.Equal(6L, run.GetInt("A", 7));
         Assert.Equal(30L, run.GetInt("A", 8));
     }
