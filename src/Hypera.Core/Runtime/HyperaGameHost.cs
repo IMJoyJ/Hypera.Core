@@ -451,7 +451,7 @@ public sealed class HyperaGameHost : IDisposable
     public static HyperaGameHost LoadFromZipArchive(string zipFilePath, HyperaGameLoadOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(zipFilePath);
-        var vfs = new ZipArchiveVfs(zipFilePath);
+        var vfs = new ZipArchiveVfs(zipFilePath, options: options?.HepReadOptions);
         try
         {
             return LoadFromVfsCore(vfs, ownsVfs: true, defaultSaveRoot: null, options, preloadedModule: null);
