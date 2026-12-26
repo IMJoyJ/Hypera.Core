@@ -502,10 +502,10 @@ internal static partial class VmBuiltinExecutor
                 return engine.Options.SaveDataNos;
 
             case BuiltinMethodKind.GETMILLISECOND:
-                return engine.Boundary.ReadUnixTimeMilliseconds();
+                return engine.Boundary.ReadLocalNow().Ticks / TimeSpan.TicksPerMillisecond;
 
             case BuiltinMethodKind.GETSECOND:
-                return engine.Boundary.ReadUnixTimeSeconds();
+                return engine.Boundary.ReadLocalNow().Ticks / TimeSpan.TicksPerSecond;
 
             case BuiltinMethodKind.GETTIME:
             {

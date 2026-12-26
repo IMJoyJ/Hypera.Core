@@ -31,16 +31,16 @@ public interface INondeterministicBoundary
     /// </summary>
     bool InterceptsNewRandomDraws { get; }
 
-    /// <summary>Reads local wall-clock time for <c>GETTIME</c>, <c>GETTIMES</c>, and <c>OUTPUTLOG</c>.</summary>
+    /// <summary>Reads local wall-clock time for <c>GETTIME</c>, <c>GETTIMES</c>, <c>GETMILLISECOND</c>, <c>GETSECOND</c>, and <c>OUTPUTLOG</c>.</summary>
     DateTime ReadLocalNow();
 
     /// <summary>The local time that the save screen and the automatic save put into <c>SAVEDATA_TEXT</c>.</summary>
     DateTime ReadSaveTime() => ReadLocalNow();
 
-    /// <summary>Reads UTC Unix epoch milliseconds for <c>GETMILLISECOND</c>.</summary>
+    /// <summary>Reads UTC Unix epoch milliseconds for host or internal UTC timestamps.</summary>
     long ReadUnixTimeMilliseconds();
 
-    /// <summary>Reads UTC Unix epoch seconds for <c>GETSECOND</c>.</summary>
+    /// <summary>Reads UTC Unix epoch seconds for host or internal UTC timestamps.</summary>
     long ReadUnixTimeSeconds();
 
     /// <summary>Generates the next monotonic <c>DataTable</c> row ID for <c>DT_ROW_ADD</c>.</summary>

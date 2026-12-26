@@ -893,9 +893,23 @@ public sealed class ReplayDeterminismTests
         AdvanceUntilWaitOrStop(host.Engine);
 
         IReadOnlyList<string> lines = host.Engine.ConsoleBuffer.GetAllPlainTextLines();
-        long expectedMs = fixedClock.GetUtcNow().ToUnixTimeMilliseconds();
-        long expectedSec = fixedClock.GetUtcNow().ToUnixTimeSeconds();
+        DateTime localNow = fixedClock.GetLocalNow();
+        long expectedMs = localNow.Ticks / TimeSpan.TicksPerMillisecond;
+        long expectedSec = localNow.Ticks / TimeSpan.TicksPerSecond;
+        Assert.Equal((14 * 3600) + (22 * 60) + 33, expectedSec % 86400);
         Assert.Contains($"20260715142233456|2026/07/15 14:22:33|{expectedMs}|{expectedSec}", lines);
+    }
+
+    [Fact]
+    public void SystemNondeterministicBoundary_UnixTimeMethods_ReturnUtcUnixEpochValues()
+    {
+        var fixedClock = new FixedTimeProvider(
+            new DateTime(2026, 7, 15, 14, 22, 33, 456, DateTimeKind.Unspecified),
+            new DateTimeOffset(2026, 7, 15, 5, 22, 33, 456, TimeSpan.Zero));
+        var boundary = new SystemNondeterministicBoundary(fixedClock);
+
+        Assert.Equal(fixedClock.GetUtcNow().ToUnixTimeMilliseconds(), boundary.ReadUnixTimeMilliseconds());
+        Assert.Equal(fixedClock.GetUtcNow().ToUnixTimeSeconds(), boundary.ReadUnixTimeSeconds());
     }
 
     [Fact]
