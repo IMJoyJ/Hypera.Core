@@ -1,3 +1,4 @@
+using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
@@ -482,6 +483,61 @@ public sealed partial class EmueraCompatibilityFixesTests
             Assert.True(engine.FastVariables.TryResolveSlot("B", out int bSlot));
             Assert.Equal(0L, engine.FastVariables.GetInt1D(bSlot, 0));
             Assert.Equal(0L, engine.FastVariables.GetInt1D(bSlot, 1));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ChkData_ReturnsCode4_ForEmptyAndCorruptedTextSaves_EvenWhenGameCodeAndVersionAreZero()
+    {
+        const string erb = """
+            @SYSTEM_TITLE
+            CHKDATA 0
+            GLOBAL:0 = RESULT
+            CHKDATA 1
+            GLOBAL:1 = RESULT
+            CHKDATA 2
+            GLOBAL:2 = RESULT
+            QUIT
+            """;
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "hypera_chkdata_text_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var vfs = new CompilerMemoryVfs();
+            vfs.AddFile("CSV/GameBase.csv", "コード,0\nバージョン,0\n");
+            vfs.AddFile("emuera.config", "セーブデータをSAVフォルダ内に作成する:YES\n");
+            vfs.AddFile("ERB/MAIN.ERB", erb);
+
+            string savDir = Path.Combine(tempDir, "sav");
+            Directory.CreateDirectory(savDir);
+
+            // Slot 0: empty text save
+            File.WriteAllText(Path.Combine(savDir, "save00.sav"), string.Empty, Encoding.UTF8);
+            // Slot 1: garbage text save
+            File.WriteAllText(Path.Combine(savDir, "save01.sav"), "corrupted text payload\r\nnot a save\r\n", Encoding.UTF8);
+            // Slot 2: 3-line truncated text save (missing line 4)
+            File.WriteAllText(Path.Combine(savDir, "save02.sav"), "0\r\n0\r\ntruncated\r\n", Encoding.UTF8);
+
+            using HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, ownsVfs: false, new HyperaGameLoadOptions
+            {
+                SaveDirectory = tempDir,
+                AutoStartSystemFlow = true,
+            });
+
+            EmueraEngine engine = host.Engine;
+            for (int i = 0; i < 20 && engine.Step(100_000) == EngineStepStatus.Running; i++) { }
+            Assert.Null(engine.FaultException);
+            Assert.Equal(EngineStepStatus.Completed, engine.Status);
+
+            Assert.True(engine.FastVariables!.TryResolveSlot("GLOBAL", out int gSlot));
+            Assert.Equal(4L, engine.FastVariables.GetInt1D(gSlot, 0));
+            Assert.Equal(4L, engine.FastVariables.GetInt1D(gSlot, 1));
+            Assert.Equal(4L, engine.FastVariables.GetInt1D(gSlot, 2));
         }
         finally
         {

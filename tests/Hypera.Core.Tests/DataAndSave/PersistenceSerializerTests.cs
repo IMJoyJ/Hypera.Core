@@ -566,6 +566,21 @@ public sealed class PersistenceSerializerTests
         Assert.Equal("世界", loaded.Variables["SAVESTR"].AsStrArray()[2]);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("abc\r\n1\r\nsave\r\n0\r\n")]
+    [InlineData("1\r\nabc\r\nsave\r\n0\r\n")]
+    [InlineData("1\r\n1\r\n")]
+    [InlineData("1\r\n1\r\nsave\r\n")]
+    [InlineData("1\r\n1\r\nsave\r\n-1\r\n")]
+    [InlineData("1\r\n1\r\nsave\r\ngarbage\r\n")]
+    public void EraSaveSerializer_PeekHeader_AndLoad_RejectMalformedOrTruncatedTextHeaders(string payload)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(payload);
+        Assert.Throws<InvalidDataException>(() => EraSaveSerializer.PeekHeader(bytes));
+        Assert.Throws<InvalidDataException>(() => EraSaveSerializer.Load(bytes));
+    }
+
     [Fact]
     public void BytecodeSerializer_CompilerOptions_RoundTripsIncludeDotDirsAndFunctionNotFoundWarning_WireCompatible()
     {
