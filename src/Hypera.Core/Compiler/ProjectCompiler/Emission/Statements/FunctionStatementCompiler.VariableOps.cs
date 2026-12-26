@@ -371,29 +371,73 @@ public sealed partial class ErbProjectCompiler
             ushort maskReg = _emitter.AllocateIntReg();
             _emitter.EmitLoadIntLiteral(oneReg, 1L);
 
+            ushort intArgAux = BytecodeAbi.PackBuiltinArgTags([CallArgTag.Int]);
+            BytecodeAbi.PackInt32ToRegs(0, out ushort zeroLo, out ushort zeroHi);
+            BytecodeAbi.PackInt32ToRegs(63, out ushort maxBitLo, out ushort maxBitHi);
+
             foreach (ExprNode bExpr in bitExprs)
             {
-                ushort bitReg = _emitter.EmitExprToIntReg(bExpr);
-                _emitter.EmitResolvedLoadInt(dst.Variable, valReg, dst.Subscripts.Length, s0, s1, s2);
-                _module.Emit(Instruction.Reg3(OpCode.ShiftLeft, maskReg, oneReg, bitReg));
-                if (kind == BuiltinInstructionKind.SETBIT)
+                var iterMark = _emitter.MarkTempRegs();
+                if (bExpr is IntLiteralExpr { Value: >= 0L and <= 63L })
                 {
-                    _module.Emit(Instruction.Reg3(OpCode.BitOr, valReg, valReg, maskReg));
+                    ushort bitReg = _emitter.EmitExprToIntReg(bExpr);
+                    EmitInlineBitMutation(kind, dst, valReg, oneReg, maskReg, bitReg, s0, s1, s2);
                 }
-                else if (kind == BuiltinInstructionKind.CLEARBIT)
+                else if (bExpr is IntLiteralExpr)
                 {
-                    _module.Emit(Instruction.Reg2(OpCode.BitNot, maskReg, maskReg));
-                    _module.Emit(Instruction.Reg3(OpCode.BitAnd, valReg, valReg, maskReg));
+                    ushort bitReg = _emitter.EmitExprToIntReg(bExpr);
+                    _module.Emit(Instruction.Reg4(OpCode.BuiltinInstruction, 0, bitReg, 0, 1, (int)kind, intArgAux));
+                    _emitter.ReleaseTempRegs(iterMark);
+                    break;
                 }
                 else
                 {
-                    _module.Emit(Instruction.Reg3(OpCode.BitXor, valReg, valReg, maskReg));
+                    ushort bitReg = _emitter.EmitExprToIntReg(bExpr);
+                    int jmpNeg = _module.Emit(Instruction.Reg3(OpCode.JumpIfCmpImm, bitReg, zeroLo, zeroHi, immediate: 0, aux: (ushort)CmpPredicate.Lt));
+                    int jmpTooHigh = _module.Emit(Instruction.Reg3(OpCode.JumpIfCmpImm, bitReg, maxBitLo, maxBitHi, immediate: 0, aux: (ushort)CmpPredicate.Gt));
+                    EmitInlineBitMutation(kind, dst, valReg, oneReg, maskReg, bitReg, s0, s1, s2);
+                    int jmpDone = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
+                    int faultPc = _module.CurrentPc;
+                    _module.PatchImmediate(jmpNeg, faultPc);
+                    _module.PatchImmediate(jmpTooHigh, faultPc);
+                    _module.Emit(Instruction.Reg4(OpCode.BuiltinInstruction, 0, bitReg, 0, 1, (int)kind, intArgAux));
+                    _module.PatchImmediate(jmpDone, _module.CurrentPc);
                 }
 
-                _emitter.EmitResolvedStoreInt(dst.Variable, valReg, dst.Subscripts.Length, s0, s1, s2);
+                _emitter.ReleaseTempRegs(iterMark);
             }
 
             _emitter.ReleaseTempRegs(mark);
+        }
+
+        private void EmitInlineBitMutation(
+            BuiltinInstructionKind kind,
+            VariableAccessExpr dst,
+            ushort valReg,
+            ushort oneReg,
+            ushort maskReg,
+            ushort bitReg,
+            ushort s0,
+            ushort s1,
+            ushort s2)
+        {
+            _emitter.EmitResolvedLoadInt(dst.Variable, valReg, dst.Subscripts.Length, s0, s1, s2);
+            _module.Emit(Instruction.Reg3(OpCode.ShiftLeft, maskReg, oneReg, bitReg));
+            if (kind == BuiltinInstructionKind.SETBIT)
+            {
+                _module.Emit(Instruction.Reg3(OpCode.BitOr, valReg, valReg, maskReg));
+            }
+            else if (kind == BuiltinInstructionKind.CLEARBIT)
+            {
+                _module.Emit(Instruction.Reg2(OpCode.BitNot, maskReg, maskReg));
+                _module.Emit(Instruction.Reg3(OpCode.BitAnd, valReg, valReg, maskReg));
+            }
+            else
+            {
+                _module.Emit(Instruction.Reg3(OpCode.BitXor, valReg, valReg, maskReg));
+            }
+
+            _emitter.EmitResolvedStoreInt(dst.Variable, valReg, dst.Subscripts.Length, s0, s1, s2);
         }
 
         private void CompileRefInstruction(bool byName, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
