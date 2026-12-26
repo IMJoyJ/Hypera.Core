@@ -79,7 +79,7 @@ public interface INondeterministicBoundary
     /// <summary>Reads host pointer coordinate for <c>MOUSEX</c> / <c>MOUSEY</c>.</summary>
     int ReadMouseCoordinate(bool isY, int liveValue);
 
-    /// <summary>Reads host elapsed animation milliseconds for <c>SPRITEGETCOLOR</c>.</summary>
+    /// <summary>Reads host elapsed animation milliseconds for <c>SPRITEGETCOLOR</c> and <c>GDRAWSPRITE</c>.</summary>
     long ReadElapsedAnimationMs(long liveValue);
 
     ImmutableArray<PluginTaskNews> ReadTaskNews(ImmutableArray<PluginTaskNews> arrived, bool isWaiting) => arrived;

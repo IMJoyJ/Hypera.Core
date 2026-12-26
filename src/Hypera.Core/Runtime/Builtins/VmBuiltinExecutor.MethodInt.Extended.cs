@@ -73,24 +73,6 @@ internal static partial class VmBuiltinExecutor
             case BuiltinMethodKind.GDRAWTEXT:
                 return engine.Graphics.DrawText(engine.CanvasId(w.GetInt(0)), w.GetStr(1), w.HasArg(2) ? (int)w.GetInt(2) : 0, w.HasArg(3) ? (int)w.GetInt(3) : 0) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWG:
-            {
-                long[,]? cm = null;
-                if (w.HasArg(10) && w.GetTag(10) == CallArgTag.ByRef)
-                {
-                    ReadOnlySpan<long> flat = w.ResolveRefIntSpan(10);
-                    if (flat.Length >= 25)
-                    {
-                        cm = new long[5, 5];
-                        for (int r = 0; r < 5; r++)
-                        {
-                            for (int c = 0; c < 5; c++)
-                            {
-                                cm[r, c] = flat[(r * 5) + c];
-                            }
-                        }
-                    }
-                }
-
                 return engine.Graphics.DrawGraphics(
                     engine.CanvasId(w.GetInt(0)),
                     engine.CanvasId(w.GetInt(1)),
@@ -102,8 +84,7 @@ internal static partial class VmBuiltinExecutor
                     (int)w.GetInt(7),
                     (int)w.GetInt(8),
                     (int)w.GetInt(9),
-                    cm) ? 1L : 0L;
-            }
+                    TryReadColorMatrix5x5(w, 10)) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWGWITHMASK:
                 return engine.Graphics.DrawGraphicsWithMask(engine.CanvasId(w.GetInt(0)), engine.CanvasId(w.GetInt(1)), engine.CanvasId(w.GetInt(2)), (int)w.GetInt(3), (int)w.GetInt(4)) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWGWITHROTATE:
@@ -111,14 +92,23 @@ internal static partial class VmBuiltinExecutor
             case BuiltinMethodKind.GROTATE:
                 return engine.Graphics.Rotate(engine.CanvasId(w.GetInt(0)), (float)w.GetInt(1), w.HasArg(2) ? (float)w.GetInt(2) : 0f, w.HasArg(3) ? (float)w.GetInt(3) : 0f) ? 1L : 0L;
             case BuiltinMethodKind.GDRAWSPRITE:
+            {
+                string spriteName = engine.FindSprite(w.GetStr(1));
+                long elapsedMs = engine.Sprites.TryGetDefinition(spriteName, out SpriteDefinition spriteDef) &&
+                                 spriteDef.Frames.Count > 1
+                    ? engine.Boundary.ReadElapsedAnimationMs(engine.ElapsedAnimationMs)
+                    : 0L;
                 return engine.Graphics.DrawSprite(
                     engine.CanvasId(w.GetInt(0)),
                     engine.Sprites,
-                    engine.FindSprite(w.GetStr(1)),
+                    spriteName,
                     w.HasArg(2) ? (int)w.GetInt(2) : 0,
                     w.HasArg(3) ? (int)w.GetInt(3) : 0,
                     w.HasArg(4) ? (int)w.GetInt(4) : null,
-                    w.HasArg(5) ? (int)w.GetInt(5) : null) ? 1L : 0L;
+                    w.HasArg(5) ? (int)w.GetInt(5) : null,
+                    TryReadColorMatrix5x5(w, 6),
+                    elapsedMs) ? 1L : 0L;
+            }
             case BuiltinMethodKind.GSAVE:
                 return engine.SaveImage(engine.CanvasId(w.GetInt(0)), w.GetInt(1)) ? 1L : 0L;
             case BuiltinMethodKind.GLOAD:
@@ -520,5 +510,30 @@ internal static partial class VmBuiltinExecutor
             default:
                 return 0L;
         }
+    }
+
+    private static long[,]? TryReadColorMatrix5x5(CallWindow w, int argIndex)
+    {
+        if (!w.HasArg(argIndex) || w.GetTag(argIndex) != CallArgTag.ByRef)
+        {
+            return null;
+        }
+
+        ReadOnlySpan<long> flat = w.ResolveRefIntSpan(argIndex);
+        if (flat.Length < 25)
+        {
+            return null;
+        }
+
+        long[,] cm = new long[5, 5];
+        for (int r = 0; r < 5; r++)
+        {
+            for (int c = 0; c < 5; c++)
+            {
+                cm[r, c] = flat[(r * 5) + c];
+            }
+        }
+
+        return cm;
     }
 }
