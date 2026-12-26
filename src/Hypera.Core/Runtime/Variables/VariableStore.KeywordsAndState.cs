@@ -288,7 +288,7 @@ public sealed partial class VariableStore
                 continue;
             }
 
-            slot.ClearToZeroOrEmpty();
+            slot.ResetToInitialValues();
         }
 
         DataTables.ResetGlobalAndStatic();

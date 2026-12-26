@@ -384,6 +384,140 @@ public sealed class ConfigVarExtAndErdTests
         Assert.Equal("global_v", vars.Maps.Get("G_MAP", "k"));
     }
 
+    [Fact]
+    public void ResetGlobal_RestoresDeclaredGlobalInitializers_ForMaterializedAndUnmaterializedSlots()
+    {
+        using var hepStream = new MemoryStream();
+        HepPackageWriter.PackEntries(
+            [
+                ("erb/Globals.erh", Utf8("""
+                    #DIM GLOBAL G_INT_MAT = 42
+                    #DIM GLOBAL G_INT_UNMAT = 99
+                    #DIMS GLOBAL G_STR_MAT = "init_mat"
+                    #DIMS GLOBAL G_STR_UNMAT = "init_unmat"
+                    #DIM GLOBAL G_INT_ARR_MAT, 4 = 10, 20
+                    #DIM GLOBAL G_INT_ARR_UNMAT, 3 = 7, 8, 9
+                    #DIMS GLOBAL G_STR_ARR_MAT, 4 = "alpha", "beta"
+                    #DIMS GLOBAL G_STR_ARR_UNMAT, 3 = "x", "y"
+                    #DIM GLOBAL G_INT_NOINIT
+                    #DIMS GLOBAL G_STR_NOINIT
+                    #DIM GLOBAL G_INT_ARR_NOINIT, 2
+                    #DIMS GLOBAL G_STR_ARR_NOINIT, 2
+                    """)),
+                ("erb/Main.erb", Utf8("""
+                    @MUTATE_GLOBALS
+                    G_INT_MAT = 123
+                    G_STR_MAT '= "changed"
+                    G_INT_ARR_MAT:0 = 100
+                    G_INT_ARR_MAT:1 = 200
+                    G_INT_ARR_MAT:2 = 300
+                    G_INT_ARR_MAT:3 = 400
+                    G_STR_ARR_MAT:0 '= "changed0"
+                    G_STR_ARR_MAT:1 '= "changed1"
+                    G_STR_ARR_MAT:2 '= "changed2"
+                    G_STR_ARR_MAT:3 '= "changed3"
+                    G_INT_NOINIT = 555
+                    G_STR_NOINIT '= "temp"
+                    G_INT_ARR_NOINIT:0 = 11
+                    G_INT_ARR_NOINIT:1 = 22
+                    G_STR_ARR_NOINIT:0 '= "s0"
+                    G_STR_ARR_NOINIT:1 '= "s1"
+                    GLOBAL:0 = 777
+                    GLOBAL:5 = 888
+                    GLOBALS:0 '= "g0"
+                    GLOBALS:3 '= "g3"
+                    RETURN
+
+                    @DO_RESETGLOBAL
+                    RESETGLOBAL
+                    RETURN
+                    """)),
+            ],
+            hepStream);
+
+        hepStream.Position = 0;
+        using var vfs = new HepArchiveVfs(hepStream, "resetglobal_init.hep");
+        var compileOpts = CompilerOptions.Default with { IgnoreUncalledFunction = false };
+        GameData gameData = CsvGameDataLoader.Default.Load(vfs, compileOpts);
+        CompilerExternalContext ext = CompilerExternalContext.FromGameData(gameData, ignoreCase: true);
+        BytecodeModule module = new ErbProjectCompiler(compileOpts, ext).CompileProject(vfs, throwOnError: true).Module;
+
+        using var engine = new EmueraEngine(module, vfs, options: RuntimeOptions.Default);
+        engine.ApplyGameData(gameData);
+        VariableStore vars = engine.FastVariables!;
+
+        void RunFunc(string name)
+        {
+            engine.PushEntryFrame(module.Functions.First(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal(EngineStepStatus.Completed, engine.Step());
+        }
+
+        // Mutate a subset of global variables so those slots are materialized while leaving *_UNMAT untouched.
+        RunFunc("MUTATE_GLOBALS");
+        Assert.Equal(123L, vars.GetInt("G_INT_MAT"));
+        Assert.Equal("changed", vars.GetStr("G_STR_MAT"));
+        Assert.Equal(100L, vars.GetInt("G_INT_ARR_MAT", 0));
+        Assert.Equal(300L, vars.GetInt("G_INT_ARR_MAT", 2));
+        Assert.Equal("changed0", vars.GetStr("G_STR_ARR_MAT", 0));
+        Assert.Equal("changed2", vars.GetStr("G_STR_ARR_MAT", 2));
+        Assert.Equal(555L, vars.GetInt("G_INT_NOINIT"));
+        Assert.Equal("temp", vars.GetStr("G_STR_NOINIT"));
+        Assert.Equal(777L, vars.GetInt("GLOBAL", 0));
+        Assert.Equal("g0", vars.GetStr("GLOBALS", 0));
+
+        // Execute RESETGLOBAL while *_UNMAT slots are still unmaterialized.
+        RunFunc("DO_RESETGLOBAL");
+
+        // Materialized scalar and 1D array globals with initializers must restore declared initializers
+        // (with trailing elements of partially initialized arrays returning 0 / "").
+        Assert.Equal(42L, vars.GetInt("G_INT_MAT"));
+        Assert.Equal("init_mat", vars.GetStr("G_STR_MAT"));
+        Assert.Equal(10L, vars.GetInt("G_INT_ARR_MAT", 0));
+        Assert.Equal(20L, vars.GetInt("G_INT_ARR_MAT", 1));
+        Assert.Equal(0L, vars.GetInt("G_INT_ARR_MAT", 2));
+        Assert.Equal(0L, vars.GetInt("G_INT_ARR_MAT", 3));
+        Assert.Equal("alpha", vars.GetStr("G_STR_ARR_MAT", 0));
+        Assert.Equal("beta", vars.GetStr("G_STR_ARR_MAT", 1));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_ARR_MAT", 2));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_ARR_MAT", 3));
+
+        // Unmaterialized global slots with initializers behave identically after RESETGLOBAL.
+        Assert.Equal(99L, vars.GetInt("G_INT_UNMAT"));
+        Assert.Equal("init_unmat", vars.GetStr("G_STR_UNMAT"));
+        Assert.Equal(7L, vars.GetInt("G_INT_ARR_UNMAT", 0));
+        Assert.Equal(8L, vars.GetInt("G_INT_ARR_UNMAT", 1));
+        Assert.Equal(9L, vars.GetInt("G_INT_ARR_UNMAT", 2));
+        Assert.Equal("x", vars.GetStr("G_STR_ARR_UNMAT", 0));
+        Assert.Equal("y", vars.GetStr("G_STR_ARR_UNMAT", 1));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_ARR_UNMAT", 2));
+
+        // Uninitialized globals and built-in GLOBAL / GLOBALS reset to 0 / "".
+        Assert.Equal(0L, vars.GetInt("G_INT_NOINIT"));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_NOINIT"));
+        Assert.Equal(0L, vars.GetInt("G_INT_ARR_NOINIT", 0));
+        Assert.Equal(0L, vars.GetInt("G_INT_ARR_NOINIT", 1));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_ARR_NOINIT", 0));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_ARR_NOINIT", 1));
+        Assert.Equal(0L, vars.GetInt("GLOBAL", 0));
+        Assert.Equal(0L, vars.GetInt("GLOBAL", 5));
+        Assert.Equal(string.Empty, vars.GetStr("GLOBALS", 0));
+        Assert.Equal(string.Empty, vars.GetStr("GLOBALS", 3));
+
+        // Mutating again and running a second RESETGLOBAL still restores declared initializers.
+        RunFunc("MUTATE_GLOBALS");
+        RunFunc("DO_RESETGLOBAL");
+        Assert.Equal(42L, vars.GetInt("G_INT_MAT"));
+        Assert.Equal("init_mat", vars.GetStr("G_STR_MAT"));
+        Assert.Equal(10L, vars.GetInt("G_INT_ARR_MAT", 0));
+        Assert.Equal(20L, vars.GetInt("G_INT_ARR_MAT", 1));
+        Assert.Equal(0L, vars.GetInt("G_INT_ARR_MAT", 2));
+        Assert.Equal("alpha", vars.GetStr("G_STR_ARR_MAT", 0));
+        Assert.Equal("beta", vars.GetStr("G_STR_ARR_MAT", 1));
+        Assert.Equal(string.Empty, vars.GetStr("G_STR_ARR_MAT", 2));
+        Assert.Equal(0L, vars.GetInt("GLOBAL", 0));
+        Assert.Equal(string.Empty, vars.GetStr("GLOBALS", 0));
+    }
+
     // -------------------------------------------------------------------------
     // 3. Runtime DRAWLINESTR returns full repeated line (cached), GETCONFIGS returns raw unit
     // -------------------------------------------------------------------------
