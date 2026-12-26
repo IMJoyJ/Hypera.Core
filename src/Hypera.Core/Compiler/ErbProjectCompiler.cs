@@ -172,14 +172,14 @@ public sealed partial class ErbProjectCompiler
         {
             int fileId = moduleBuilder.SourceMap.GetOrAddFile(erhPath);
             string text = vfs.ReadAllText(erhPath);
-            ImmutableArray<PreprocessedLine> lines = preprocessor.PreprocessFile(
+            preprocessor.PreprocessFile(
                 fileId,
                 erhPath,
                 text,
                 diagnostics,
-                symbols.IsMacroDefined,
+                onActiveLine: line => erhCompiler.ProcessHeaderLine(line, diagnostics),
+                isMacroDefined: symbols.IsMacroDefined,
                 isErhFile: true);
-            erhCompiler.ProcessHeaderLines(lines, diagnostics);
         }
 
         symbols.SortExtensions();

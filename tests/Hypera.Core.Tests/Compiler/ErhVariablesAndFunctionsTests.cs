@@ -39,6 +39,68 @@ public sealed class ErhVariablesAndFunctionsTests
     }
 
     [Fact]
+    public void ErhCompiler_SameFileDefine_IsVisibleToSubsequentIfAndElseIf()
+    {
+        string erh = """
+            #DEFINE FLAG_A
+            [IF FLAG_A]
+            #DIM VAL_A = 11
+            [ELSE]
+            #DIM VAL_A = 99
+            [ENDIF]
+
+            [IF MISSING_FLAG]
+            #DIM VAL_B = 98
+            [ELSEIF FLAG_A]
+            #DEFINE FLAG_B
+            [ENDIF]
+
+            [IF FLAG_B]
+            #DIM VAL_B = 22
+            [ELSE]
+            #DIM VAL_B = 97
+            [ENDIF]
+
+            [IF 0]
+            #DEFINE INACTIVE_FLAG
+            [ENDIF]
+
+            [IF INACTIVE_FLAG]
+            #DIM FALLBACK = 96
+            [ELSE]
+            #DIM FALLBACK = 33
+            [ENDIF]
+
+            {
+            #DEFINE CONT_FLAG (20
+                + 24)
+            }
+            [IF CONT_FLAG]
+            #DIM VAL_CONT = CONT_FLAG
+            [ELSE]
+            #DIM VAL_CONT = 95
+            [ENDIF]
+            """;
+
+        string erb = """
+            @MAIN
+            A:0 = VAL_A
+            A:1 = VAL_B
+            A:2 = FALLBACK
+            A:3 = VAL_CONT
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(
+            erb,
+            erhSource: erh,
+            options: CompilerOptions.Default with { ReplaceContinuationBR = " " });
+        Assert.Equal(11L, run.GetInt("A", 0));
+        Assert.Equal(22L, run.GetInt("A", 1));
+        Assert.Equal(33L, run.GetInt("A", 2));
+        Assert.Equal(44L, run.GetInt("A", 3));
+    }
+
+    [Fact]
     public void ErhCompiler_RejectsParameterizedDefine_AndCircularMacroRecursion()
     {
         string paramMacroErh = "#DEFINE ADD_TWO(X) ((X) + 2)";

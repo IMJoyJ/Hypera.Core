@@ -96,11 +96,30 @@ public sealed partial class ErbPreprocessor
         Func<string, bool>? isMacroDefined = null,
         bool isErhFile = false)
     {
+        var output = new List<PreprocessedLine>();
+        PreprocessFile(fileId, virtualPath, sourceText, diagnostics, output.Add, isMacroDefined, isErhFile);
+        return [.. output];
+    }
+
+    /// <summary>
+    /// Preprocesses all lines of a single script file, invoking <paramref name="onActiveLine"/> for each active
+    /// logical line as soon as it is produced so callers (such as <see cref="ErhCompiler"/>) can update macro state
+    /// before subsequent <c>[IF]</c> or <c>[ELSEIF]</c> directives are evaluated.
+    /// </summary>
+    public void PreprocessFile(
+        int fileId,
+        string virtualPath,
+        string sourceText,
+        DiagnosticBag diagnostics,
+        Action<PreprocessedLine> onActiveLine,
+        Func<string, bool>? isMacroDefined = null,
+        bool isErhFile = false)
+    {
         ArgumentNullException.ThrowIfNull(sourceText);
         ArgumentNullException.ThrowIfNull(diagnostics);
+        ArgumentNullException.ThrowIfNull(onActiveLine);
 
         string[] physicalLines = SplitPhysicalLines(sourceText);
-        var output = new List<PreprocessedLine>(physicalLines.Length);
         var ppState = new FilePreprocessorState(_isDebugMode, isMacroDefined);
         string continuationSeparator = UnquoteContinuationSeparator(_options.ReplaceContinuationBR);
         bool applyRename = isErhFile
@@ -226,7 +245,7 @@ public sealed partial class ErbPreprocessor
                 int joinedStart = SkipLeadingWhitespaceAndCommentPrefixes(joined, 0);
                 if (joinedStart < joined.Length)
                 {
-                    output.Add(new PreprocessedLine(
+                    onActiveLine(new PreprocessedLine(
                         fileId,
                         virtualPath,
                         lineNo,
@@ -239,7 +258,7 @@ public sealed partial class ErbPreprocessor
                 continue;
             }
 
-            output.Add(new PreprocessedLine(
+            onActiveLine(new PreprocessedLine(
                 fileId,
                 virtualPath,
                 lineNo,
@@ -250,7 +269,6 @@ public sealed partial class ErbPreprocessor
         }
 
         ppState.VerifyEndOfFile(fileId, virtualPath, Math.Max(1, physicalLines.Length), diagnostics);
-        return [.. output];
     }
 
     private string ApplyRename(string line)
