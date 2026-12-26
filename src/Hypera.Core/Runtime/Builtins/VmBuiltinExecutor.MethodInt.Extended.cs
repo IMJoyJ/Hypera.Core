@@ -408,7 +408,7 @@ internal static partial class VmBuiltinExecutor
                 return engine.Boundary.ReadMouseCoordinate(isY: false, engine.MouseX);
 
             case BuiltinMethodKind.MOUSEY:
-                return engine.Boundary.ReadMouseCoordinate(isY: true, engine.MouseY);
+                return engine.Boundary.ReadMouseCoordinate(isY: true, engine.MouseY - engine.Viewport.LogicalHeight);
 
             case BuiltinMethodKind.ISACTIVE:
                 return engine.Boundary.ReadWindowActive(engine.IsWindowActive) ? 1L : 0L;

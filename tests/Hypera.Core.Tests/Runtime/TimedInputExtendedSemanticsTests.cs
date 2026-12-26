@@ -530,7 +530,7 @@ RETURN
         engine.SubmitInput(new InputResponse(
             binputGen,
             IntValue: 10,
-            HitTest: new InputHitTestSlots(false, -1, -1, -1, 10, 10, MouseButton: 3, ModifierKeyBits: InputHitTestSlots.ShiftKeyBit)));
+            HitTest: new InputHitTestSlots(false, -1, -1, -1, 10, 10, MouseButton: InputHitTestSlots.MouseButtonMiddle, ModifierKeyBits: InputHitTestSlots.ShiftKeyBit)));
 
         // 3. All remaining skipped inputs finish immediately with zero further WaitingInput suspensions!
         StepUntilNotRunning(engine);
@@ -629,7 +629,7 @@ RETURN CNT
         InputRequest req2 = Assert.IsType<InputRequest>(engine.PendingInputRequest);
         engine.SubmitInput(new InputResponse(
             req2.GenerationId,
-            HitTest: new InputHitTestSlots(false, -1, -1, -1, 0, 0, MouseButton: 1)));
+            HitTest: new InputHitTestSlots(false, -1, -1, -1, 0, 0, MouseButton: InputHitTestSlots.MouseButtonLeft)));
         StepUntilNotRunning(engine);
 
         Assert.Equal(EngineStepStatus.Completed, engine.Status);

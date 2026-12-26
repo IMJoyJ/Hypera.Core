@@ -109,15 +109,17 @@ public sealed class SuspensionInputAndSystemFlowTests
             Result6HoverOrAuxColor: 0x778899,
             LogicalX: 320,
             LogicalY: 240,
-            MouseButton: 1);
+            MouseButton: InputHitTestSlots.MouseButtonLeft);
 
-        engine.SubmitInput(new InputResponse(mkGen, StringValue: "BTN_OK", HitTest: hit));
+        engine.SubmitInput(new InputResponse(mkGen, IntValue: 200, StringValue: "BTN_OK", HitTest: hit));
         // Verify INPUTMOUSEKEY slots immediately upon delivery (before ReturnVoid resets RESULT:0 to 0)
-        Assert.Equal(1L, engine.FastVariables.GetInt("RESULT", 0)); // Mouse click type = 1
-        Assert.Equal(1L, engine.FastVariables.GetInt("RESULT", 1)); // MouseButton
-        Assert.Equal(320L, engine.FastVariables.GetInt("RESULT", 2));
-        Assert.Equal(240L, engine.FastVariables.GetInt("RESULT", 3));
-        Assert.Equal(0x112233L, engine.FastVariables.GetInt("RESULT", 4));
+        Assert.Equal(1L, engine.FastVariables.GetInt("RESULT", 0));                                   // Mouse click type = 1
+        Assert.Equal(InputHitTestSlots.MouseButtonLeft, engine.FastVariables.GetInt("RESULT", 1));    // WinForms MouseButtons.Left
+        Assert.Equal(320L, engine.FastVariables.GetInt("RESULT", 2));                                 // LogicalX
+        Assert.Equal(240L - engine.Viewport.LogicalHeight, engine.FastVariables.GetInt("RESULT", 3)); // Bottom-origin Y
+        Assert.Equal(0x445566L, engine.FastVariables.GetInt("RESULT", 4));                            // CBG button-map color
+        Assert.Equal(200L, engine.FastVariables.GetInt("RESULT", 5));                                 // Clicked integer button value
+        Assert.Equal(0x778899L, engine.FastVariables.GetInt("RESULT", 6));                            // HTML <img srcm> mapped color
         Assert.Equal("BTN_OK", engine.FastVariables.Results);
         Assert.Equal(EngineStepStatus.Completed, engine.Step());
     }

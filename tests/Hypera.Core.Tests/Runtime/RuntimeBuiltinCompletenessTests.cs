@@ -643,7 +643,7 @@ public sealed class RuntimeBuiltinCompletenessTests
         Assert.Equal(1L, GetInt(vars, "A", 0));
         Assert.Equal(0L, GetInt(vars, "A", 1));
         Assert.Equal(320L, GetInt(vars, "A", 2));
-        Assert.Equal(240L, GetInt(vars, "A", 3));
+        Assert.Equal(240L - engine.Viewport.LogicalHeight, GetInt(vars, "A", 3));
         Assert.Equal("105", GetStr(vars, "STR", 0));
         Assert.Equal(1L, GetInt(vars, "A", 4));
         Assert.Equal(1L, GetInt(vars, "A", 5));
