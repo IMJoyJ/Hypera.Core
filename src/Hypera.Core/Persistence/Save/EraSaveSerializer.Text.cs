@@ -53,7 +53,7 @@ public static partial class EraSaveSerializer
         using var sr = new SaveTextReader(text, limits);
         long uniqueCode = ReadLineLong(sr);
         long scriptVersion = ReadLineLong(sr);
-        string saveText = UnescapeTextLine(sr.ReadLine() ?? string.Empty);
+        string saveText = UnescapeTextLine(ReadRequiredLine(sr));
 
         string? fourthLine = sr.ReadLine();
         var characters = new List<EraCharacterSaveData>();
@@ -81,10 +81,10 @@ public static partial class EraSaveSerializer
                 var chara = new EraCharacterSaveData
                 {
                     No = ReadLineLong(sr),
-                    Name = UnescapeTextLine(sr.ReadLine() ?? string.Empty),
-                    CallName = UnescapeTextLine(sr.ReadLine() ?? string.Empty),
-                    NickName = UnescapeTextLine(sr.ReadLine() ?? string.Empty),
-                    MasterName = UnescapeTextLine(sr.ReadLine() ?? string.Empty),
+                    Name = UnescapeTextLine(ReadRequiredLine(sr)),
+                    CallName = UnescapeTextLine(ReadRequiredLine(sr)),
+                    NickName = UnescapeTextLine(ReadRequiredLine(sr)),
+                    MasterName = UnescapeTextLine(ReadRequiredLine(sr)),
                     IsAssi = ReadLineLong(sr),
                 };
 
@@ -774,9 +774,17 @@ public static partial class EraSaveSerializer
 
     private static long ReadLineLong(StringReader sr)
     {
-        string? line = sr.ReadLine();
-        return line is not null && long.TryParse(line.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long v) ? v : 0L;
+        string? line = sr.ReadLine() ?? throw CutShort();
+        if (!long.TryParse(line.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long value))
+        {
+            throw new InvalidDataException($"Invalid integer line in save header: '{line}'.");
+        }
+
+        return value;
     }
+
+    private static string ReadRequiredLine(StringReader sr) =>
+        sr.ReadLine() ?? throw CutShort();
 
     private static string EscapeTextLine(string value) =>
         (value ?? string.Empty).Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n");
