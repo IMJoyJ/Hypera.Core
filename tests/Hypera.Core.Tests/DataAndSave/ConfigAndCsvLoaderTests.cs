@@ -753,19 +753,30 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal("Part 1; Part 2; &#x2665;", gameBase.Info);
         Assert.Equal("https://example.invalid/game?a=1;b=2", gameBase.Url);
 
-        // 4. ParseRenameCsv: preserves semicolons in column 0 without dropping column 1 macro keys.
+        // 4. ParseRenameCsv: preserves semicolons and leading/trailing/whitespace-only characters in column 0 without dropping column 1 macro keys.
         string renameCsv =
             "; Rename comment\n" +
             "   ; Indented rename comment\n" +
+            "   \t  \n" +
             "&amp;,[[AMP]]\n" +
             "&#x2665;;&#x2661;,[[HEARTS]]\n" +
-            "foo;bar,[[SEMI_PAIR]]\n";
+            "foo;bar,[[SEMI_PAIR]]\n" +
+            "PRINTFORM ,[[PF]]\r\n" +
+            "  INDENT,[[IND]]\n" +
+            "  BOTH  ,[[BOTH]],extra ignored column\n" +
+            "  ,[[SPACE]] \n" +
+            ",[[EMPTY]]\n";
 
         Dictionary<string, string> renames = CsvGameDataLoader.ParseRenameCsv(renameCsv);
-        Assert.Equal(3, renames.Count);
+        Assert.Equal(8, renames.Count);
         Assert.Equal("&amp;", renames["[[AMP]]"]);
         Assert.Equal("&#x2665;;&#x2661;", renames["[[HEARTS]]"]);
         Assert.Equal("foo;bar", renames["[[SEMI_PAIR]]"]);
+        Assert.Equal("PRINTFORM ", renames["[[PF]]"]);
+        Assert.Equal("  INDENT", renames["[[IND]]"]);
+        Assert.Equal("  BOTH  ", renames["[[BOTH]]"]);
+        Assert.Equal("  ", renames["[[SPACE]]"]);
+        Assert.Equal(string.Empty, renames["[[EMPTY]]"]);
 
         // 5. ParseReplaceConfig: preserves inline semicolons in string values while parsing trailing-comment numerics.
         string replaceCsv =

@@ -249,14 +249,23 @@ public sealed partial class CsvGameDataLoader
     public static Dictionary<string, string> ParseRenameCsv(string csvText, StringComparer? comparer = null)
     {
         var dict = new Dictionary<string, string>(comparer ?? StringComparer.Ordinal);
-        foreach (string[] cols in ReadCsvRows(csvText))
+        using var reader = new StringReader(csvText);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
         {
+            ReadOnlySpan<char> trimmedStart = line.AsSpan().TrimStart();
+            if (trimmedStart.Length == 0 || trimmedStart[0] == ';')
+            {
+                continue;
+            }
+
+            string[] cols = line.Split(',');
             if (cols.Length < 2)
             {
                 continue;
             }
 
-            string value = cols[0].Trim();
+            string value = cols[0];
             string key = cols[1].Trim();
             if (key.Length == 0)
             {

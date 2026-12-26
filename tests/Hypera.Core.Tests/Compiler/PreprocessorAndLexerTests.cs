@@ -1,5 +1,6 @@
 using Hypera.Compiler;
 using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Xunit;
 
@@ -61,6 +62,27 @@ public sealed class PreprocessorAndLexerTests
         ExecutedRun releaseRun = CompilerTestHarness.CompileAndRun(erb, options: options, external: externalRelease);
         Assert.Equal(150L, releaseRun.GetInt("A", 0));
         Assert.Equal(300L, releaseRun.GetInt("A", 1));
+    }
+
+    [Fact]
+    public void Preprocessor_RenameCsv_PreservesColumn0WhitespaceEndToEnd()
+    {
+        Dictionary<string, string> renameDict = CsvGameDataLoader.ParseRenameCsv("PRINTFORM ,[[PF]]\n");
+        CompilerOptions options = CompilerOptions.Default with { UseRenameFile = true };
+
+        var preprocessor = new ErbPreprocessor(options, renameDictionary: renameDict);
+        var diagnostics = new DiagnosticBag();
+        var lines = preprocessor.PreprocessFile(0, "ERB/MAIN.ERB", "[[PF]]Hello\n", diagnostics);
+
+        Assert.Equal(0, diagnostics.Count);
+        Assert.Single(lines);
+        Assert.Equal("PRINTFORM Hello", lines[0].Text);
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(
+            "@MAIN\n[[PF]]Hello\n",
+            options: options,
+            external: new CompilerExternalContext { RenameDictionary = renameDict });
+        Assert.Equal(["Hello"], run.PrintedLines);
     }
 
     [Fact]
