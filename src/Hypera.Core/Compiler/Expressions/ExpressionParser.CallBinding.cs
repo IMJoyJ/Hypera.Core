@@ -361,7 +361,7 @@ public sealed partial class ExpressionParser
                     }
                 }
 
-                return new BuiltinMethodCallExpr(spec, resolvedArgs, callSpan);
+                return new BuiltinMethodCallExpr(spec, resolvedArgs, callSpan, MatchedOverload: ov);
             }
 
             lastMismatchReason = mismatch;

@@ -318,4 +318,30 @@ public sealed class SubsystemsAndStringOpsTests
         Assert.Equal("A", groups[2]);
         Assert.Equal("202", groups[4]);
     }
+
+    [Fact]
+    public void MapStore_GetKeysToSpan_PreservesTrailingSlotsAndMissingMap()
+    {
+        var maps = new MapStore();
+        Assert.Equal(1L, maps.Create("m"));
+        Assert.Equal(1L, maps.Set("m", "k1", "v1"));
+        Assert.Equal(1L, maps.Set("m", "k2", "v2"));
+
+        string[] dest = ["old0", "old1", "keep2", "keep3"];
+        int count = maps.GetKeysToSpan("m", dest);
+        Assert.Equal(2, count);
+        Assert.Equal(["k1", "k2"], dest[..2].OrderBy(static k => k).ToArray());
+        Assert.Equal("keep2", dest[2]);
+        Assert.Equal("keep3", dest[3]);
+
+        // Missing map returns 0 without modifying destination.
+        dest = ["x0", "x1"];
+        Assert.Equal(0, maps.GetKeysToSpan("missing", dest));
+        Assert.Equal(["x0", "x1"], dest);
+
+        // Overflow: destination smaller than map.Count writes up to length and returns map.Count.
+        string[] small = ["only"];
+        Assert.Equal(2, maps.GetKeysToSpan("m", small));
+        Assert.Contains(small[0], new[] { "k1", "k2" });
+    }
 }

@@ -395,9 +395,18 @@ internal static partial class VmBuiltinExecutor
                     return maps.GetKeysCsv(name);
                 }
 
-                if (w.Count == 3 && w.GetTag(1) == CallArgTag.ByRef)
+                if (maps.Exists(name) == 0)
                 {
-                    if (w.GetInt(2) == 0) return string.Empty;
+                    return string.Empty;
+                }
+
+                if (w.Count >= 2 && w.GetTag(1) == CallArgTag.ByRef)
+                {
+                    if (w.GetInt(2, 1L) == 0)
+                    {
+                        return string.Empty;
+                    }
+
                     vars.Result = maps.GetKeysToSpan(name, w.ResolveRefStrSpan(1));
                     return string.Empty;
                 }
