@@ -95,6 +95,63 @@ internal static partial class VmBuiltinExecutor
             return vars.GetIntSpan(slotId);
         }
 
+        public bool TryResolveRefIntArray(
+            int index,
+            out ReadOnlySpan<long> span,
+            out int rank,
+            out int dim0,
+            out int dim1,
+            out int dim2,
+            out int fixedIdx0)
+        {
+            var (slotId, origin, packedFixedIdx0) = GetByRef(index);
+            if (origin is VariableSlotOrigin.FrameLocal or VariableSlotOrigin.RefPassthrough)
+            {
+                FrameLocalStorage local = Frame.LocalSlots[slotId];
+                if (local.ValueKind == VariableValueKind.Str)
+                {
+                    span = default;
+                    rank = dim0 = dim1 = dim2 = 0;
+                    fixedIdx0 = -1;
+                    return false;
+                }
+
+                span = local.GetIntSpan();
+                rank = local.Rank;
+                dim0 = local.Dim0;
+                dim1 = local.Dim1;
+                dim2 = local.Dim2;
+                fixedIdx0 = packedFixedIdx0;
+                return true;
+            }
+
+            VariableStore vars = Engine.RequireVariableStore();
+            VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
+            if (slot.ValueKind == VariableValueKind.Str)
+            {
+                span = default;
+                rank = dim0 = dim1 = dim2 = 0;
+                fixedIdx0 = -1;
+                return false;
+            }
+
+            rank = slot.Rank;
+            dim0 = slot.Dim0;
+            dim1 = slot.Dim1;
+            dim2 = slot.Dim2;
+            if (slot.IsCharaData)
+            {
+                int charaIdx = packedFixedIdx0 >= 0 ? packedFixedIdx0 : checked((int)vars.Target);
+                span = vars.Characters.GetIntSpan(charaIdx, slotId);
+                fixedIdx0 = -1;
+                return true;
+            }
+
+            span = vars.GetIntSpan(slotId);
+            fixedIdx0 = packedFixedIdx0;
+            return true;
+        }
+
         public Span<string> ResolveRefStrSpan(int index)
         {
             var (slotId, origin, fixedIdx0) = GetByRef(index);

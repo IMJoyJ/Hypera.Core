@@ -515,8 +515,47 @@ internal static partial class VmBuiltinExecutor
             return null;
         }
 
-        ReadOnlySpan<long> flat = w.ResolveRefIntSpan(argIndex);
-        if (flat.Length < 25)
+        if (!w.TryResolveRefIntArray(
+                argIndex,
+                out ReadOnlySpan<long> span,
+                out int rank,
+                out int dim0,
+                out int dim1,
+                out int dim2,
+                out int fixedIdx0))
+        {
+            return null;
+        }
+
+        int baseOffset;
+        int rowStride;
+        if (rank == 2)
+        {
+            if (dim0 < 5 || dim1 < 5)
+            {
+                return null;
+            }
+
+            baseOffset = 0;
+            rowStride = dim1;
+        }
+        else if (rank == 3)
+        {
+            int slice = fixedIdx0 >= 0 ? fixedIdx0 : 0;
+            if ((uint)slice >= (uint)dim0 || dim1 < 5 || dim2 < 5)
+            {
+                return null;
+            }
+
+            baseOffset = checked(slice * dim1 * dim2);
+            rowStride = dim2;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (baseOffset + (4 * rowStride) + 4 >= span.Length)
         {
             return null;
         }
@@ -524,9 +563,10 @@ internal static partial class VmBuiltinExecutor
         long[,] cm = new long[5, 5];
         for (int r = 0; r < 5; r++)
         {
+            int rowBase = baseOffset + (r * rowStride);
             for (int c = 0; c < 5; c++)
             {
-                cm[r, c] = flat[(r * 5) + c];
+                cm[r, c] = span[rowBase + c];
             }
         }
 
