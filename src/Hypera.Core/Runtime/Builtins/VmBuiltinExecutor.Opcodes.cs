@@ -404,19 +404,25 @@ internal static partial class VmBuiltinExecutor
                 break;
 
             case OpCode.CbgSetGraphics:
-                engine.ConsoleBuffer.CbgSetGraphics(engine.ShownCanvasId(ir[insn.B]), (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
-                if (insn.A < ir.Length) ir[insn.A] = 1L;
+            {
+                bool ok = engine.ConsoleBuffer.CbgSetGraphics(engine.ShownCanvasId(ir[insn.B]), (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
+                if (insn.A < ir.Length) ir[insn.A] = ok ? 1L : 0L;
                 break;
+            }
 
             case OpCode.CbgSetButtonMap:
-                engine.ConsoleBuffer.CbgSetButtonMap(engine.ShownCanvasId(ir[insn.B]));
-                if (insn.A < ir.Length) ir[insn.A] = 1L;
+            {
+                bool ok = engine.ConsoleBuffer.CbgSetButtonMap(engine.ShownCanvasId(ir[insn.B]));
+                if (insn.A < ir.Length) ir[insn.A] = ok ? 1L : 0L;
                 break;
+            }
 
             case OpCode.CbgSetSprite:
-                engine.ConsoleBuffer.CbgSetSprite(engine.ShownSprite(sr[insn.B] ?? string.Empty), (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
-                if (insn.A < ir.Length) ir[insn.A] = 1L;
+            {
+                bool ok = engine.ConsoleBuffer.CbgSetSprite(engine.ShownSprite(sr[insn.B] ?? string.Empty), (int)ir[insn.C], (int)ir[insn.D], insn.Immediate);
+                if (insn.A < ir.Length) ir[insn.A] = ok ? 1L : 0L;
                 break;
+            }
 
             case OpCode.CbgClear:
                 engine.ConsoleBuffer.CbgClear();

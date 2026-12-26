@@ -175,24 +175,20 @@ internal static partial class VmBuiltinExecutor
                 engine.ConsoleBuffer.CbgRemoveRange((int)w.GetInt(0), (int)w.GetInt(1));
                 return 1L;
             case BuiltinMethodKind.CBGSETG:
-                engine.ConsoleBuffer.CbgSetGraphics(engine.ShownCanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3));
-                return 1L;
+                return engine.ConsoleBuffer.CbgSetGraphics(engine.ShownCanvasId(w.GetInt(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3)) ? 1L : 0L;
             case BuiltinMethodKind.CBGSETSPRITE:
-                engine.ConsoleBuffer.CbgSetSprite(engine.ShownSprite(w.GetStr(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3));
-                return 1L;
+                return engine.ConsoleBuffer.CbgSetSprite(engine.ShownSprite(w.GetStr(0)), (int)w.GetInt(1), (int)w.GetInt(2), (int)w.GetInt(3)) ? 1L : 0L;
             case BuiltinMethodKind.CBGSETBUTTONSPRITE:
-                engine.ConsoleBuffer.CbgSetButtonSprite(
+                return engine.ConsoleBuffer.CbgSetButtonSprite(
                     (int)w.GetInt(0),
                     engine.ShownSprite(w.GetStr(1)),
                     engine.ShownSprite(w.GetStr(2)),
                     (int)w.GetInt(3),
                     (int)w.GetInt(4),
                     (int)w.GetInt(5),
-                    w.HasArg(6) ? w.GetStr(6) : null);
-                return 1L;
+                    w.HasArg(6) ? w.GetStr(6) : null) ? 1L : 0L;
             case BuiltinMethodKind.CBGSETBMAPG:
-                engine.ConsoleBuffer.CbgSetButtonMap(engine.ShownCanvasId(w.GetInt(0)));
-                return 1L;
+                return engine.ConsoleBuffer.CbgSetButtonMap(engine.ShownCanvasId(w.GetInt(0))) ? 1L : 0L;
             case BuiltinMethodKind.CBGREMOVEBMAP:
                 engine.ConsoleBuffer.CbgRemoveButtonMap();
                 return 1L;

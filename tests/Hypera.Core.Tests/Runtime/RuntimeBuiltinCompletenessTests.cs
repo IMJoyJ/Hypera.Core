@@ -1053,6 +1053,167 @@ public sealed class RuntimeBuiltinCompletenessTests
         }
     }
 
+    [Fact]
+    public void CbgSetters_RejectZeroDepthAndMissingResources_WithoutMutatingBuffer()
+    {
+        const string erb = """
+            @MAIN
+            GCREATE 1, 16, 16
+            SPRITECREATE "SPR_OK", 1, 0, 0, 16, 16
+
+            ; Zero depth rejected (expression + statement forms)
+            A:0 = CBGSETG(1, 0, 0, 0)
+            CBGSETG 1, 0, 0, 0
+            A:1 = RESULT
+            A:2 = CBGSETSPRITE("SPR_OK", 0, 0, 0)
+            CBGSETSPRITE "SPR_OK", 0, 0, 0
+            A:3 = RESULT
+            A:4 = CBGSETBUTTONSPRITE(10, "SPR_OK", "SPR_OK", 0, 0, 0)
+            CBGSETBUTTONSPRITE 10, "SPR_OK", "SPR_OK", 0, 0, 0
+            A:5 = RESULT
+
+            ; Missing graphics / sprites rejected (expression + statement forms)
+            A:6 = CBGSETG(99, 0, 0, 1)
+            CBGSETG 99, 0, 0, 1
+            A:7 = RESULT
+            A:8 = CBGSETSPRITE("MISSING", 0, 0, 1)
+            CBGSETSPRITE "MISSING", 0, 0, 1
+            A:9 = RESULT
+            A:10 = CBGSETSPRITE("", 0, 0, 1)
+            A:11 = CBGSETBUTTONSPRITE(11, "MISSING", "", 0, 0, 1)
+            A:12 = CBGSETBUTTONSPRITE(12, "", "MISSING", 0, 0, 1)
+            A:13 = CBGSETBUTTONSPRITE(13, "SPR_OK", "MISSING", 0, 0, 1)
+            A:14 = CBGSETBMAPG(99)
+            CBGSETBMAPG 99
+            A:15 = RESULT
+            """;
+
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERB/MAIN.ERB", erb);
+
+        CompilationResult res = CompilerTestHarness.Compile(
+            vfs,
+            CompilerOptions.Default with { IgnoreUncalledFunction = false },
+            throwOnError: true);
+
+        using var engine = new EmueraEngine(res.Module, vfs);
+        var vars = (VariableStore)engine.Variables!;
+        res.ApplyStaticInitializers(vars);
+        engine.PushEntryFrame(res.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+
+        for (int i = 0; i <= 15; i++)
+        {
+            Assert.Equal(0L, GetInt(vars, "A", i));
+        }
+
+        ConsoleScene rejectedScene = engine.ConsoleBuffer.CaptureScene();
+        Assert.Empty(rejectedScene.CbgLayers);
+        Assert.Null(rejectedScene.CbgButtonMapGraphicsId);
+
+        // Now exercise valid calls, non-overwrite of valid button map, and empty normal/hover sprites
+        const string validErb = """
+            @MAIN
+            GCREATE 1, 16, 16
+            SPRITECREATE "SPR_OK", 1, 0, 0, 16, 16
+
+            A:0 = CBGSETBMAPG(1)
+            A:1 = CBGSETBMAPG(99)
+            CBGSETBMAPG 99
+            A:2 = RESULT
+
+            A:3 = CBGSETBUTTONSPRITE(20, "", "SPR_OK", 1, 2, -3)
+            A:4 = CBGSETBUTTONSPRITE(21, "SPR_OK", "", 3, 4, -2)
+            A:5 = CBGSETBUTTONSPRITE(22, "", "", 5, 6, -1)
+            A:6 = CBGSETG(1, 10, 20, -5)
+            A:7 = CBGSETSPRITE("SPR_OK", 30, 40, 5)
+            """;
+
+        var validVfs = new CompilerMemoryVfs();
+        validVfs.AddFile("ERB/MAIN.ERB", validErb);
+
+        CompilationResult validRes = CompilerTestHarness.Compile(
+            validVfs,
+            CompilerOptions.Default with { IgnoreUncalledFunction = false },
+            throwOnError: true);
+
+        using var validEngine = new EmueraEngine(validRes.Module, validVfs);
+        var validVars = (VariableStore)validEngine.Variables!;
+        validRes.ApplyStaticInitializers(validVars);
+        validEngine.PushEntryFrame(validRes.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(EngineStepStatus.Completed, validEngine.Step(100_000));
+
+        Assert.Equal(1L, GetInt(validVars, "A", 0));
+        Assert.Equal(0L, GetInt(validVars, "A", 1));
+        Assert.Equal(0L, GetInt(validVars, "A", 2));
+        Assert.Equal(1L, GetInt(validVars, "A", 3));
+        Assert.Equal(1L, GetInt(validVars, "A", 4));
+        Assert.Equal(1L, GetInt(validVars, "A", 5));
+        Assert.Equal(1L, GetInt(validVars, "A", 6));
+        Assert.Equal(1L, GetInt(validVars, "A", 7));
+
+        ConsoleScene validScene = validEngine.ConsoleBuffer.CaptureScene();
+        Assert.Equal(1, validScene.CbgButtonMapGraphicsId);
+        Assert.Equal(5, validScene.CbgLayers.Count);
+
+        // Verify dedicated VM opcodes (OpCode.CbgSetGraphics, OpCode.CbgSetButtonMap, OpCode.CbgSetSprite)
+        validEngine.ConsoleBuffer.CbgClear();
+        var frame = new CallFrame(0, "OP_TEST", 0, intRegisterCount: 4, strRegisterCount: 2);
+
+        // CbgSetGraphics: zero depth -> 0L, missing graphic -> 0L, valid -> 1L
+        frame.IntRegisters[0] = -1;
+        frame.IntRegisters[1] = 1;
+        frame.IntRegisters[2] = 0;
+        frame.IntRegisters[3] = 0;
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetGraphics, 0, A: 0, B: 1, C: 2, D: 3, Immediate: 0));
+        Assert.Equal(0L, frame.IntRegisters[0]);
+        Assert.Empty(validEngine.ConsoleBuffer.CaptureScene().CbgLayers);
+
+        frame.IntRegisters[0] = -1;
+        frame.IntRegisters[1] = 99;
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetGraphics, 0, A: 0, B: 1, C: 2, D: 3, Immediate: 2));
+        Assert.Equal(0L, frame.IntRegisters[0]);
+        Assert.Empty(validEngine.ConsoleBuffer.CaptureScene().CbgLayers);
+
+        frame.IntRegisters[0] = -1;
+        frame.IntRegisters[1] = 1;
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetGraphics, 0, A: 0, B: 1, C: 2, D: 3, Immediate: 2));
+        Assert.Equal(1L, frame.IntRegisters[0]);
+        Assert.Single(validEngine.ConsoleBuffer.CaptureScene().CbgLayers);
+
+        // CbgSetSprite: zero depth -> 0L, missing sprite -> 0L, valid -> 1L
+        frame.IntRegisters[0] = -1;
+        frame.StrRegisters[1] = "SPR_OK";
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetSprite, 0, A: 0, B: 1, C: 2, D: 3, Immediate: 0));
+        Assert.Equal(0L, frame.IntRegisters[0]);
+        Assert.Single(validEngine.ConsoleBuffer.CaptureScene().CbgLayers);
+
+        frame.IntRegisters[0] = -1;
+        frame.StrRegisters[1] = "MISSING";
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetSprite, 0, A: 0, B: 1, C: 2, D: 3, Immediate: 3));
+        Assert.Equal(0L, frame.IntRegisters[0]);
+        Assert.Single(validEngine.ConsoleBuffer.CaptureScene().CbgLayers);
+
+        frame.IntRegisters[0] = -1;
+        frame.StrRegisters[1] = "SPR_OK";
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetSprite, 0, A: 0, B: 1, C: 2, D: 3, Immediate: 3));
+        Assert.Equal(1L, frame.IntRegisters[0]);
+        Assert.Equal(2, validEngine.ConsoleBuffer.CaptureScene().CbgLayers.Count);
+
+        // CbgSetButtonMap: valid -> 1L, missing -> 0L without overwriting valid map
+        frame.IntRegisters[0] = -1;
+        frame.IntRegisters[1] = 1;
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetButtonMap, 0, A: 0, B: 1, C: 0, D: 0, Immediate: 0));
+        Assert.Equal(1L, frame.IntRegisters[0]);
+        Assert.Equal(1, validEngine.ConsoleBuffer.CaptureScene().CbgButtonMapGraphicsId);
+
+        frame.IntRegisters[0] = -1;
+        frame.IntRegisters[1] = 99;
+        VmBuiltinExecutor.ExecuteGraphicsOp(validEngine, frame, new Instruction(OpCode.CbgSetButtonMap, 0, A: 0, B: 1, C: 0, D: 0, Immediate: 0));
+        Assert.Equal(0L, frame.IntRegisters[0]);
+        Assert.Equal(1, validEngine.ConsoleBuffer.CaptureScene().CbgButtonMapGraphicsId);
+    }
+
     private static long GetInt(VariableStore vars, string name, params long[] indices) =>
         vars.TryResolveSlot(name, out int slot)
             ? vars.GetInt(slot, indices)
