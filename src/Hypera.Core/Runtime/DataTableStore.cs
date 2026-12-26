@@ -734,19 +734,45 @@ public sealed class DataTableStore
         }
     }
 
+    /// <summary>22. <c>DT_FROMXML</c>: imports data XML into <paramref name="tableName"/>, reusing an existing table's schema when present.</summary>
+    public long FromXml(string tableName, string dataXml) => FromXml(tableName, null, dataXml, null);
+
     /// <summary>22. <c>DT_FROMXML</c>: imports schema + data XML into <paramref name="tableName"/>.</summary>
-    public long FromXml(string tableName, string schemaXml, string dataXml)
+    public long FromXml(string tableName, string schemaXml, string dataXml) =>
+        FromXml(tableName, schemaXml ?? string.Empty, dataXml, null);
+
+    /// <summary><see cref="FromXml(string, string)"/> with another table name in the XML than the key.</summary>
+    internal long FromXml(string tableName, string? schemaXml, string dataXml, string? nameInXml)
     {
         string key = tableName ?? string.Empty;
+        DataTable? dt = null;
         try
         {
-            var dt = new DataTable
+            if (schemaXml is not null)
             {
-                Locale = CultureInfo.InvariantCulture,
-            };
-            using (var srSchema = new StringReader(schemaXml ?? string.Empty))
+                dt = new DataTable
+                {
+                    Locale = CultureInfo.InvariantCulture,
+                };
+                using (var srSchema = new StringReader(schemaXml))
+                {
+                    dt.ReadXmlSchema(srSchema);
+                }
+            }
+            else if (_tables.TryGetValue(key, out DataTable? existing))
             {
-                dt.ReadXmlSchema(srSchema);
+                dt = existing.Clone();
+                if (nameInXml is not null && nameInXml != dt.TableName)
+                {
+                    dt.TableName = nameInXml;
+                }
+            }
+            else
+            {
+                dt = new DataTable
+                {
+                    Locale = CultureInfo.InvariantCulture,
+                };
             }
 
             using (var srData = new StringReader(dataXml ?? string.Empty))
@@ -785,6 +811,7 @@ public sealed class DataTableStore
         }
         catch
         {
+            dt?.Dispose();
             return 0L;
         }
     }

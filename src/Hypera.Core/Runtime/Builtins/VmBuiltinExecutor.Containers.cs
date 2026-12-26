@@ -13,12 +13,12 @@ internal static partial class VmBuiltinExecutor
     {
         VariableStore vars = engine.RequireVariableStore();
         DataTableStore dt = vars.DataTables;
-        string name = w.GetStr(0);
-        name = op switch
+        string rawName = w.GetStr(0);
+        string name = op switch
         {
-            DataTableSubOp.Create or DataTableSubOp.Exist or DataTableSubOp.Release => engine.OwnName(name),
-            DataTableSubOp.FromXml => engine.FindOrOwnName(name, dt, static (tables, key) => tables.Exists(key) != 0),
-            _ => engine.FindName(name, dt, static (tables, key) => tables.Exists(key) != 0),
+            DataTableSubOp.Create or DataTableSubOp.Exist or DataTableSubOp.Release => engine.OwnName(rawName),
+            DataTableSubOp.FromXml => engine.FindOrOwnName(rawName, dt, static (tables, key) => tables.Exists(key) != 0),
+            _ => engine.FindName(rawName, dt, static (tables, key) => tables.Exists(key) != 0),
         };
 
         switch (op)
@@ -147,7 +147,9 @@ internal static partial class VmBuiltinExecutor
             }
 
             case DataTableSubOp.FromXml:
-                return dt.FromXml(name, w.GetStr(1), w.GetStr(2));
+                return w.HasArg(2)
+                    ? dt.FromXml(name, w.GetStr(1), w.GetStr(2))
+                    : dt.FromXml(name, null, w.GetStr(1), rawName);
 
             default:
                 return 0L;

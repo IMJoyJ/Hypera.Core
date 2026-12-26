@@ -1,3 +1,5 @@
+using System.Data;
+using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Runtime;
@@ -101,6 +103,150 @@ public sealed class SubsystemsAndStringOpsTests
         Assert.Equal(1L, dt2.FromXml("RestoredItems", schemaXml, dataXml));
         Assert.Equal(3L, dt2.RowLength("RestoredItems"));
         Assert.Equal("Excalibur", dt2.GetCellStr("RestoredItems", id1, "name", asId: true));
+    }
+
+    [Fact]
+    public void DataTableStore_FromXmlTwoArg_ReusesExistingSchemaLoadsInlineSchemaAndPreservesOnFailure()
+    {
+        var source = new DataTableStore();
+        Assert.Equal(1L, source.Create("Items"));
+        Assert.Equal(1L, source.AddColumnByCode("Items", "name", 5));
+        Assert.Equal(1L, source.AddColumnByCode("Items", "power", 3));
+        long id1 = source.AddRow("Items", [("name", "Excalibur"), ("power", 95L)]);
+        long id2 = source.AddRow("Items", [("name", "Gungnir"), ("power", 88L)]);
+        string dataXml = source.ToXml("Items", out _);
+
+        // Reuse existing table schema in a target store and replace its rows
+        var target = new DataTableStore();
+        Assert.Equal(1L, target.Create("Items"));
+        Assert.Equal(1L, target.AddColumnByCode("Items", "name", 5));
+        Assert.Equal(1L, target.AddColumnByCode("Items", "power", 3));
+        long oldId = target.AddRow("Items", [("name", "BronzeSword"), ("power", 20L)]);
+        Assert.Equal(1L, target.FromXml("Items", dataXml));
+        Assert.Equal(2L, target.RowLength("Items"));
+        Assert.Equal("Excalibur", target.GetCellStr("Items", id1, "name", asId: true));
+        Assert.Equal(88L, target.GetCellInt("Items", id2, "power", asId: true));
+        Assert.Equal(string.Empty, target.GetCellStr("Items", oldId, "name", asId: true));
+
+        // Verify _lastRowId was updated past restored IDs
+        long nextId = target.AddRow("Items", [("name", "Masamune"), ("power", 99L)]);
+        Assert.True(nextId > id2);
+        Assert.Equal(3L, target.RowLength("Items"));
+
+        // Failure cases (empty / malformed XML) return 0 and preserve existing rows
+        Assert.Equal(0L, target.FromXml("Items", string.Empty));
+        Assert.Equal(0L, target.FromXml("Items", "<DocumentElement><Items><broken"));
+        Assert.Equal(3L, target.RowLength("Items"));
+        Assert.Equal("Excalibur", target.GetCellStr("Items", id1, "name", asId: true));
+        Assert.Equal("Masamune", target.GetCellStr("Items", nextId, "name", asId: true));
+
+        // Non-existing table without inline schema fails cleanly without creating the table
+        Assert.Equal(0L, target.FromXml("MissingTable", dataXml));
+        Assert.Equal(0L, target.Exists("MissingTable"));
+
+        // Non-existing table with inline schema XML succeeds
+        DataTable? sourceTable = source.TryGetTable("Items");
+        Assert.NotNull(sourceTable);
+        string inlineSchemaXml;
+        using (var sw = new StringWriter(CultureInfo.InvariantCulture))
+        {
+            sourceTable!.WriteXml(sw, XmlWriteMode.WriteSchema);
+            inlineSchemaXml = sw.ToString();
+        }
+
+        Assert.Equal(1L, target.FromXml("InlineItems", inlineSchemaXml));
+        Assert.Equal(1L, target.Exists("InlineItems"));
+        Assert.Equal(2L, target.RowLength("InlineItems"));
+        Assert.Equal("Excalibur", target.GetCellStr("InlineItems", id1, "name", asId: true));
+        Assert.Equal(88L, target.GetCellInt("InlineItems", id2, "power", asId: true));
+    }
+
+    [Fact]
+    public void VmDataTableFromXml_DispatchesTwoArgAndThreeArgOverloads()
+    {
+        var seed = new DataTableStore();
+        Assert.Equal(1L, seed.Create("Items"));
+        Assert.Equal(1L, seed.AddColumnByCode("Items", "name", 5));
+        Assert.Equal(1L, seed.AddColumnByCode("Items", "power", 3));
+        long id1 = seed.AddRow("Items", [("name", "Excalibur"), ("power", 95L)]);
+        long id2 = seed.AddRow("Items", [("name", "Gungnir"), ("power", 88L)]);
+        string dataXml = seed.ToXml("Items", out string schemaXml);
+
+        string inlineSchemaXml;
+        using (var sw = new StringWriter(CultureInfo.InvariantCulture))
+        {
+            seed.TryGetTable("Items")!.WriteXml(sw, XmlWriteMode.WriteSchema);
+            inlineSchemaXml = sw.ToString();
+        }
+
+        var mb = new TestModuleBuilder();
+        int tableVarSlot = mb.AddStaticVar(1310, "DT_NAME", VariableValueKind.Str, VariableScopeKind.GlobalDim, 1);
+        int arg1VarSlot = mb.AddStaticVar(1311, "DT_ARG1", VariableValueKind.Str, VariableScopeKind.GlobalDim, 1);
+        int arg2VarSlot = mb.AddStaticVar(1312, "DT_ARG2", VariableValueKind.Str, VariableScopeKind.GlobalDim, 1);
+
+        mb.AddFunction("CALL_TWO_ARG", b =>
+        {
+            b.Emit(Instruction.Reg1(OpCode.LoadStaticStr, a: 0, immediate: tableVarSlot));
+            b.Emit(Instruction.Reg1(OpCode.LoadStaticStr, a: 1, immediate: arg1VarSlot));
+            ushort tags = BytecodeAbi.PackBuiltinArgTags([CallArgTag.Str, CallArgTag.Str]);
+            b.Emit(Instruction.Reg4(OpCode.BuiltinCallInt, a: 0, b: 0, c: 0, d: 2, immediate: (int)BuiltinMethodKind.DT_FROMXML, aux: tags));
+            b.Emit(Instruction.Reg1(OpCode.ReturnInt, a: 0));
+        });
+
+        mb.AddFunction("CALL_THREE_ARG", b =>
+        {
+            b.Emit(Instruction.Reg1(OpCode.LoadStaticStr, a: 0, immediate: tableVarSlot));
+            b.Emit(Instruction.Reg1(OpCode.LoadStaticStr, a: 1, immediate: arg1VarSlot));
+            b.Emit(Instruction.Reg1(OpCode.LoadStaticStr, a: 2, immediate: arg2VarSlot));
+            ushort tags = BytecodeAbi.PackBuiltinArgTags([CallArgTag.Str, CallArgTag.Str, CallArgTag.Str]);
+            b.Emit(Instruction.Reg4(OpCode.BuiltinCallInt, a: 0, b: 0, c: 0, d: 3, immediate: (int)BuiltinMethodKind.DT_FROMXML, aux: tags));
+            b.Emit(Instruction.Reg1(OpCode.ReturnInt, a: 0));
+        });
+
+        using EmueraEngine engine = mb.BuildEngine();
+        DataTableStore tables = engine.FastVariables!.DataTables;
+        Assert.Equal(1L, tables.Create("Items"));
+        Assert.Equal(1L, tables.AddColumnByCode("Items", "name", 5));
+        Assert.Equal(1L, tables.AddColumnByCode("Items", "power", 3));
+        tables.AddRow("Items", [("name", "Placeholder"), ("power", 1L)]);
+
+        // 2-argument VM dispatch loads into existing table
+        engine.FastVariables.SetStr("DT_NAME", "Items", 0);
+        engine.FastVariables.SetStr("DT_ARG1", dataXml, 0);
+        engine.PushEntryFrame(engine.Module.Functions[0]);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step());
+        Assert.Equal(1L, engine.FastVariables.Result);
+        Assert.Equal(2L, tables.RowLength("Items"));
+        Assert.Equal("Excalibur", tables.GetCellStr("Items", id1, "name", asId: true));
+        Assert.Equal(88L, tables.GetCellInt("Items", id2, "power", asId: true));
+
+        // 2-argument VM dispatch failure preserves existing rows
+        engine.FastVariables.SetStr("DT_NAME", "Items", 0);
+        engine.FastVariables.SetStr("DT_ARG1", "<bad", 0);
+        engine.PushEntryFrame(engine.Module.Functions[0]);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step());
+        Assert.Equal(0L, engine.FastVariables.Result);
+        Assert.Equal(2L, tables.RowLength("Items"));
+        Assert.Equal("Excalibur", tables.GetCellStr("Items", id1, "name", asId: true));
+
+        // 2-argument VM dispatch with inline schema creates a new table
+        engine.FastVariables.SetStr("DT_NAME", "InlineFromVm", 0);
+        engine.FastVariables.SetStr("DT_ARG1", inlineSchemaXml, 0);
+        engine.PushEntryFrame(engine.Module.Functions[0]);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step());
+        Assert.Equal(1L, engine.FastVariables.Result);
+        Assert.Equal(2L, tables.RowLength("InlineFromVm"));
+        Assert.Equal("Gungnir", tables.GetCellStr("InlineFromVm", id2, "name", asId: true));
+
+        // 3-argument VM dispatch continues to load schema + data XML
+        engine.FastVariables.SetStr("DT_NAME", "ThreeArgFromVm", 0);
+        engine.FastVariables.SetStr("DT_ARG1", schemaXml, 0);
+        engine.FastVariables.SetStr("DT_ARG2", dataXml, 0);
+        engine.PushEntryFrame(engine.Module.Functions[1]);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step());
+        Assert.Equal(1L, engine.FastVariables.Result);
+        Assert.Equal(2L, tables.RowLength("ThreeArgFromVm"));
+        Assert.Equal("Excalibur", tables.GetCellStr("ThreeArgFromVm", id1, "name", asId: true));
     }
 
     [Fact]
