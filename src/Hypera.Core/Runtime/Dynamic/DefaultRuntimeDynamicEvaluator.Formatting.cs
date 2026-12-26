@@ -190,6 +190,24 @@ public sealed partial class DefaultRuntimeDynamicEvaluator
         }
 
         VariableStore store = engine.RequireVariableStore();
+        bool isLocal = funcScope is null && activeFrame is not null
+            && activeFrame.TryGetLocal(varName, store.CompilerOptions.IgnoreCase, out FrameLocalStorage? local)
+            && local is not null;
+
+        bool isCharaData = false;
+        int slotRank = 0;
+        if (!isLocal)
+        {
+            string lookupName = ResolveScopedLookupName(store, activeFrame, varName, funcScope);
+            if (store.TryResolveExistingSlot(lookupName, out int slotId)
+                && store.TryGetSlotShape(slotId, out bool slotIsCharaData, out int rank, out _, out _, out _))
+            {
+                isCharaData = slotIsCharaData;
+                slotRank = rank;
+            }
+        }
+
+        int totalSubs = Math.Min(parts.Count - 1, 3);
         for (int p = 1; p < parts.Count && indexCount < 3; p++)
         {
             string sub = parts[p].Trim();
@@ -198,11 +216,15 @@ public sealed partial class DefaultRuntimeDynamicEvaluator
                 sub = sub[1..^1].Trim();
             }
 
+            int kwDim = isCharaData
+                ? (slotRank == 0 ? 0 : (totalSubs == 1 ? 1 : p - 1))
+                : p;
+
             if (long.TryParse(sub, NumberStyles.Integer, CultureInfo.InvariantCulture, out long literalIdx))
             {
                 indicesOut[indexCount++] = literalIdx;
             }
-            else if (store.TryResolveKeywordIndex(varName, p, sub, out long kwIdx))
+            else if (kwDim >= 1 && store.TryResolveKeywordIndex(varName, kwDim, sub, out long kwIdx))
             {
                 indicesOut[indexCount++] = kwIdx;
             }

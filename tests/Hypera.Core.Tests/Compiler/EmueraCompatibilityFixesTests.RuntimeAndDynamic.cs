@@ -537,4 +537,49 @@ public sealed partial class EmueraCompatibilityFixesTests
         Assert.Equal(42L, run.GetInt("A", 6));
         Assert.Equal(42L, run.GetInt("A", 7));
     }
+
+    [Fact]
+    public void DynamicVarEval_ResolvesCharaErdKeywords_CdflagDimensions_AndCharaIndexVars()
+    {
+        var vfs = new CompilerMemoryVfs()
+            .AddFile("CSV/VariableSize.csv", "CDFLAG,10,10\n")
+            .AddFile("CSV/CFLAG.ERD", "5,AFFECTION\n")
+            .AddFile("CSV/Cdflag1.csv", "2,GROUP_A\n")
+            .AddFile("CSV/Cdflag2.csv", "4,ITEM_B\n")
+            .AddFile("CSV/Chara0.csv", "番号,0\n名前,主人公\n呼び名,主人公\n")
+            .AddFile("ERB/MAIN.ERB", """
+                @MAIN
+                #DIM DYNAMIC AFFECTION = 0
+                ADDCHARA 0
+                TARGET = 0
+                SETVAR "CFLAG:0:AFFECTION", 77
+                SETVAR "CDFLAG:0:GROUP_A:ITEM_B", 88
+                A:0 = GETVAR("CFLAG:0:AFFECTION")
+                A:1 = GETVAR("CFLAG:AFFECTION")
+                A:2 = GETVAR("CDFLAG:0:GROUP_A:ITEM_B")
+                A:3 = CDFLAG:0:2:4
+                A:4 = GETVAR("CFLAG:AFFECTION:AFFECTION")
+                A:5 = GETNUM(CDFLAG, "GROUP_A", 1)
+                A:6 = GETNUM(CDFLAG, "ITEM_B", 2)
+                A:7 = GETNUM(CDFLAG, "GROUP_A", 3)
+                STR:0 '= STRFORM("{CFLAG:0:AFFECTION}:{CDFLAG:0:GROUP_A:ITEM_B}")
+                RETURN 0
+                """);
+
+        var options = CompilerOptions.Default with { UseERD = true };
+        GameData gameData = CsvGameDataLoader.Default.Load(vfs, options);
+        CompilerExternalContext ext = CompilerExternalContext.FromGameData(gameData, options.IgnoreCase);
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRunVfs(vfs, options: options, external: ext, gameData: gameData);
+        Assert.Null(run.Engine.FaultException);
+        Assert.Equal(77L, run.GetInt("A", 0));
+        Assert.Equal(77L, run.GetInt("A", 1));
+        Assert.Equal(88L, run.GetInt("A", 2));
+        Assert.Equal(88L, run.GetInt("A", 3));
+        Assert.Equal(77L, run.GetInt("A", 4));
+        Assert.Equal(2L, run.GetInt("A", 5));
+        Assert.Equal(4L, run.GetInt("A", 6));
+        Assert.Equal(-1L, run.GetInt("A", 7));
+        Assert.Equal("77:88", run.GetStr("STR", 0));
+    }
 }

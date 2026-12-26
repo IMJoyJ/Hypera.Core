@@ -45,19 +45,22 @@ public sealed partial class VariableStore
         // 2. Check CSV *NAME tables (e.g. ABL -> ABLNAME, CDFLAG dim1/2 -> CDFLAGNAME1/2, RELATION -> Chara template Name/CallName!)
         if (string.Equals(upperVar, "CDFLAG", StringComparison.Ordinal))
         {
-            string cdTable = dim1Based == 2 ? "CDFLAGNAME2" : "CDFLAGNAME1";
-            if (_csvNameTables.TryGetValue(cdTable, out CsvNameTable? cd) && cd.TryGetIndex(keyword, out int cdIdx))
+            string? cdTable = dim1Based == 1 ? "CDFLAGNAME1"
+                : dim1Based == 2 ? "CDFLAGNAME2"
+                : null;
+            if (cdTable is not null && _csvNameTables.TryGetValue(cdTable, out CsvNameTable? cd) && cd.TryGetIndex(keyword, out int cdIdx))
             {
                 index = cdIdx;
                 return true;
             }
+
+            return false;
         }
 
         if (TryResolveSlot(variableName, out int slotId))
         {
             VariableSlotStorage slot = GetSlotOrThrow(slotId);
-            int lookupDim = slot.IsCharaData ? dim1Based - 1 : dim1Based;
-            if (lookupDim <= 1 && !string.IsNullOrEmpty(slot.AssociatedCsvNameTable))
+            if (dim1Based == 1 && !string.IsNullOrEmpty(slot.AssociatedCsvNameTable))
             {
                 string nameVar = slot.AssociatedCsvNameTable.EndsWith("NAME", StringComparison.OrdinalIgnoreCase) ||
                                  slot.AssociatedCsvNameTable.EndsWith("NAME1", StringComparison.OrdinalIgnoreCase) ||
