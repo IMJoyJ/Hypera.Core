@@ -214,6 +214,73 @@ internal static partial class VmBuiltinExecutor
                 ExecuteHtmlTagSplit(vars, w);
                 return null;
 
+            case BuiltinInstructionKind.PRINT_IMG:
+            {
+                if (engine.IsSkipDisplay)
+                {
+                    return null;
+                }
+
+                string src = w.GetStr(0);
+                string? srcb = w.HasArg(1) ? w.GetStr(1) : null;
+                string? srcm = w.HasArg(2) ? w.GetStr(2) : null;
+                int pxMask = w.HasArg(6) ? (int)w.GetInt(6) : 0;
+                MixedNum? height = w.HasArg(3) ? new MixedNum(w.GetInt(3), (pxMask & (1 << 0)) != 0) : null;
+                MixedNum? width = w.HasArg(4) ? new MixedNum(w.GetInt(4), (pxMask & (1 << 1)) != 0) : null;
+                MixedNum? ypos = w.HasArg(5) ? new MixedNum(w.GetInt(5), (pxMask & (1 << 2)) != 0) : null;
+                engine.PrintImg(src, srcb, srcm, height, width, ypos);
+                return null;
+            }
+
+            case BuiltinInstructionKind.PRINT_RECT:
+            {
+                if (engine.IsSkipDisplay)
+                {
+                    return null;
+                }
+
+                if (w.Count == 1)
+                {
+                    engine.PrintRect(
+                        new MixedNum(0f, false),
+                        new MixedNum(0f, false),
+                        new MixedNum(w.GetInt(0), false),
+                        new MixedNum(100f, false));
+                    return null;
+                }
+
+                if (w.Count == 2)
+                {
+                    engine.PrintRect(
+                        new MixedNum(0f, false),
+                        new MixedNum(0f, false),
+                        new MixedNum(w.GetInt(0), false),
+                        new MixedNum(w.GetInt(1), false));
+                    return null;
+                }
+
+                int pxMask = w.HasArg(4) ? (int)w.GetInt(4) : 0;
+                engine.PrintRect(
+                    new MixedNum(w.GetInt(0), (pxMask & (1 << 0)) != 0),
+                    new MixedNum(w.GetInt(1), (pxMask & (1 << 1)) != 0),
+                    new MixedNum(w.GetInt(2), (pxMask & (1 << 2)) != 0),
+                    new MixedNum(w.GetInt(3), (pxMask & (1 << 3)) != 0));
+                return null;
+            }
+
+            case BuiltinInstructionKind.PRINT_SPACE:
+            {
+                if (engine.IsSkipDisplay)
+                {
+                    return null;
+                }
+
+                long width = w.HasArg(0) ? w.GetInt(0) : 0L;
+                bool isPx = w.HasArg(1) && w.GetInt(1) != 0;
+                engine.PrintSpace(new MixedNum(width, isPx));
+                return null;
+            }
+
             case BuiltinInstructionKind.PRINT_ABL:
             case BuiltinInstructionKind.PRINT_TALENT:
             case BuiltinInstructionKind.PRINT_MARK:

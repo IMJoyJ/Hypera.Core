@@ -341,13 +341,13 @@ public sealed class PluginObjectTests : IDisposable
         string pictures = Pictures(engine);
         Assert.Contains($"{Alice}!icon:5", pictures);
         Assert.Contains("cbg g:5", pictures);
-        // The plugin's line and the game's second print of it.
+        // The plugin's HTML_PRINT line, its inline PRINT_IMG line, and the game's second print of HTML_GETPRINTEDSTR(0).
         ConsoleRenderPart[] images = [.. engine.ConsoleBuffer.PhysicalLines.SelectMany(l => l.Parts).Where(p => p.Kind == ConsolePartKind.Image)];
         Assert.Equal(
-            [($"{Alice}!icon", $"{Alice}!icon"), ($"{Alice}!icon", $"{Alice}!icon")],
-            images.Select(p => (p.ImageSrc!, p.ImageSrcHover!)));
+            [($"{Alice}!icon", $"{Alice}!icon"), ($"{Alice}!icon", null), ($"{Alice}!icon", $"{Alice}!icon")],
+            images.Select(p => (p.ImageSrc!, p.ImageSrcHover)));
         Assert.DoesNotContain(":-", pictures);
-        // PRINT_IMG is a display operation, which a save state does not keep, with or without plugins.
+        // PRINT_IMG now persists inline in ConsoleBuffer across save states, while its legacy DisplayOperation remains transient.
         Assert.Contains($"op {Alice}!icon:5", pictures);
         static string Kept(string all) => all.Split("op ")[0];
         byte[] saved = engine.ExportSaveState();

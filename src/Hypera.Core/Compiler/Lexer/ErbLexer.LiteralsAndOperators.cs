@@ -178,6 +178,15 @@ public sealed partial class ErbLexer
 
         if (pos < text.Length && radix == 10 && text[pos] is 'p' or 'P' or 'e' or 'E')
         {
+            bool isPxSuffix = text[pos] is 'p' or 'P'
+                && pos + 1 < text.Length
+                && text[pos + 1] is 'x' or 'X'
+                && (pos + 2 >= text.Length || (!char.IsLetterOrDigit(text[pos + 2]) && text[pos + 2] != '_'));
+            if (isPxSuffix)
+            {
+                return significand;
+            }
+
             bool isBinaryExp = text[pos] is 'p' or 'P';
             pos++;
             if (!TryScanRadixDigits(text, ref pos, 10, allowSign: true, out long exponent, out string? expErr))

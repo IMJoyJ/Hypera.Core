@@ -200,11 +200,15 @@ internal static partial class VmBuiltinExecutor
 
             case OpCode.PrintImg:
             {
-                string resName = engine.ShownSprite(strRegs[insn.A] ?? string.Empty);
+                string resName = strRegs[insn.A] ?? string.Empty;
                 int w = insn.B < intRegs.Length ? (int)intRegs[insn.B] : engine.Options.FontSize;
                 int h = insn.C < intRegs.Length ? (int)intRegs[insn.C] : engine.Options.FontSize;
                 int y = insn.D < intRegs.Length ? (int)intRegs[insn.D] : 0;
-                engine.AppendDisplayOperation(new DisplayOperation(DisplayOperationKind.DrawSprite, new LogicalRect(0, y, w, h), ResourceKey: resName));
+                engine.PrintImg(
+                    resName,
+                    height: new MixedNum(h, IsPixel: true),
+                    width: new MixedNum(w, IsPixel: true),
+                    ypos: new MixedNum(y, IsPixel: true));
                 return false;
             }
 
@@ -214,7 +218,19 @@ internal static partial class VmBuiltinExecutor
                 int y = insn.B < intRegs.Length ? (int)intRegs[insn.B] : 0;
                 int w = insn.C < intRegs.Length ? (int)intRegs[insn.C] : 0;
                 int h = insn.D < intRegs.Length ? (int)intRegs[insn.D] : 0;
-                engine.AppendDisplayOperation(new DisplayOperation(DisplayOperationKind.DrawShape, new LogicalRect(x, y, w, h), ColorRgba: engine.CurrentForeColorRgba));
+                if (insn.Aux == 1)
+                {
+                    engine.PrintSpace(new MixedNum(w, IsPixel: false));
+                }
+                else
+                {
+                    engine.PrintRect(
+                        new MixedNum(x, IsPixel: false),
+                        new MixedNum(y, IsPixel: false),
+                        new MixedNum(w, IsPixel: false),
+                        new MixedNum(h, IsPixel: false));
+                }
+
                 return false;
             }
 

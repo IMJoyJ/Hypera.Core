@@ -51,6 +51,9 @@ internal static class WrapTargets
     private static readonly FrozenDictionary<BuiltinInstructionKind, string> Instructions =
         new[]
         {
+            BuiltinInstructionKind.PRINT_IMG,
+            BuiltinInstructionKind.PRINT_RECT,
+            BuiltinInstructionKind.PRINT_SPACE,
             BuiltinInstructionKind.SETBGIMAGE,
             BuiltinInstructionKind.REMOVEBGIMAGE,
             BuiltinInstructionKind.CLEARBGIMAGE,
@@ -186,9 +189,14 @@ internal static class WrapTargets
     public static bool IsTextPrint(OpCode op) => op is OpCode.Print or OpCode.PrintLine or OpCode.PrintWait
         or OpCode.PrintSingle or OpCode.PrintColumn or OpCode.ReuseLastLine or OpCode.HtmlPrint;
 
-    public static bool IsSkippedWithDisplay(OpCode op) => op is OpCode.FormatStr1 or OpCode.PrintButton or OpCode.PrintBar
-        or OpCode.DrawLine or OpCode.ClearLine or OpCode.PrintImg or OpCode.PrintShape
-        || IsTextPrint(op);
+    public static bool IsSkippedWithDisplay(in Instruction insn) =>
+        insn.Op is OpCode.FormatStr1 or OpCode.PrintButton or OpCode.PrintBar
+            or OpCode.DrawLine or OpCode.ClearLine or OpCode.PrintImg or OpCode.PrintShape
+        || IsTextPrint(insn.Op)
+        || (insn.Op == OpCode.BuiltinInstruction
+            && (BuiltinInstructionKind)insn.Immediate is BuiltinInstructionKind.PRINT_IMG
+                or BuiltinInstructionKind.PRINT_RECT
+                or BuiltinInstructionKind.PRINT_SPACE);
 
     public static ReadOnlySpan<WrapSlot> SlotsOf(in Instruction insn)
     {
@@ -279,7 +287,7 @@ internal static class WrapTargets
             yield return Action(name, Str);
         }
 
-        foreach (string name in new[] { "SETCOLOR", "SETBGCOLOR", "FONTSTYLE", "CLEARLINE", "PRINT_SPACE" })
+        foreach (string name in new[] { "SETCOLOR", "SETBGCOLOR", "FONTSTYLE", "CLEARLINE" })
         {
             yield return Action(name, Int);
         }
@@ -290,8 +298,9 @@ internal static class WrapTargets
         }
 
         yield return Action("BAR", Int, Int, Int);
-        yield return Action("PRINT_IMG", Str, Int, Int, Int);
-        yield return Action("PRINT_RECT", Int, Int, Int, Int);
+        yield return Window("PRINT_IMG", 1, Str, Str, Str, Int, Int, Int, Int);
+        yield return Window("PRINT_RECT", 1, Int, Int, Int, Int, Int);
+        yield return Window("PRINT_SPACE", 1, Int, Int);
         yield return Window("PLAYSOUND", 1, Str, Int, Int);
         yield return Window("STOPSOUND", 0, Int);
         yield return Window("PLAYBGM", 1, Str);

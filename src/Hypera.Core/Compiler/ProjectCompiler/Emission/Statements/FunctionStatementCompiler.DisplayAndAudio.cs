@@ -176,81 +176,149 @@ public sealed partial class ErbProjectCompiler
         {
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);
             ExprNode nameExpr = ParseCommaItemStr(ts);
-            ExprNode? wExpr = null;
+            ExprNode? srcbExpr = null;
+            ExprNode? srcmExpr = null;
             ExprNode? hExpr = null;
+            ExprNode? wExpr = null;
             ExprNode? yExpr = null;
+            int pxMask = 0;
 
             if (ts.Match(ErbTokenKind.Comma))
             {
-                if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) _ = ParseCommaItemStr(ts);
+                if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) srcbExpr = ParseCommaItemStr(ts);
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) _ = ParseCommaItemStr(ts);
+                    if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) srcmExpr = ParseCommaItemStr(ts);
                     if (ts.Match(ErbTokenKind.Comma))
                     {
-                        if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) hExpr = ParseMixedNumInt(ts);
+                        if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd)
+                        {
+                            (hExpr, bool isPx) = ParseMixedNumInt(ts);
+                            if (isPx) pxMask |= 1 << 0;
+                        }
+
                         if (ts.Match(ErbTokenKind.Comma))
                         {
-                            if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) wExpr = ParseMixedNumInt(ts);
+                            if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd)
+                            {
+                                (wExpr, bool isPx) = ParseMixedNumInt(ts);
+                                if (isPx) pxMask |= 1 << 1;
+                            }
+
                             if (ts.Match(ErbTokenKind.Comma))
                             {
-                                if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) yExpr = ParseMixedNumInt(ts);
+                                if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd)
+                                {
+                                    (yExpr, bool isPx) = ParseMixedNumInt(ts);
+                                    if (isPx) pxMask |= 1 << 2;
+                                }
                             }
                         }
                     }
                 }
             }
 
-            var mark = _emitter.MarkTempRegs();
-            ushort nameReg = _emitter.EmitExprToStrReg(nameExpr);
-            ushort wReg = _emitter.EmitExprToIntReg(wExpr ?? new IntLiteralExpr(18, lineSpan));
-            ushort hReg = _emitter.EmitExprToIntReg(hExpr ?? new IntLiteralExpr(18, lineSpan));
-            ushort yReg = _emitter.EmitExprToIntReg(yExpr ?? new IntLiteralExpr(0, lineSpan));
-            _module.Emit(Instruction.Reg4(OpCode.PrintImg, nameReg, wReg, hReg, yReg));
-            _emitter.ReleaseTempRegs(mark);
+            var args = new List<ExprNode?>(7) { nameExpr, srcbExpr, srcmExpr, hExpr, wExpr, yExpr };
+            if (pxMask != 0)
+            {
+                args.Add(new IntLiteralExpr(pxMask, lineSpan));
+            }
+            else
+            {
+                while (args.Count > 1 && args[^1] is null)
+                {
+                    args.RemoveAt(args.Count - 1);
+                }
+            }
+
+            _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.PRINT_IMG, args);
         }
 
         private void CompilePrintShape(bool isSpace, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);
-            var nums = new List<ExprNode>(4);
+            var nums = new List<(ExprNode Expr, bool IsPx)>(4);
             while (!ts.IsAtEnd)
             {
                 nums.Add(ParseMixedNumInt(ts));
                 if (!ts.Match(ErbTokenKind.Comma)) break;
             }
 
-            var mark = _emitter.MarkTempRegs();
             if (isSpace)
             {
-                ushort wReg = _emitter.EmitExprToIntReg(nums.Count > 0 ? nums[0] : new IntLiteralExpr(0, lineSpan));
-                ushort zero = _emitter.AllocateIntReg();
-                _emitter.EmitLoadIntLiteral(zero, 0);
-                _module.Emit(Instruction.Reg4(OpCode.PrintShape, zero, zero, wReg, zero, aux: 1));
+                ExprNode wExpr = nums.Count > 0 ? nums[0].Expr : new IntLiteralExpr(0, lineSpan);
+                bool isPx = nums.Count > 0 && nums[0].IsPx;
+                List<ExprNode?> args = isPx
+                    ? [wExpr, new IntLiteralExpr(1, lineSpan)]
+                    : [wExpr];
+                _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.PRINT_SPACE, args);
             }
             else
             {
-                ushort xReg = _emitter.EmitExprToIntReg(nums.Count >= 4 ? nums[0] : new IntLiteralExpr(0, lineSpan));
-                ushort yReg = _emitter.EmitExprToIntReg(nums.Count >= 4 ? nums[1] : new IntLiteralExpr(0, lineSpan));
-                ushort wReg = _emitter.EmitExprToIntReg(nums.Count >= 4 ? nums[2] : (nums.Count >= 1 ? nums[0] : new IntLiteralExpr(0, lineSpan)));
-                ushort hReg = nums.Count >= 4
-                    ? _emitter.EmitExprToIntReg(nums[3])
-                    : (nums.Count >= 2 ? _emitter.EmitExprToIntReg(nums[1]) : wReg);
-                _module.Emit(Instruction.Reg4(OpCode.PrintShape, xReg, yReg, wReg, hReg));
-            }
+                ExprNode xExpr;
+                ExprNode yExpr;
+                ExprNode wExpr;
+                ExprNode hExpr;
+                int pxMask = 0;
 
-            _emitter.ReleaseTempRegs(mark);
+                if (nums.Count >= 4)
+                {
+                    xExpr = nums[0].Expr;
+                    yExpr = nums[1].Expr;
+                    wExpr = nums[2].Expr;
+                    hExpr = nums[3].Expr;
+                    if (nums[0].IsPx) pxMask |= 1 << 0;
+                    if (nums[1].IsPx) pxMask |= 1 << 1;
+                    if (nums[2].IsPx) pxMask |= 1 << 2;
+                    if (nums[3].IsPx) pxMask |= 1 << 3;
+                }
+                else if (nums.Count >= 2)
+                {
+                    xExpr = new IntLiteralExpr(0, lineSpan);
+                    yExpr = new IntLiteralExpr(0, lineSpan);
+                    wExpr = nums[0].Expr;
+                    hExpr = nums[1].Expr;
+                    if (nums[0].IsPx) pxMask |= 1 << 2;
+                    if (nums[1].IsPx) pxMask |= 1 << 3;
+                }
+                else if (nums.Count == 1)
+                {
+                    // Emuera 1-argument PRINT_RECT w resolves height to 100% of FontSize.
+                    xExpr = new IntLiteralExpr(0, lineSpan);
+                    yExpr = new IntLiteralExpr(0, lineSpan);
+                    wExpr = nums[0].Expr;
+                    hExpr = new IntLiteralExpr(100, lineSpan);
+                    if (nums[0].IsPx) pxMask |= 1 << 2;
+                }
+                else
+                {
+                    xExpr = new IntLiteralExpr(0, lineSpan);
+                    yExpr = new IntLiteralExpr(0, lineSpan);
+                    wExpr = new IntLiteralExpr(0, lineSpan);
+                    hExpr = new IntLiteralExpr(0, lineSpan);
+                }
+
+                var args = new List<ExprNode?>(5) { xExpr, yExpr, wExpr, hExpr };
+                if (pxMask != 0)
+                {
+                    args.Add(new IntLiteralExpr(pxMask, lineSpan));
+                }
+
+                _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.PRINT_RECT, args);
+            }
         }
 
-        private ExprNode ParseMixedNumInt(TokenStream ts)
+        private (ExprNode Expr, bool IsPx) ParseMixedNumInt(TokenStream ts)
         {
             ExprNode n = _exprParser.ParseExpression(ts, _fn, _fn.FilePath, _diagnostics, stopAtComma: true, stopAtPxSuffix: true);
+            bool isPx = false;
             if (ts.Current.Kind == ErbTokenKind.Identifier && ts.Current.Text is not null && ts.Current.Text.Equals("px", StringComparison.OrdinalIgnoreCase))
             {
+                isPx = true;
                 ts.Advance();
             }
 
-            return n;
+            return (n, isPx);
         }
 
         private void CompileSetColor(bool isBg, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)

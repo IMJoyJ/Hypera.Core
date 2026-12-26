@@ -373,6 +373,42 @@ public sealed partial class EmueraEngine
         }
     }
 
+    internal void PrintImg(
+        string src,
+        string? srcb = null,
+        string? srcm = null,
+        MixedNum? height = null,
+        MixedNum? width = null,
+        MixedNum? ypos = null)
+    {
+        string shownSrc = ShownSprite(src ?? string.Empty);
+        string? shownSrcb = !string.IsNullOrEmpty(srcb) ? ShownSprite(srcb) : null;
+        string? shownSrcm = !string.IsNullOrEmpty(srcm) ? ShownSprite(srcm) : null;
+        ConsoleBuffer.PrintImg(shownSrc, shownSrcb, shownSrcm, height, width, ypos);
+        int opW = width.HasValue ? (int)width.Value.Value : Options.FontSize;
+        int opH = height.HasValue ? (int)height.Value.Value : Options.FontSize;
+        int opY = ypos.HasValue ? (int)ypos.Value.Value : 0;
+        AppendDisplayOperation(new DisplayOperation(DisplayOperationKind.DrawSprite, new LogicalRect(0, opY, opW, opH), ResourceKey: shownSrc));
+    }
+
+    internal void PrintRect(MixedNum x, MixedNum y, MixedNum width, MixedNum height)
+    {
+        ConsoleBuffer.PrintRect(x, y, width, height);
+        AppendDisplayOperation(new DisplayOperation(
+            DisplayOperationKind.DrawShape,
+            new LogicalRect((int)x.Value, (int)y.Value, (int)width.Value, (int)height.Value),
+            ColorRgba: CurrentForeColorRgba));
+    }
+
+    internal void PrintSpace(MixedNum width)
+    {
+        ConsoleBuffer.PrintSpace(width);
+        AppendDisplayOperation(new DisplayOperation(
+            DisplayOperationKind.DrawShape,
+            new LogicalRect(0, 0, (int)width.Value, 0),
+            ColorRgba: CurrentForeColorRgba));
+    }
+
     internal void SetForeColorRgb24(long rgb)
     {
         CurrentForeColorRgba = (((uint)(rgb & 0xFF_FFFF)) << 8) | 0xFFu;

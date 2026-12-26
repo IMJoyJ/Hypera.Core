@@ -33,7 +33,7 @@ public sealed partial class EmueraEngine
         int at = _callStack.Count - 1;
         int pc = origin.ProgramCounter - 1;
         Instruction site = CodeOf(origin).Source[pc];
-        if (IsSkipDisplay && WrapTargets.IsSkippedWithDisplay(site.Op))
+        if (IsSkipDisplay && WrapTargets.IsSkippedWithDisplay(in site))
         {
             if (WrapTargets.IsTextPrint(site.Op) && ((PrintModifierFlags)site.Aux & PrintModifierFlags.FromStrForm) != 0)
             {
