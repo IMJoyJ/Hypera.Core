@@ -160,9 +160,10 @@ public sealed partial class VirtualConsoleBuffer
         int maxVisible = GetBaseMaxVisibleLines();
 
         ConsoleLineRingBuffer allLines = _physicalLines;
-        ConsoleLine? pendingLine = GetOrBuildPendingLine();
+        IReadOnlyList<ConsoleLine> pendingLines = GetOrBuildPendingLines();
 
-        int totalCount = allLines.Count + (pendingLine is not null ? 1 : 0);
+        int physicalCount = allLines.Count;
+        int totalCount = physicalCount + pendingLines.Count;
         int endExclusive = Math.Clamp(totalCount - _scrollOffsetLines, 0, totalCount);
         int start = Math.Max(0, endExclusive - maxVisible);
 
@@ -173,7 +174,7 @@ public sealed partial class VirtualConsoleBuffer
             float baseVisibleHeight = 0f;
             for (int i = start; i < endExclusive; i++)
             {
-                ConsoleLine ln = i < allLines.Count ? allLines[i] : pendingLine!;
+                ConsoleLine ln = i < physicalCount ? allLines[i] : pendingLines[i - physicalCount];
                 baseVisibleHeight += Math.Max(1, ln.LineHeight);
             }
 
@@ -183,7 +184,7 @@ public sealed partial class VirtualConsoleBuffer
 
             for (int probe = start - 1; probe >= minProbe; probe--)
             {
-                ConsoleLine ln = allLines[probe];
+                ConsoleLine ln = probe < physicalCount ? allLines[probe] : pendingLines[probe - physicalCount];
                 probeTopY -= Math.Max(1, ln.LineHeight);
 
                 bool reachesIntoViewport = false;
@@ -223,14 +224,7 @@ public sealed partial class VirtualConsoleBuffer
         var visible = new List<ConsoleLine>(endExclusive - start);
         for (int i = start; i < endExclusive; i++)
         {
-            if (i < allLines.Count)
-            {
-                visible.Add(allLines[i]);
-            }
-            else if (pendingLine is not null)
-            {
-                visible.Add(pendingLine);
-            }
+            visible.Add(i < physicalCount ? allLines[i] : pendingLines[i - physicalCount]);
         }
 
         IReadOnlyDictionary<string, long>? dynamicAssetVersions = includeDynamicAssetVersions

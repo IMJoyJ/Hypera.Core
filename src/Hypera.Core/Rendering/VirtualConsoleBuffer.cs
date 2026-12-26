@@ -41,7 +41,7 @@ public sealed partial class VirtualConsoleBuffer
     private int? _cbgButtonMapGraphicsId;
     private TooltipState _tooltip = new();
 
-    private ConsoleLine? _cachedPendingLine;
+    private IReadOnlyList<ConsoleLine>? _cachedPendingLines;
     private long _cachedPendingVersion = -1;
     private long _pendingVersion;
     private long _visualMutationVersion = 1;

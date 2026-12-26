@@ -711,4 +711,122 @@ public sealed class HtmlCompositorAndHitTestTests
         Assert.True(srcMapHits > 0);
         Assert.True(cbgHits > 50);
     }
+
+    [Fact]
+    public void PendingMultiLineHtmlPrint_PreservesAllLinesForSceneHitTestAndButtonNavigator()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        var vp = new LogicalViewport(LogicalWidth: 300, LogicalHeight: 200, FontSize: 16, LineHeight: 20);
+        var console = new VirtualConsoleBuffer(vp, measurer, defaultFontFamily: "Arial");
+
+        console.PrintLine("Committed header");
+        console.HtmlPrint(
+            "<button value='101'><shape type='rect' param='10px,0px,80px,16px' color='#4488FF'/></button><br>" +
+            "<button value='102'><shape type='rect' param='10px,0px,80px,16px' color='#44CC44'/></button><br>" +
+            "<button value='103'><shape type='rect' param='10px,0px,80px,16px' color='#FF8844'/></button>",
+            noNewLine: true);
+
+        Assert.True(console.HasPendingLine);
+        Assert.Equal(1, console.PhysicalLineCount);
+
+        ConsoleScene scene = console.CaptureScene();
+        Assert.Equal(4, scene.VisibleLines.Count);
+        Assert.Equal("Committed header", scene.VisibleLines[0].PlainText);
+
+        // Compute top Y for each visible line (bottom-aligned inside viewport)
+        float totalHeight = 0f;
+        for (int i = 0; i < scene.VisibleLines.Count; i++)
+        {
+            totalHeight += Math.Max(1, scene.VisibleLines[i].LineHeight);
+        }
+
+        float cursorY = vp.LogicalHeight - totalHeight + Math.Max(1, scene.VisibleLines[0].LineHeight);
+        long[] expectedValues = [101L, 102L, 103L];
+        for (int i = 0; i < expectedValues.Length; i++)
+        {
+            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, 50f, cursorY + 8f);
+            Assert.True(hit.HasActiveButton);
+            Assert.Equal(expectedValues[i], hit.ActiveButton!.IntValue);
+            cursorY += Math.Max(1, scene.VisibleLines[i + 1].LineHeight);
+        }
+
+        IReadOnlyList<ConsoleFocusableTarget> activeTargets = ConsoleButtonNavigator.CollectActiveTargets(console, scene);
+        IReadOnlyList<ConsoleFocusableTarget> sceneTargets = ConsoleButtonNavigator.CollectTargets(scene);
+
+        Assert.Equal(3, activeTargets.Count);
+        Assert.Equal(3, sceneTargets.Count);
+        for (int i = 0; i < expectedValues.Length; i++)
+        {
+            Assert.True(activeTargets[i].IsVisible);
+            Assert.Equal(expectedValues[i], activeTargets[i].HtmlButton!.IntValue);
+            Assert.Equal(sceneTargets[i].Bounds, activeTargets[i].Bounds);
+        }
+    }
+
+    [Fact]
+    public void PendingWrappedPrint_PreservesAllWrappedLinesBeforeNewLine()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        var vp = new LogicalViewport(LogicalWidth: 100, LogicalHeight: 200, FontSize: 16, LineHeight: 18);
+        var console = new VirtualConsoleBuffer(vp, measurer, defaultFontFamily: "Arial");
+
+        const string longText = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+        console.PrintLine("Header");
+        console.Print(longText);
+
+        Assert.True(console.HasPendingLine);
+        Assert.Equal(1, console.PhysicalLineCount);
+
+        ConsoleScene pendingScene = console.CaptureScene();
+        Assert.True(pendingScene.VisibleLines.Count >= 4);
+        Assert.Equal("Header", pendingScene.VisibleLines[0].PlainText);
+        Assert.Equal(longText, string.Concat(pendingScene.VisibleLines.Skip(1).Select(l => l.PlainText)));
+
+        console.NewLine();
+        Assert.False(console.HasPendingLine);
+
+        ConsoleScene committedScene = console.CaptureScene();
+        Assert.Equal(pendingScene.VisibleLines.Count, committedScene.VisibleLines.Count);
+        Assert.Equal(longText, string.Concat(committedScene.VisibleLines.Skip(1).Select(l => l.PlainText)));
+    }
+
+    [Fact]
+    public void PendingLines_OverscanIntoPendingLinesAndEmptyHtml_HandleSafely()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        var vp = new LogicalViewport(LogicalWidth: 200, LogicalHeight: 60, FontSize: 16, LineHeight: 20);
+        var console = new VirtualConsoleBuffer(vp, measurer, defaultFontFamily: "Arial");
+
+        // 1 committed line + 8 pending lines exceeds maxVisible (5), so top-overscan probing indexes into pendingLines
+        console.PrintLine("Committed");
+        console.HtmlPrint(
+            "P0<br>P1<br>" +
+            "<button value='201'><shape type='rect' param='10px,0px,60px,120px' color='#33AAFF'/></button><br>" +
+            "P3<br>P4<br>P5<br>P6<br>" +
+            "<button value='202'><shape type='rect' param='10px,0px,60px,16px' color='#FFAA33'/></button>",
+            noNewLine: true);
+
+        Assert.True(console.HasPendingLine);
+        Assert.Equal(1, console.PhysicalLineCount);
+
+        ConsoleScene scene = console.CaptureScene();
+        Assert.True(scene.VisibleLines.Count >= 5);
+        IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectActiveTargets(console, scene);
+        Assert.Contains(targets, t => t.HtmlButton?.IntValue == 201L);
+        Assert.Contains(targets, t => t.HtmlButton?.IntValue == 202L);
+
+        // Empty/comment-only pending HTML should never throw or index out of range
+        console.ClearAll();
+        console.PrintLine("Committed only");
+        console.HtmlPrint("<!-- empty -->", noNewLine: true);
+        Assert.True(console.HasPendingLine);
+
+        ConsoleScene emptyPendingScene = console.CaptureScene();
+        Assert.True(emptyPendingScene.VisibleLines.Count >= 1);
+        Assert.Equal("Committed only", emptyPendingScene.VisibleLines[0].PlainText);
+        Assert.Empty(ConsoleButtonNavigator.CollectActiveTargets(console, emptyPendingScene));
+    }
 }
