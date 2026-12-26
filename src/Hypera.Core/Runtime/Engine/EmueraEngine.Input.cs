@@ -272,9 +272,14 @@ public sealed partial class EmueraEngine
             return true;
         }
 
-        if (meta.Kind is InputRequestKind.AnyKey or InputRequestKind.TimedWait)
+        if (meta.Kind == InputRequestKind.AnyKey)
         {
             return true;
+        }
+
+        if (meta.Kind == InputRequestKind.TimedWait)
+        {
+            return response.IsTimeout || (meta.Flags & WaitInputFlags.CanSkipWithMessageSkip) != 0;
         }
 
         bool isMouseInput = response.HitTest.MouseButton != 0 || response.HitTest.HasHitColor;

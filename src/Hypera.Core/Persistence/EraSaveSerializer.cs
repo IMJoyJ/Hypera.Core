@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using Hypera.VirtualFs;
 
 namespace Hypera.Persistence;
@@ -107,11 +108,22 @@ public static partial class EraSaveSerializer
             using var sr = new StringReader(text);
             long code = ReadLineLong(sr);
             long version = ReadLineLong(sr);
-            string saveText = UnescapeTextLine(sr.ReadLine() ?? string.Empty);
-            string? fourthLine = sr.ReadLine();
-            EraSaveFileType fileType = fourthLine is not null && IsEmueraStartMarker(fourthLine)
-                ? EraSaveFileType.Global
-                : EraSaveFileType.Normal;
+            string saveText = UnescapeTextLine(ReadRequiredLine(sr));
+            string fourthLine = ReadRequiredLine(sr);
+            EraSaveFileType fileType;
+            if (IsEmueraStartMarker(fourthLine))
+            {
+                fileType = EraSaveFileType.Global;
+            }
+            else if (long.TryParse(fourthLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long charaCount) && charaCount >= 0)
+            {
+                fileType = EraSaveFileType.Normal;
+            }
+            else
+            {
+                throw new InvalidDataException($"Invalid text save header line 4: '{fourthLine}'.");
+            }
+
             return new EraSaveHeader(code, version, saveText, fileType, CurrentBinaryVersion, EraSaveFormat.Text);
         }
 

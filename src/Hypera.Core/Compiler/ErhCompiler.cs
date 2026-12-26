@@ -38,107 +38,112 @@ public sealed partial class ErhCompiler
 
     public void ProcessHeaderLines(ImmutableArray<PreprocessedLine> lines, DiagnosticBag diagnostics)
     {
+        foreach (PreprocessedLine line in lines)
+        {
+            ProcessHeaderLine(line, diagnostics);
+        }
+    }
+
+    public void ProcessHeaderLine(PreprocessedLine line, DiagnosticBag diagnostics)
+    {
         StringComparison cmp = (_symbols.Options.IgnoreCase && !_symbols.Options.CompatiFunctionNoIgnoreCase)
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
-        foreach (PreprocessedLine line in lines)
+        int pos = 0;
+        _lexer.SkipWhitespaceAndSpecialPrefixes(line.Text, ref pos);
+        if (pos >= line.Text.Length)
         {
-            int pos = 0;
-            _lexer.SkipWhitespaceAndSpecialPrefixes(line.Text, ref pos);
-            if (pos >= line.Text.Length)
-            {
-                continue;
-            }
+            return;
+        }
 
-            if (line.Text[pos] != '#')
-            {
-                diagnostics.ReportError(
-                    "ERA1501",
-                    "Every active line in an .ERH header file must begin with '#'.",
-                    line.CreateSpan(pos, 1),
-                    line.FilePath,
-                    line.RawLineText,
-                    [],
-                    "diag.erh.ERA1501");
-                continue;
-            }
+        if (line.Text[pos] != '#')
+        {
+            diagnostics.ReportError(
+                "ERA1501",
+                "Every active line in an .ERH header file must begin with '#'.",
+                line.CreateSpan(pos, 1),
+                line.FilePath,
+                line.RawLineText,
+                [],
+                "diag.erh.ERA1501");
+            return;
+        }
 
-            pos++; // skip '#'
-            string directive = ErbLexer.ReadIdentifierSlice(line.Text, ref pos);
-            if (string.IsNullOrEmpty(directive))
-            {
-                diagnostics.ReportError(
-                    "ERA1502",
-                    "Missing directive name after '#' in .ERH file.",
-                    line.CreateSpan(pos - 1, 1),
-                    line.FilePath,
-                    line.RawLineText,
-                    [],
-                    "diag.erh.ERA1502");
-                continue;
-            }
+        pos++; // skip '#'
+        string directive = ErbLexer.ReadIdentifierSlice(line.Text, ref pos);
+        if (string.IsNullOrEmpty(directive))
+        {
+            diagnostics.ReportError(
+                "ERA1502",
+                "Missing directive name after '#' in .ERH file.",
+                line.CreateSpan(pos - 1, 1),
+                line.FilePath,
+                line.RawLineText,
+                [],
+                "diag.erh.ERA1502");
+            return;
+        }
 
-            _lexer.SkipWhitespaceAndSpecialPrefixes(line.Text, ref pos);
+        _lexer.SkipWhitespaceAndSpecialPrefixes(line.Text, ref pos);
 
-            if (directive.Equals("DEFINE", cmp))
-            {
-                ParseSharpDefine(line, pos, diagnostics);
-            }
-            else if (directive.Equals("DIM", cmp)
-                || directive.Equals("DIMS", cmp)
-                || (_symbols.Options.SkiaRealNumericProfile && directive.Equals("DIMF", cmp)))
-            {
-                VariableValueKind dimKind = directive.Equals("DIMS", cmp)
-                    ? VariableValueKind.Str
-                    : directive.Equals("DIMF", cmp)
-                        ? VariableValueKind.Real
-                        : VariableValueKind.Int;
-                ImmutableArray<ErbToken> rawTokens = _lexer.TokenizeSlice(
-                    line.Text,
-                    ref pos,
-                    line.FileId,
-                    line.FilePath,
-                    line.LineNo,
-                    line.StartColumn,
-                    diagnostics,
-                    LexModeFlags.AllowAssignment | LexModeFlags.DisableMacroExpansion,
-                    stopChar: '\0');
-                _pendingGlobalDims.Add(new PendingDimDeclaration(dimKind, rawTokens, line));
-            }
-            else if (directive.Equals("FUNCTION", cmp)
-                || directive.Equals("FUNCTIONS", cmp)
-                || (_symbols.Options.SkiaRealNumericProfile && directive.Equals("FUNCTIONF", cmp)))
-            {
-                VariableValueKind retKind = directive.Equals("FUNCTIONS", cmp)
-                    ? VariableValueKind.Str
-                    : directive.Equals("FUNCTIONF", cmp)
-                        ? VariableValueKind.Real
-                        : VariableValueKind.Int;
-                ParseSharpFunctionRef(line, pos, retKind, diagnostics);
-            }
-            else if (directive.Equals("HPR_INSTR", cmp)
-                || directive.Equals("HPR_FUNC", cmp)
-                || directive.Equals("HPR_FUNCS", cmp))
-            {
-                ExtensionValueKind returnKind = directive.Equals("HPR_FUNC", cmp)
-                    ? ExtensionValueKind.Int
-                    : directive.Equals("HPR_FUNCS", cmp)
-                        ? ExtensionValueKind.Str
-                        : ExtensionValueKind.None;
-                ParseExtensionDeclaration(line, pos, directive, returnKind, diagnostics);
-            }
-            else
-            {
-                diagnostics.ReportError(
-                    "ERA1503",
-                    $"Unrecognized .ERH header directive '#{directive}'.",
-                    line.CreateSpan(0, directive.Length + 1),
-                    line.FilePath,
-                    line.RawLineText,
-                    [directive],
-                    "diag.erh.ERA1503");
-            }
+        if (directive.Equals("DEFINE", cmp))
+        {
+            ParseSharpDefine(line, pos, diagnostics);
+        }
+        else if (directive.Equals("DIM", cmp)
+            || directive.Equals("DIMS", cmp)
+            || (_symbols.Options.SkiaRealNumericProfile && directive.Equals("DIMF", cmp)))
+        {
+            VariableValueKind dimKind = directive.Equals("DIMS", cmp)
+                ? VariableValueKind.Str
+                : directive.Equals("DIMF", cmp)
+                    ? VariableValueKind.Real
+                    : VariableValueKind.Int;
+            ImmutableArray<ErbToken> rawTokens = _lexer.TokenizeSlice(
+                line.Text,
+                ref pos,
+                line.FileId,
+                line.FilePath,
+                line.LineNo,
+                line.StartColumn,
+                diagnostics,
+                LexModeFlags.AllowAssignment | LexModeFlags.DisableMacroExpansion,
+                stopChar: '\0');
+            _pendingGlobalDims.Add(new PendingDimDeclaration(dimKind, rawTokens, line));
+        }
+        else if (directive.Equals("FUNCTION", cmp)
+            || directive.Equals("FUNCTIONS", cmp)
+            || (_symbols.Options.SkiaRealNumericProfile && directive.Equals("FUNCTIONF", cmp)))
+        {
+            VariableValueKind retKind = directive.Equals("FUNCTIONS", cmp)
+                ? VariableValueKind.Str
+                : directive.Equals("FUNCTIONF", cmp)
+                    ? VariableValueKind.Real
+                    : VariableValueKind.Int;
+            ParseSharpFunctionRef(line, pos, retKind, diagnostics);
+        }
+        else if (directive.Equals("HPR_INSTR", cmp)
+            || directive.Equals("HPR_FUNC", cmp)
+            || directive.Equals("HPR_FUNCS", cmp))
+        {
+            ExtensionValueKind returnKind = directive.Equals("HPR_FUNC", cmp)
+                ? ExtensionValueKind.Int
+                : directive.Equals("HPR_FUNCS", cmp)
+                    ? ExtensionValueKind.Str
+                    : ExtensionValueKind.None;
+            ParseExtensionDeclaration(line, pos, directive, returnKind, diagnostics);
+        }
+        else
+        {
+            diagnostics.ReportError(
+                "ERA1503",
+                $"Unrecognized .ERH header directive '#{directive}'.",
+                line.CreateSpan(0, directive.Length + 1),
+                line.FilePath,
+                line.RawLineText,
+                [directive],
+                "diag.erh.ERA1503");
         }
     }
 

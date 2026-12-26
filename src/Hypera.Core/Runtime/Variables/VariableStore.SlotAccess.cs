@@ -329,7 +329,7 @@ public sealed partial class VariableStore
 
     /// <summary>Whether SAVEGLOBAL writes the variable and LOADGLOBAL sets it.</summary>
     internal bool IsSavedGlobal(VariableSlotStorage slot) =>
-        slot.IsGlobal && (slot.IsSavedata || slot.SlotId < Plugins.LinkedPlugins.FirstPluginSlot);
+        slot.IsGlobal && slot.IsSavedata;
 
     internal IEnumerable<VariableSlotStorage> EnumerateSaveableSlots(bool wantGlobal)
     {

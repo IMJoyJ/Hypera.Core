@@ -166,13 +166,16 @@ internal sealed partial class FunctionBytecodeEmitter
         }
 
         // Determine matching overload so ByRef arguments are tagged as CallArgTag.ByRef
-        MethodOverloadSpec? matchedOv = null;
-        foreach (MethodOverloadSpec ov in bm.Method.Overloads)
+        MethodOverloadSpec? matchedOv = bm.MatchedOverload;
+        if (matchedOv is null)
         {
-            if (bm.Arguments.Length >= ov.MinArgs && (ov.IsVariadic || bm.Arguments.Length <= ov.ParameterKinds.Length))
+            foreach (MethodOverloadSpec ov in bm.Method.Overloads)
             {
-                matchedOv = ov;
-                break;
+                if (bm.Arguments.Length >= ov.MinArgs && (ov.IsVariadic || bm.Arguments.Length <= ov.ParameterKinds.Length))
+                {
+                    matchedOv = ov;
+                    break;
+                }
             }
         }
 

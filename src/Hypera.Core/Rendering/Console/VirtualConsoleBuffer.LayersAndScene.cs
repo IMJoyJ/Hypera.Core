@@ -40,19 +40,31 @@ public sealed partial class VirtualConsoleBuffer
 
     // --- CBG Layers & Button Map ---
 
-    public void CbgSetGraphics(int graphicsId, int x, int y, int zDepth)
+    public bool CbgSetGraphics(int graphicsId, int x, int y, int zDepth)
     {
+        if (zDepth == 0 || (_graphics is not null && !_graphics.IsCreated(graphicsId)))
+        {
+            return false;
+        }
+
         _cbgLayers.Add(new CbgLayer(zDepth, x, y, GraphicsId: graphicsId));
         _visualMutationVersion++;
+        return true;
     }
 
-    public void CbgSetSprite(string spriteName, int x, int y, int zDepth)
+    public bool CbgSetSprite(string spriteName, int x, int y, int zDepth)
     {
+        if (zDepth == 0 || string.IsNullOrEmpty(spriteName) || (_sprites is not null && !_sprites.Exists(spriteName)))
+        {
+            return false;
+        }
+
         _cbgLayers.Add(new CbgLayer(zDepth, x, y, SpriteName: spriteName));
         _visualMutationVersion++;
+        return true;
     }
 
-    public void CbgSetButtonSprite(
+    public bool CbgSetButtonSprite(
         int buttonValue,
         string normalSprite,
         string hoverSprite,
@@ -61,6 +73,21 @@ public sealed partial class VirtualConsoleBuffer
         int zDepth,
         string? tooltip = null)
     {
+        if (zDepth == 0)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(normalSprite) && _sprites is not null && !_sprites.Exists(normalSprite))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(hoverSprite) && _sprites is not null && !_sprites.Exists(hoverSprite))
+        {
+            return false;
+        }
+
         _cbgLayers.Add(new CbgLayer(
             Depth: zDepth,
             X: x,
@@ -71,12 +98,19 @@ public sealed partial class VirtualConsoleBuffer
             ButtonValue: buttonValue,
             Tooltip: tooltip));
         _visualMutationVersion++;
+        return true;
     }
 
-    public void CbgSetButtonMap(int graphicsId)
+    public bool CbgSetButtonMap(int graphicsId)
     {
+        if (_graphics is not null && !_graphics.IsCreated(graphicsId))
+        {
+            return false;
+        }
+
         _cbgButtonMapGraphicsId = graphicsId;
         _visualMutationVersion++;
+        return true;
     }
 
     public void CbgRemoveButtonMap()

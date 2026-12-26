@@ -1272,7 +1272,7 @@ RETURN
             "#HPR_INSTR TOUCH()\n" +
             "#DIM GLOBAL G_INT\n" +
             "#DIMS GLOBAL G_STR\n" +
-            "#DIM GLOBAL G_INIT = 5\n";
+            "#DIM GLOBAL SAVEDATA G_INIT = 5\n";
         const string Script =
             "@MAIN\n" +
             "SAVEGLOBAL\n" +

@@ -152,6 +152,86 @@ public sealed class SaveFileRepairTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SaveGlobal_AndLoadGlobal_SkipTransientGameGlobals_WhilePersistingSavedAndBuiltinGlobals(bool binary)
+    {
+        RuntimeOptions runtime = RuntimeOptions.Default with { SystemSaveInBinary = binary, ZipSaveData = false };
+        const string Header =
+            "#DIM GLOBAL TRANSIENT_INT = 5\n" +
+            "#DIMS GLOBAL TRANSIENT_STR = \"init\"\n" +
+            "#DIM GLOBAL SAVEDATA SAVED_INT = 10\n" +
+            "#DIMS GLOBAL SAVEDATA SAVED_STR = \"saved\"\n";
+        const string Script =
+            "@MAIN\n" +
+            "TRANSIENT_INT = 111\n" +
+            "TRANSIENT_STR '= \"before_save\"\n" +
+            "SAVED_INT = 222\n" +
+            "SAVED_STR '= \"persisted\"\n" +
+            "GLOBAL:0 = 333\n" +
+            "GLOBALS:0 '= \"builtin_saved\"\n" +
+            "SAVEGLOBAL\n" +
+            "TRANSIENT_INT = 444\n" +
+            "TRANSIENT_STR '= \"mutated_transient\"\n" +
+            "SAVED_INT = 555\n" +
+            "SAVED_STR '= \"mutated_saved\"\n" +
+            "GLOBAL:0 = 666\n" +
+            "GLOBALS:0 '= \"mutated_builtin\"\n" +
+            "LOADGLOBAL\n" +
+            "PRINTFORML {RESULT} {TRANSIENT_INT} [%TRANSIENT_STR%] {SAVED_INT} [%SAVED_STR%] {GLOBAL:0} [%GLOBALS:0%]\n";
+
+        var storage = new InMemoryWritableStorage();
+        using HyperaGameHost host = Game(Script, Header, runtime: runtime);
+        host.Engine.ConfigureWritableStorage(storage);
+
+        Assert.Equal("1 444 [mutated_transient] 222 [persisted] 333 [builtin_saved]\n", Run(host));
+
+        string globalPath = storage.GetGlobalSaveVirtualPath(host.Engine.Options.UseSaveFolder);
+        EraSaveSnapshot snapshot = EraSaveSerializer.Load(storage.ReadAllBytes(globalPath));
+        Assert.False(snapshot.Variables.ContainsKey("TRANSIENT_INT"));
+        Assert.False(snapshot.Variables.ContainsKey("TRANSIENT_STR"));
+        Assert.True(snapshot.Variables.ContainsKey("SAVED_INT"));
+        Assert.True(snapshot.Variables.ContainsKey("SAVED_STR"));
+        Assert.True(snapshot.Variables.ContainsKey("GLOBAL"));
+        Assert.True(snapshot.Variables.ContainsKey("GLOBALS"));
+    }
+
+    [Fact]
+    public void LoadGlobal_IgnoresTransientGlobalEntry_WhenPresentInLegacyGlobalSav()
+    {
+        const string Header =
+            "#DIM GLOBAL TRANSIENT_INT = 5\n" +
+            "#DIM GLOBAL SAVEDATA SAVED_INT = 10\n";
+        const string Script =
+            "@MAIN\n" +
+            "TRANSIENT_INT = 123\n" +
+            "SAVED_INT = 456\n" +
+            "LOADGLOBAL\n" +
+            "PRINTFORML {RESULT} {TRANSIENT_INT} {SAVED_INT}\n";
+
+        var storage = new InMemoryWritableStorage();
+        using HyperaGameHost host = Stored(storage, Header, Script);
+        VariableStore vars = host.Engine.FastVariables!;
+        var legacySnapshot = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(
+                vars.GameBase.Code,
+                vars.GameBase.Version,
+                "",
+                EraSaveFileType.Global,
+                EraSaveSerializer.CurrentBinaryVersion,
+                EraSaveFormat.Text),
+        };
+        legacySnapshot.Variables["TRANSIENT_INT"] = EraSaveValue.FromInt(999);
+        legacySnapshot.Variables["SAVED_INT"] = EraSaveValue.FromInt(777);
+
+        string globalPath = storage.GetGlobalSaveVirtualPath(host.Engine.Options.UseSaveFolder);
+        storage.WriteAllBytes(globalPath, EraSaveSerializer.Save(legacySnapshot, EraSaveFormat.Text));
+
+        Assert.Equal("1 123 777\n", Run(host));
+    }
+
     [Fact]
     public void PluginCheck_AllowsMultidimensionalSaveDataInTextSaves()
     {

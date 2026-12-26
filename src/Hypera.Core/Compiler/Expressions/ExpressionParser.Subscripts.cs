@@ -23,6 +23,7 @@ public sealed partial class ExpressionParser
                 SubscriptVar = null,
                 SubscriptDimension = 0,
                 ExpectedValueKind = VariableValueKind.Int,
+                IsSortCharaKey = false,
             };
             ExprNode discardedSub = ParseUnary(ref subCtx);
             endSpan = discardedSub.Span;
@@ -57,6 +58,7 @@ public sealed partial class ExpressionParser
                     SubscriptVar = variable,
                     SubscriptDimension = dim,
                     ExpectedValueKind = VariableValueKind.Int,
+                    IsSortCharaKey = false,
                 };
                 ExprNode subExpr = ParseUnary(ref subCtx);
                 currentEndSpan = subExpr.Span;
@@ -73,6 +75,74 @@ public sealed partial class ExpressionParser
     {
         bool hasNoExplicitSubs = rawSubs.Count == 0;
         var finalSubs = new List<ExprNode>(3);
+
+        if (variable.IsCharaData && ctx.IsSortCharaKey)
+        {
+            if (variable.ArrayRank == 2)
+            {
+                if (hasNoExplicitSubs)
+                {
+                    return new VariableAccessExpr(variable, [], IsBareArrayReference: true, fullSpan);
+                }
+
+                if (rawSubs.Count == 1)
+                {
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 1, rawSubs[0], ref ctx));
+                    finalSubs.Add(new IntLiteralExpr(0, fullSpan));
+                }
+                else if (rawSubs.Count == 2)
+                {
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 1, rawSubs[0], ref ctx));
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 2, rawSubs[1], ref ctx));
+                }
+                else
+                {
+                    _ = ConvertSubscriptExpr(variable, 0, rawSubs[0], ref ctx);
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 1, rawSubs[1], ref ctx));
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 2, rawSubs[2], ref ctx));
+                }
+
+                return new VariableAccessExpr(variable, [.. finalSubs], IsBareArrayReference: false, fullSpan);
+            }
+
+            if (variable.ArrayRank == 1)
+            {
+                if (rawSubs.Count > 2)
+                {
+                    ctx.Diagnostics.ReportError("ERA1428", $"1D character variable '{variable.Name}' accepts at most 2 subscripts (chara:index).", fullSpan, ctx.FilePath, null, [variable.Name], "diag.ERA1428.1d");
+                }
+
+                if (hasNoExplicitSubs)
+                {
+                    return new VariableAccessExpr(variable, [], IsBareArrayReference: true, fullSpan);
+                }
+
+                if (rawSubs.Count == 1)
+                {
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 1, rawSubs[0], ref ctx));
+                }
+                else
+                {
+                    _ = ConvertSubscriptExpr(variable, 0, rawSubs[0], ref ctx);
+                    finalSubs.Add(ConvertSubscriptExpr(variable, 1, rawSubs[1], ref ctx));
+                }
+
+                return new VariableAccessExpr(variable, [.. finalSubs], IsBareArrayReference: false, fullSpan);
+            }
+
+            // Chara 0D (NAME, CALLNAME, NO, ISASSI)
+            if (rawSubs.Count > 1)
+            {
+                ctx.Diagnostics.ReportError("ERA1428", $"Character variable '{variable.Name}' accepts at most 1 subscript (charaIndex).", fullSpan, ctx.FilePath, null, [variable.Name], "diag.ERA1428.0d");
+            }
+
+            if (rawSubs.Count >= 1)
+            {
+                _ = ConvertSubscriptExpr(variable, 0, rawSubs[0], ref ctx);
+            }
+
+            return new VariableAccessExpr(variable, [], IsBareArrayReference: true, fullSpan);
+        }
 
         if (variable.IsCharaData)
         {

@@ -124,7 +124,7 @@ public static class BuiltinVariableCatalog
         }
 
         // Extended Global Integer 1D Arrays (2)
-        list.Add(new BuiltinVariableSpec("GLOBAL", VariableValueKind.Int, 1, int1000, IsGlobal: true, AssociatedCsvNameTable: "GLOBAL"));
+        list.Add(new BuiltinVariableSpec("GLOBAL", VariableValueKind.Int, 1, int1000, IsSavedata: true, IsGlobal: true, AssociatedCsvNameTable: "GLOBAL"));
         list.Add(Int1D("RANDDATA", int625, saved: true));
 
         // Global String 1D Arrays (5) + 0D Scalar SAVEDATA_TEXT (1)
@@ -132,7 +132,7 @@ public static class BuiltinVariableCatalog
         list.Add(Str1D("TSTR", str100, saved: true, csv: "TSTR"));
         list.Add(Str1D("STR", str20000, saved: false, csv: "STR"));
         list.Add(Str1D("RESULTS", str100, saved: false));
-        list.Add(new BuiltinVariableSpec("GLOBALS", VariableValueKind.Str, 1, str100, IsGlobal: true, AssociatedCsvNameTable: "GLOBALS"));
+        list.Add(new BuiltinVariableSpec("GLOBALS", VariableValueKind.Str, 1, str100, IsSavedata: true, IsGlobal: true, AssociatedCsvNameTable: "GLOBALS"));
         list.Add(new BuiltinVariableSpec("SAVEDATA_TEXT", VariableValueKind.Str, 0, dim0));
 
         // Character 0D Scalar-Per-Chara Variables (2 Int + 4 Str = 6)
