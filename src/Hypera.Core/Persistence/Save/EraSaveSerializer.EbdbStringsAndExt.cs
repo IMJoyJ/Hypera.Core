@@ -368,6 +368,13 @@ public static partial class EraSaveSerializer
     private static void WriteDataTable(BinaryWriter w, string key, EraDataTableSnapshot table)
     {
         // Upstream Emuera EM/EE writes DataTable as two raw UTF-16LE strings: WriteXmlSchema then WriteXml.
+        (string schemaXml, string dataXml) = SerializeDataTableXml(key, table);
+        w.Write(schemaXml);
+        w.Write(dataXml);
+    }
+
+    private static (string SchemaXml, string DataXml) SerializeDataTableXml(string key, EraDataTableSnapshot table)
+    {
         using var dt = new DataTable(string.IsNullOrWhiteSpace(key) ? "Table" : key)
         {
             Locale = CultureInfo.InvariantCulture,
@@ -406,17 +413,22 @@ public static partial class EraSaveSerializer
         var sb = new StringBuilder();
         using var sw = new StringWriter(sb, CultureInfo.InvariantCulture);
         dt.WriteXmlSchema(sw);
-        w.Write(sb.ToString());
+        string schemaXml = sb.ToString();
         sb.Clear();
         dt.WriteXml(sw);
-        w.Write(sb.ToString());
+        string dataXml = sb.ToString();
+        return (schemaXml, dataXml);
     }
 
     private static EraDataTableSnapshot ReadDataTable(BinaryReader r)
     {
         string schemaXml = r.ReadString();
         string dataXml = r.ReadString();
+        return DeserializeDataTableXml(schemaXml, dataXml);
+    }
 
+    private static EraDataTableSnapshot DeserializeDataTableXml(string schemaXml, string dataXml)
+    {
         using var dt = new DataTable
         {
             Locale = CultureInfo.InvariantCulture,

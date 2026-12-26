@@ -32,6 +32,8 @@ internal sealed class SaveArrayBudget(SaveArrayLimits limits)
     private long _characters;
     private long _claimed;
 
+    public long MaxArray => _maxArray;
+
     public void BeginCharacter() => _characters++;
 
     public void Claim(long d0, long d1 = 1, long d2 = 1)

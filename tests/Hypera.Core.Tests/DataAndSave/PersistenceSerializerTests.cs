@@ -180,6 +180,35 @@ public sealed class PersistenceSerializerTests
             ],
         };
 
+        long[,,] cube3d = new long[3, 3, 3];
+        cube3d[2, 1, 2] = 314159;
+
+        string[,] str2d = new string[3, 2];
+        for (int a = 0; a < 3; a++)
+        {
+            for (int b = 0; b < 2; b++)
+            {
+                str2d[a, b] = string.Empty;
+            }
+        }
+
+        str2d[0, 1] = "Row0Col1";
+        str2d[2, 0] = "二行目\n改行";
+
+        string[,,] str3d = new string[2, 2, 2];
+        for (int a = 0; a < 2; a++)
+        {
+            for (int b = 0; b < 2; b++)
+            {
+                for (int c = 0; c < 2; c++)
+                {
+                    str3d[a, b, c] = string.Empty;
+                }
+            }
+        }
+
+        str3d[1, 0, 1] = "CubeLeaf";
+
         var snapshot = new EraSaveSnapshot
         {
             Header = new EraSaveHeader(
@@ -193,22 +222,18 @@ public sealed class PersistenceSerializerTests
                 ["DAY"] = EraSaveValue.FromInt(12),
                 ["FLAG"] = EraSaveValue.FromIntArray(flagArray),
                 ["DA"] = EraSaveValue.FromIntArray2D(matrix2d),
+                ["TA"] = EraSaveValue.FromIntArray3D(cube3d),
                 ["SAVESTR"] = EraSaveValue.FromStrArray(saveStr),
+                ["STR_2D"] = EraSaveValue.FromStrArray2D(str2d),
+                ["STR_3D"] = EraSaveValue.FromStrArray3D(str3d),
             },
             VarExtVariables = new Dictionary<string, EraSaveValue>(StringComparer.OrdinalIgnoreCase)
             {
                 ["QUEST_MAP"] = EraSaveValue.FromMap(new Dictionary<string, string> { ["q1"] = "done", ["q2"] = "active" }),
                 ["DIALOG_XML"] = EraSaveValue.FromXml("<root><node id=\"1\">ok</node></root>"),
+                ["ITEMS_DT"] = EraSaveValue.FromDataTable(dt),
             },
         };
-
-        if (format != EraSaveFormat.Text)
-        {
-            long[,,] cube3d = new long[3, 3, 3];
-            cube3d[2, 1, 2] = 314159;
-            snapshot.Variables["TA"] = EraSaveValue.FromIntArray3D(cube3d);
-            snapshot.VarExtVariables["ITEMS_DT"] = EraSaveValue.FromDataTable(dt);
-        }
 
         byte[] serialized = EraSaveSerializer.Save(snapshot, format);
 
@@ -240,6 +265,8 @@ public sealed class PersistenceSerializerTests
         Assert.Equal(1L, loadedChara.IsAssi);
         Assert.Equal("アリス", loadedChara.Name);
         Assert.Equal("アリスちゃん", loadedChara.CallName);
+        Assert.Equal("少女", loadedChara.NickName);
+        Assert.Equal("マスター", loadedChara.MasterName);
         Assert.Equal(1500L, loadedChara.BuiltinVariables["BASE"].AsIntArray()[0]);
         Assert.Equal(999L, loadedChara.UserVariables["CUSTOM_CHARA_SCORE"].AsInt());
 
@@ -257,29 +284,330 @@ public sealed class PersistenceSerializerTests
         Assert.Equal(-42L, loaded2d[5, 0]);
         Assert.Equal(0L, loaded2d[0, 0]);
 
+        long[,,] loaded3d = loaded.Variables["TA"].AsIntArray3D();
+        Assert.Equal(314159L, loaded3d[2, 1, 2]);
+        Assert.Equal(0L, loaded3d[0, 0, 0]);
+
         string[] loadedSaveStr = loaded.Variables["SAVESTR"].AsStrArray();
         Assert.Equal("Chapter 1", loadedSaveStr[0]);
         Assert.Equal(string.Empty, loadedSaveStr[3]);
         Assert.Equal("セーブ文字列\n改行付き", loadedSaveStr[7]);
+
+        string[,] loadedStr2d = loaded.Variables["STR_2D"].AsStrArray2D();
+        Assert.Equal(3, loadedStr2d.GetLength(0));
+        Assert.Equal(2, loadedStr2d.GetLength(1));
+        Assert.Equal("Row0Col1", loadedStr2d[0, 1]);
+        Assert.Equal("二行目\n改行", loadedStr2d[2, 0]);
+        Assert.Equal(string.Empty, loadedStr2d[1, 1]);
+
+        string[,,] loadedStr3d = loaded.Variables["STR_3D"].AsStrArray3D();
+        Assert.Equal(2, loadedStr3d.GetLength(0));
+        Assert.Equal(2, loadedStr3d.GetLength(1));
+        Assert.Equal(2, loadedStr3d.GetLength(2));
+        Assert.Equal("CubeLeaf", loadedStr3d[1, 0, 1]);
+        Assert.Equal(string.Empty, loadedStr3d[0, 0, 0]);
 
         Dictionary<string, string> loadedMap = loaded.VarExtVariables["QUEST_MAP"].AsMap();
         Assert.Equal("done", loadedMap["q1"]);
         Assert.Equal("active", loadedMap["q2"]);
         Assert.Equal("<root><node id=\"1\">ok</node></root>", loaded.VarExtVariables["DIALOG_XML"].AsXml());
 
-        if (format != EraSaveFormat.Text)
-        {
-            long[,,] loaded3d = loaded.Variables["TA"].AsIntArray3D();
-            Assert.Equal(314159L, loaded3d[2, 1, 2]);
-            Assert.Equal(0L, loaded3d[0, 0, 0]);
+        EraDataTableSnapshot loadedDt = loaded.VarExtVariables["ITEMS_DT"].AsDataTable();
+        Assert.Equal(2, loadedDt.Columns.Count);
+        Assert.Equal(2, loadedDt.Rows.Count);
+        Assert.Equal(1L, loadedDt.Rows[0][0]);
+        Assert.Equal("Sword", loadedDt.Rows[0][1]);
+        Assert.Null(loadedDt.Rows[1][1]);
+    }
 
-            EraDataTableSnapshot loadedDt = loaded.VarExtVariables["ITEMS_DT"].AsDataTable();
-            Assert.Equal(2, loadedDt.Columns.Count);
-            Assert.Equal(2, loadedDt.Rows.Count);
-            Assert.Equal(1L, loadedDt.Rows[0][0]);
-            Assert.Equal("Sword", loadedDt.Rows[0][1]);
-            Assert.Null(loadedDt.Rows[1][1]);
+    [Fact]
+    public void EraSaveSerializer_TextGlobalSave_OmitsSaveDataTextAndRoundtripsAllExtendedTypes()
+    {
+        long[,,] cube = new long[2, 2, 2];
+        cube[1, 1, 0] = -888;
+        string[,] grid = new string[2, 2] { { "alpha", "" }, { "", "beta\nline2" } };
+        string[,,] strCube = new string[2, 1, 2] { { { "", "deep" } }, { { "leaf", "" } } };
+        var dt = new EraDataTableSnapshot
+        {
+            Columns =
+            [
+                new EraDataColumnDefinition("Key", "Int32"),
+                new EraDataColumnDefinition("Label", "String"),
+            ],
+            Rows =
+            [
+                [10L, "GlobalItem"],
+                [20L, null],
+            ],
+        };
+
+        var globalSnapshot = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(1001L, 50L, "IGNORED_IN_EMUERA_GLOBAL", EraSaveFileType.Global),
+            Variables = new Dictionary<string, EraSaveValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["GLOBAL"] = EraSaveValue.FromIntArray([10L, 0L, 0L, 99L]),
+                ["GLOBALS"] = EraSaveValue.FromStrArray(["UNLOCKED", string.Empty, "TRUE_END"]),
+                ["G_CUBE"] = EraSaveValue.FromIntArray3D(cube),
+                ["G_STR2D"] = EraSaveValue.FromStrArray2D(grid),
+                ["G_STR3D"] = EraSaveValue.FromStrArray3D(strCube),
+            },
+            VarExtVariables = new Dictionary<string, EraSaveValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["GLOBAL_MAP"] = EraSaveValue.FromMap(new Dictionary<string, string> { ["k"] = "v" }),
+                ["GLOBAL_XML"] = EraSaveValue.FromXml("<cfg ok=\"1\" />"),
+                ["GLOBAL_DT"] = EraSaveValue.FromDataTable(dt),
+            },
+        };
+
+        byte[] bytes = EraSaveSerializer.Save(globalSnapshot, EraSaveFormat.Text);
+        string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        string[] lines = text.Split("\r\n");
+
+        // EmuEra global.sav omits SaveDataText: line 0 = code, line 1 = version, line 2 = GLOBAL[0]
+        Assert.Equal("1001", lines[0]);
+        Assert.Equal("50", lines[1]);
+        Assert.Equal("10", lines[2]);
+        Assert.DoesNotContain("IGNORED_IN_EMUERA_GLOBAL", text);
+
+        EraSaveHeader peeked = EraSaveSerializer.PeekHeader(bytes);
+        Assert.Equal(EraSaveFileType.Global, peeked.FileType);
+        Assert.Equal(1001L, peeked.ScriptUniqueCode);
+        Assert.Equal(50L, peeked.ScriptVersion);
+        Assert.Equal(string.Empty, peeked.SaveDataText);
+
+        EraSaveSnapshot loaded = EraSaveSerializer.Load(bytes);
+        Assert.Equal(EraSaveFileType.Global, loaded.Header.FileType);
+        Assert.Equal(string.Empty, loaded.Header.SaveDataText);
+        Assert.Equal(99L, loaded.Variables["GLOBAL"].AsIntArray()[3]);
+        Assert.Equal("TRUE_END", loaded.Variables["GLOBALS"].AsStrArray()[2]);
+        Assert.Equal(-888L, loaded.Variables["G_CUBE"].AsIntArray3D()[1, 1, 0]);
+        Assert.Equal("beta\nline2", loaded.Variables["G_STR2D"].AsStrArray2D()[1, 1]);
+        Assert.Equal("deep", loaded.Variables["G_STR3D"].AsStrArray3D()[0, 0, 1]);
+        Assert.Equal("v", loaded.VarExtVariables["GLOBAL_MAP"].AsMap()["k"]);
+        Assert.Equal("<cfg ok=\"1\" />", loaded.VarExtVariables["GLOBAL_XML"].AsXml());
+        EraDataTableSnapshot loadedDt = loaded.VarExtVariables["GLOBAL_DT"].AsDataTable();
+        Assert.Equal(2, loadedDt.Rows.Count);
+        Assert.Equal(10L, loadedDt.Rows[0][0]);
+        Assert.Equal("GlobalItem", loadedDt.Rows[0][1]);
+        Assert.Null(loadedDt.Rows[1][1]);
+    }
+
+    [Fact]
+    public void EraSaveSerializer_TextNormalSave_MatchesEmuEraDataStreamStructure()
+    {
+        var chara = new EraCharacterSaveData
+        {
+            No = 7,
+            IsAssi = 1,
+            Name = "Reimu",
+            CallName = "Reimu-san",
+            NickName = "Shrine Maiden",
+            MasterName = "Player",
+        };
+        chara.BuiltinVariables["BASE"] = EraSaveValue.FromIntArray([1000L, 500L]);
+
+        var snap = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(12345L, 678L, "Day 1 - Shrine", EraSaveFileType.Normal),
+            Characters = [chara],
+            Variables = new Dictionary<string, EraSaveValue>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["DAY"] = EraSaveValue.FromIntArray([3L]),
+                ["SAVESTR"] = EraSaveValue.FromStrArray(["Memo"]),
+            },
+        };
+
+        byte[] bytes = EraSaveSerializer.Save(snap, EraSaveFormat.Text);
+        string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        string[] lines = text.Split("\r\n");
+
+        // Header + chara count + 4-line character header (NO, NAME, CALLNAME, ISASSI)
+        Assert.Equal("12345", lines[0]);
+        Assert.Equal("678", lines[1]);
+        Assert.Equal("Day 1 - Shrine", lines[2]);
+        Assert.Equal("1", lines[3]);
+        Assert.Equal("7", lines[4]);
+        Assert.Equal("Reimu", lines[5]);
+        Assert.Equal("Reimu-san", lines[6]);
+        Assert.Equal("1", lines[7]);
+        // Classic sequential BASE array immediately follows 4-line character header
+        Assert.Equal("1000", lines[8]);
+        Assert.Equal("500", lines[9]);
+        Assert.Equal(EraSaveSerializer.Finisher, lines[10]);
+
+        int emuStartIdx = Array.IndexOf(lines, EraSaveSerializer.Emu1808Start);
+        Assert.True(emuStartIdx > 10);
+        // No __EMU_SEPARATOR__ before __EMUERA_1808_STRAT__
+        Assert.DoesNotContain(EraSaveSerializer.EmuSeparator, lines[..emuStartIdx]);
+    }
+
+    [Fact]
+    public void EraSaveSerializer_LoadsAuthenticEmuEraTextNormalAndGlobalFixtures()
+    {
+        // 1. Authentic EmuEra 1808 text normal save (Shift-JIS encoded)
+        var sbNormal = new StringBuilder();
+        sbNormal.AppendLine("7153");
+        sbNormal.AppendLine("800");
+        sbNormal.AppendLine("2026/12/25 10:00 霧の湖");
+        sbNormal.AppendLine("1");       // CharaCount
+        sbNormal.AppendLine("1");       // NO
+        sbNormal.AppendLine("チルノ");  // NAME
+        sbNormal.AppendLine("あたい");  // CALLNAME
+        sbNormal.AppendLine("0");       // ISASSI
+        // Classic character arrays: BASE has [1500, 800], remaining 11 empty
+        sbNormal.AppendLine("1500");
+        sbNormal.AppendLine("800");
+        sbNormal.AppendLine("__FINISHED");
+        for (int i = 0; i < 11; i++)
+        {
+            sbNormal.AppendLine("__FINISHED");
         }
+
+        // Classic global arrays: DAY=[9], MONEY=[2500], remaining 18 int arrays empty, SAVESTR=["記録A"]
+        sbNormal.AppendLine("9");
+        sbNormal.AppendLine("__FINISHED");
+        sbNormal.AppendLine("2500");
+        sbNormal.AppendLine("__FINISHED");
+        for (int i = 0; i < 18; i++)
+        {
+            sbNormal.AppendLine("__FINISHED");
+        }
+
+        sbNormal.AppendLine("記録A");
+        sbNormal.AppendLine("__FINISHED");
+        sbNormal.AppendLine("__EMUERA_1808_STRAT__");
+        // Character 0 extended: NICKNAME, MASTERNAME, CSTR, CDFLAG
+        sbNormal.AppendLine("NICKNAME:氷の妖精");
+        sbNormal.AppendLine("MASTERNAME:ご主人様");
+        sbNormal.AppendLine("__EMU_SEPARATOR__");
+        sbNormal.AppendLine("CSTR");
+        sbNormal.AppendLine("最強");
+        sbNormal.AppendLine("__FINISHED");
+        sbNormal.AppendLine("CDFLAG");
+        sbNormal.AppendLine("1,2");
+        sbNormal.AppendLine("3,4");
+        sbNormal.AppendLine("__FINISHED");
+        sbNormal.AppendLine("__FINISHED");
+        // Global extended variables
+        sbNormal.AppendLine("USER_INT:42");
+        sbNormal.AppendLine("__EMU_SEPARATOR__");
+        sbNormal.AppendLine("USER_STR:hello");
+        sbNormal.AppendLine("__FINISHED");
+
+        byte[] sjisBytes = Encoding.GetEncoding(932).GetBytes(sbNormal.ToString());
+        EraSaveHeader normalHeader = EraSaveSerializer.PeekHeader(sjisBytes);
+        Assert.Equal(EraSaveFileType.Normal, normalHeader.FileType);
+        Assert.Equal(7153L, normalHeader.ScriptUniqueCode);
+        Assert.Equal(800L, normalHeader.ScriptVersion);
+        Assert.Equal("2026/12/25 10:00 霧の湖", normalHeader.SaveDataText);
+
+        EraSaveSnapshot normalLoaded = EraSaveSerializer.Load(sjisBytes);
+        EraCharacterSaveData c = Assert.Single(normalLoaded.Characters);
+        Assert.Equal(1L, c.No);
+        Assert.Equal("チルノ", c.Name);
+        Assert.Equal("あたい", c.CallName);
+        Assert.Equal("氷の妖精", c.NickName);
+        Assert.Equal("ご主人様", c.MasterName);
+        Assert.Equal([1500L, 800L], c.BuiltinVariables["BASE"].AsIntArray());
+        Assert.Equal(["最強"], c.BuiltinVariables["CSTR"].AsStrArray());
+        Assert.Equal(4L, c.BuiltinVariables["CDFLAG"].AsIntArray2D()[1, 1]);
+        Assert.Equal([9L], normalLoaded.Variables["DAY"].AsIntArray());
+        Assert.Equal([2500L], normalLoaded.Variables["MONEY"].AsIntArray());
+        Assert.Equal(["記録A"], normalLoaded.Variables["SAVESTR"].AsStrArray());
+        Assert.Equal(42L, normalLoaded.Variables["USER_INT"].AsInt());
+        Assert.Equal("hello", normalLoaded.Variables["USER_STR"].AsStr());
+
+        // 2. Authentic EmuEra global.sav (pre-1808 classic without __EMUERA_1808_STRAT__)
+        string classicGlobalText = "7153\r\n800\r\n0\r\n0\r\n16\r\n1\r\n__FINISHED\r\nUNLOCKED\r\n\r\nTRUE_END\r\n__FINISHED\r\n";
+        byte[] classicGlobalBytes = Encoding.UTF8.GetBytes(classicGlobalText);
+        EraSaveHeader globalHeader = EraSaveSerializer.PeekHeader(classicGlobalBytes);
+        Assert.Equal(EraSaveFileType.Global, globalHeader.FileType);
+        Assert.Equal(7153L, globalHeader.ScriptUniqueCode);
+        Assert.Equal(800L, globalHeader.ScriptVersion);
+        Assert.Equal(string.Empty, globalHeader.SaveDataText);
+
+        EraSaveSnapshot globalLoaded = EraSaveSerializer.Load(classicGlobalBytes);
+        Assert.Equal(EraSaveFileType.Global, globalLoaded.Header.FileType);
+        Assert.Equal([0L, 0L, 16L, 1L], globalLoaded.Variables["GLOBAL"].AsIntArray());
+        Assert.Equal(["UNLOCKED", string.Empty, "TRUE_END"], globalLoaded.Variables["GLOBALS"].AsStrArray());
+    }
+
+    [Fact]
+    public void EraSaveSerializer_LoadsLegacyHyperaTextFixturesViaFallbackParser()
+    {
+        string legacyNormal =
+            "42\r\n" +
+            "10\r\n" +
+            "Legacy Save\r\n" +
+            "1\r\n" +
+            "5\r\n" +
+            "LegacyName\r\n" +
+            "LegacyCall\r\n" +
+            "LegacyNick\r\n" +
+            "LegacyMaster\r\n" +
+            "1\r\n" +
+            "IA:BASE:2\r\n0:100\r\n1:200\r\n__FINISHED\r\n" +
+            "__EMU_SEPARATOR__\r\n" +
+            "I:UVAL:77\r\n" +
+            "__FINISHED\r\n" +
+            "__EMUERA_1808_STRAT__\r\n" +
+            "I:DAY:15\r\n" +
+            "__EMU_SEPARATOR__\r\n" +
+            "__FINISHED\r\n";
+
+        byte[] legacyNormalBytes = Encoding.UTF8.GetBytes(legacyNormal);
+        EraSaveHeader header = EraSaveSerializer.PeekHeader(legacyNormalBytes);
+        Assert.Equal(EraSaveFileType.Normal, header.FileType);
+        Assert.Equal("Legacy Save", header.SaveDataText);
+
+        EraSaveSnapshot snap = EraSaveSerializer.Load(legacyNormalBytes);
+        EraCharacterSaveData chara = Assert.Single(snap.Characters);
+        Assert.Equal(5L, chara.No);
+        Assert.Equal("LegacyName", chara.Name);
+        Assert.Equal("LegacyNick", chara.NickName);
+        Assert.Equal("LegacyMaster", chara.MasterName);
+        Assert.Equal(1L, chara.IsAssi);
+        Assert.Equal(200L, chara.BuiltinVariables["BASE"].AsIntArray()[1]);
+        Assert.Equal(77L, chara.UserVariables["UVAL"].AsInt());
+        Assert.Equal(15L, snap.Variables["DAY"].AsInt());
+
+        string legacyGlobal =
+            "42\r\n" +
+            "10\r\n" +
+            "LEGACY_GLOBAL\r\n" +
+            "__EMUERA_1808_STRAT__\r\n" +
+            "IA:GLOBAL:2\r\n1:99\r\n__FINISHED\r\n" +
+            "__EMU_SEPARATOR__\r\n" +
+            "__FINISHED\r\n";
+
+        byte[] legacyGlobalBytes = Encoding.UTF8.GetBytes(legacyGlobal);
+        EraSaveHeader gHeader = EraSaveSerializer.PeekHeader(legacyGlobalBytes);
+        Assert.Equal(EraSaveFileType.Global, gHeader.FileType);
+        Assert.Equal("LEGACY_GLOBAL", gHeader.SaveDataText);
+
+        EraSaveSnapshot gSnap = EraSaveSerializer.Load(legacyGlobalBytes);
+        Assert.Equal(EraSaveFileType.Global, gSnap.Header.FileType);
+        Assert.Equal(99L, gSnap.Variables["GLOBAL"].AsIntArray()[1]);
+    }
+
+    [Theory]
+    [InlineData("IA3:A:1000,1000,1000")]
+    [InlineData("IA3:A:-1,2,2")]
+    [InlineData("IA3:A:2,2")]
+    [InlineData("SA2:A:60000,60000")]
+    [InlineData("SA2:A:-1,5")]
+    [InlineData("SA2:A:5")]
+    [InlineData("SA3:A:1000,1000,1000")]
+    [InlineData("SA3:A:1,-2,3")]
+    [InlineData("SA3:A:1,2")]
+    [InlineData("FA3:A:1000,1000,1000")]
+    [InlineData("FA2:A:60000,60000")]
+    public void EraSaveSerializer_TextSave_RejectsMalformedOrOversizedMultiDimensionalArrays(string declaration)
+    {
+        string payload = $"1\r\n1\r\n__FINISHED\r\n__FINISHED\r\n__EMUERA_1808_STRAT__\r\n{declaration}\r\n__FINISHED\r\n__EMU_SEPARATOR__\r\n__FINISHED\r\n";
+        byte[] bytes = Encoding.UTF8.GetBytes(payload);
+        Assert.Throws<InvalidDataException>(() => EraSaveSerializer.Load(bytes));
     }
 
     [Fact]
