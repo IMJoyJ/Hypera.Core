@@ -640,6 +640,188 @@ RETURN
     }
 
     [Fact]
+    public void BitInstructions_ValidIndicesDeadBranchesAndComplexTargets_WorkAcrossAllProfiles()
+    {
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("erb/Defs.erh", "#DIM GRID_2D, 4, 4\n");
+        vfs.AddFile("erb/Main.erb", """
+@MAIN
+; Out-of-range literals in dead branch MUST still compile with zero errors!
+IF FLAG:0 == 9999
+    SETBIT A:0, -1
+    SETBIT A:0, 64
+    SETBIT A:0, __INT_MIN__
+    SETBIT A:0, __INT_MAX__
+    CLEARBIT A:0, -1
+    CLEARBIT A:0, 64
+    CLEARBIT A:0, __INT_MIN__
+    CLEARBIT A:0, __INT_MAX__
+    INVERTBIT A:0, -1
+    INVERTBIT A:0, 64
+    INVERTBIT A:0, __INT_MIN__
+    INVERTBIT A:0, __INT_MAX__
+ENDIF
+
+; Valid literal 0 and 63
+A:0 = 0
+SETBIT A:0, 0, 63
+A:1 = A:0
+CLEARBIT A:1, 0
+A:2 = A:1
+INVERTBIT A:2, 0, 63
+
+; Valid dynamic 0 and 63
+B:0 = 0
+B:1 = 63
+A:3 = 0
+SETBIT A:3, B:0, B:1
+A:4 = A:3
+CLEARBIT A:4, B:1
+A:5 = A:4
+INVERTBIT A:5, B:0, B:1
+
+; 2D array target (literal + dynamic)
+GRID_2D:1:2 = 0
+SETBIT GRID_2D:1:2, 0, B:1
+CLEARBIT GRID_2D:1:2, B:0
+INVERTBIT GRID_2D:1:2, 63, 2
+A:6 = GRID_2D:1:2
+
+; Character variable target (literal + dynamic)
+ADDVOIDCHARA
+CFLAG:0:5 = 0
+SETBIT CFLAG:0:5, B:0, 63
+CLEARBIT CFLAG:0:5, 0
+INVERTBIT CFLAG:0:5, B:1, 3
+A:7 = CFLAG:0:5
+RETURN
+
+@FAST_LITERAL_BITS
+SETBIT A:10, 0
+CLEARBIT A:10, 63
+INVERTBIT A:10, 5
+RETURN
+""");
+
+        ExecutedRun[] runs = AllProfiles
+            .Select(p => CompilerTestHarness.CompileAndRunVfs(
+                vfs,
+                "MAIN",
+                CompilerOptions.Default with { OptimizationProfile = p }))
+            .ToArray();
+
+        try
+        {
+            const long bit0And63 = 1L | long.MinValue;
+            ExecutedRun baseline = runs[0];
+            Assert.Equal(bit0And63, baseline.GetInt("A", 0));
+            Assert.Equal(long.MinValue, baseline.GetInt("A", 1));
+            Assert.Equal(1L, baseline.GetInt("A", 2));
+            Assert.Equal(bit0And63, baseline.GetInt("A", 3));
+            Assert.Equal(1L, baseline.GetInt("A", 4));
+            Assert.Equal(long.MinValue, baseline.GetInt("A", 5));
+            Assert.Equal(1L << 2, baseline.GetInt("A", 6));
+            Assert.Equal(1L << 3, baseline.GetInt("A", 7));
+
+            for (int p = 1; p < runs.Length; p++)
+            {
+                for (int i = 0; i <= 7; i++)
+                {
+                    Assert.Equal(baseline.GetInt("A", i), runs[p].GetInt("A", i));
+                }
+            }
+
+            // Valid literal indices in 0..63 keep zero-branch inline shift bytecode.
+            List<Instruction> fastInsns = GetFunctionInstructions(runs[1].Compilation.Module, "FAST_LITERAL_BITS").ToList();
+            Assert.Contains(fastInsns, i => i.Op == OpCode.ShiftLeft);
+            Assert.DoesNotContain(fastInsns, i => i.Op == OpCode.JumpIfCmpImm);
+            Assert.DoesNotContain(fastInsns, i => i.Op == OpCode.BuiltinInstruction);
+        }
+        finally
+        {
+            foreach (ExecutedRun r in runs)
+            {
+                r.Engine.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("SETBIT")]
+    [InlineData("CLEARBIT")]
+    [InlineData("INVERTBIT")]
+    public void BitInstructions_OutOfRangeIndices_FaultWithoutMutatingTarget(string op)
+    {
+        string[] invalidExprs = ["-1", "64", "__INT_MIN__", "__INT_MAX__"];
+
+        foreach (BytecodeOptimizationProfile profile in AllProfiles)
+        {
+            foreach (string expr in invalidExprs)
+            {
+                // Literal / constant-folded out-of-range index must fault without mutating A:0.
+                AssertBitInstructionFault(
+                    $"@MAIN\nA:0 = 0x55AA\n{op} A:0, {expr}\nRETURN\n",
+                    profile,
+                    vars => Assert.Equal(0x55AAL, vars.GetInt("A", 0)));
+
+                // Dynamic out-of-range index must fault without mutating A:0.
+                AssertBitInstructionFault(
+                    $"@MAIN\nA:0 = 0x55AA\nB:0 = {expr}\n{op} A:0, B:0\nRETURN\n",
+                    profile,
+                    vars => Assert.Equal(0x55AAL, vars.GetInt("A", 0)));
+            }
+
+            // Multi-argument left-to-right: valid bit 1 applies, invalid bit 64 faults without wrapping to bit 0.
+            long expectedAfterBit1 = op switch
+            {
+                "SETBIT" => 0x55AAL | (1L << 1),
+                "CLEARBIT" => 0x55AAL & ~(1L << 1),
+                _ => 0x55AAL ^ (1L << 1),
+            };
+            AssertBitInstructionFault(
+                $"@MAIN\nA:0 = 0x55AA\n{op} A:0, 1, 64\nRETURN\n",
+                profile,
+                vars => Assert.Equal(expectedAfterBit1, vars.GetInt("A", 0)));
+            AssertBitInstructionFault(
+                $"@MAIN\nA:0 = 0x55AA\nB:0 = 64\n{op} A:0, 1, B:0\nRETURN\n",
+                profile,
+                vars => Assert.Equal(expectedAfterBit1, vars.GetInt("A", 0)));
+
+            // 2D array target faults without mutating cell.
+            AssertBitInstructionFault(
+                $"#DIM GRID_2D, 4, 4\n@MAIN\nGRID_2D:1:2 = 0x55AA\nB:0 = -1\n{op} GRID_2D:1:2, B:0\nRETURN\n",
+                profile,
+                vars => Assert.Equal(0x55AAL, vars.GetInt("GRID_2D", 1, 2)));
+
+            // Character variable target faults without mutating cell.
+            AssertBitInstructionFault(
+                $"@MAIN\nADDVOIDCHARA\nCFLAG:0:5 = 0x55AA\nB:0 = 64\n{op} CFLAG:0:5, B:0\nRETURN\n",
+                profile,
+                vars =>
+                {
+                    Assert.True(vars.TryResolveExistingSlot("CFLAG", out int slot));
+                    Assert.Equal(0x55AAL, vars.Characters.GetInt1D(0, slot, 5));
+                });
+        }
+    }
+
+    private static void AssertBitInstructionFault(
+        string erb,
+        BytecodeOptimizationProfile profile,
+        Action<VariableStore> assertState)
+    {
+        var vfs = new CompilerMemoryVfs().AddFile("ERB/MAIN.ERB", erb);
+        CompilationResult compiled = CompilerTestHarness.Compile(
+            vfs,
+            CompilerOptions.Default with { OptimizationProfile = profile });
+        using var engine = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default);
+        engine.PushEntryFrame(compiled.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(EngineStepStatus.Faulted, engine.Step(100_000));
+        Assert.IsType<ArgumentOutOfRangeException>(engine.FaultException);
+        assertState(engine.FastVariables!);
+    }
+
+    [Fact]
     public void DynamicEvaluatorFormatting_TryGetRealDoesNotMaterialize_AndExplicitScopeDoesNotFallBack()
     {
         const string erb = """

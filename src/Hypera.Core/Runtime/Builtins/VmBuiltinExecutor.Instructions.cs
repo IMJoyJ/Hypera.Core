@@ -275,6 +275,12 @@ internal static partial class VmBuiltinExecutor
             case BuiltinInstructionKind.CLEARBIT:
             case BuiltinInstructionKind.INVERTBIT:
             {
+                if (w.GetTag(0) != CallArgTag.ByRef)
+                {
+                    SpanBuiltins.ValidateBitIndex(w.GetInt(0));
+                    return null;
+                }
+
                 Span<long> dst = w.ResolveRefIntSpan(0);
                 var (_, _, fixedIdx) = w.GetByRef(0);
                 int elemIdx = fixedIdx >= 0 && fixedIdx < dst.Length ? fixedIdx : 0;

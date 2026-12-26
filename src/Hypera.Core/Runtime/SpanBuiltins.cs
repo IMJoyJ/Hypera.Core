@@ -828,7 +828,7 @@ public static class SpanBuiltins
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ValidateBitIndex(long bitIndex)
+    internal static void ValidateBitIndex(long bitIndex)
     {
         if ((ulong)bitIndex >= 64UL)
         {
