@@ -98,6 +98,7 @@ public sealed partial class EmueraEngine
     public void ClearUndoHistory()
     {
         FastVariables?.DetachUndoDelta();
+        ConsoleBuffer.DetachUndoDelta();
         Graphics.DetachUndoDelta();
         Sprites.DetachUndoDelta();
 
@@ -173,7 +174,9 @@ public sealed partial class EmueraEngine
         SystemFlow.RestoreUndoSnapshot(checkpoint.SystemFlow);
 
         // 4. Restore virtual console buffer & active buttons.
-        ConsoleBuffer.RestoreUndoSnapshot(checkpoint.Console);
+        ConsoleBuffer.RestoreUndoSnapshot(
+            checkpoint.Console,
+            nextActiveDelta: _undoHistory.Last?.Value.Console.LineDelta);
         _currentCycleButtons.Clear();
         _currentCycleButtons.AddRange(checkpoint.CurrentCycleButtons);
 
@@ -321,6 +324,9 @@ public sealed partial class EmueraEngine
         FastVariables?.DiscardUndoDelta(
             checkpoint.Variables?.Delta,
             nextActiveDelta: _undoHistory.Last?.Value.Variables?.Delta);
+        ConsoleBuffer.DiscardUndoDelta(
+            checkpoint.Console.LineDelta,
+            nextActiveDelta: _undoHistory.Last?.Value.Console.LineDelta);
         Graphics.DetachUndoDelta();
         Sprites.DetachUndoDelta();
         checkpoint.Dispose();

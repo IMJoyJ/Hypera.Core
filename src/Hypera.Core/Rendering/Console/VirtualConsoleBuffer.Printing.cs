@@ -282,7 +282,7 @@ public sealed partial class VirtualConsoleBuffer
             long targetLogicalId = last.LogicalLineId;
             while (_physicalLines.Count > 0 && _physicalLines[^1].LogicalLineId == targetLogicalId)
             {
-                _physicalLines.RemoveAt(_physicalLines.Count - 1);
+                RemoveLastPhysicalLine();
                 removedPhysical++;
                 if (_totalPhysicalLineNo > 0)
                 {
@@ -296,7 +296,7 @@ public sealed partial class VirtualConsoleBuffer
                     _physicalLines.Count == _maxLogLines - 2 &&
                     _totalPhysicalLineNo > _physicalLines.Count)
                 {
-                    _physicalLines.Insert(0, CreateBlankPaddingLine());
+                    AddFirstPhysicalLine(CreateBlankPaddingLine());
                 }
             }
 
@@ -323,6 +323,7 @@ public sealed partial class VirtualConsoleBuffer
 
     public void ClearAll()
     {
+        _activeUndoDelta?.RecordFullReset(_physicalLines);
         _physicalLines.Clear();
         ClearPendingHtml();
         _pendingStyledRuns.Clear();

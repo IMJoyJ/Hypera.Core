@@ -43,7 +43,7 @@ public sealed partial class VirtualConsoleBuffer
                 };
             }
 
-            _physicalLines.Add(line);
+            AddLastPhysicalLine(line);
         }
 
         _logicalLineCount++;
@@ -400,11 +400,21 @@ public sealed partial class VirtualConsoleBuffer
         uint TextBackgroundRgba = 0u,
         HtmlEffectSpan[]? PendingEffects = null,
         long StreamLineId = 0,
-        HtmlEffectSpan[]? StreamEffects = null);
+        HtmlEffectSpan[]? StreamEffects = null,
+        ConsoleLineUndoDelta? LineDelta = null);
 
-    internal ConsoleBufferUndoSnapshot CaptureUndoSnapshot() =>
+    internal ConsoleBufferUndoSnapshot CaptureUndoSnapshot()
+    {
+        var delta = new ConsoleLineUndoDelta(_physicalLines.Count);
+        _activeUndoDelta = delta;
+        return CaptureStateSnapshotCore(physicalLines: [], lineDelta: delta);
+    }
+
+    internal ConsoleBufferUndoSnapshot CaptureStateSnapshotCore(
+        ConsoleLine[] physicalLines,
+        ConsoleLineUndoDelta? lineDelta) =>
         new(
-            PhysicalLines: _physicalLines.ToArray(),
+            PhysicalLines: physicalLines,
             BackgroundImages: _backgroundImages.ToArray(),
             CbgLayers: _cbgLayers.ToArray(),
             IslandLayers: _islandLayers.ToArray(),
@@ -436,12 +446,41 @@ public sealed partial class VirtualConsoleBuffer
             TextBackgroundRgba: TextBackgroundRgba,
             PendingEffects: [.. _pendingEffects],
             StreamLineId: HasStreamLine ? _streamLineId : 0,
-            StreamEffects: HasStreamLine ? _streamEffects : []);
+            StreamEffects: HasStreamLine ? _streamEffects : [],
+            LineDelta: lineDelta);
 
-    internal void RestoreUndoSnapshot(ConsoleBufferUndoSnapshot snapshot)
+    internal void DetachUndoDelta() => _activeUndoDelta = null;
+
+    internal void DiscardUndoDelta(ConsoleLineUndoDelta? discarded, ConsoleLineUndoDelta? nextActiveDelta)
     {
-        _physicalLines.Clear();
-        _physicalLines.AddRange(snapshot.PhysicalLines);
+        if (discarded is not null && nextActiveDelta is not null)
+        {
+            discarded.MergeInto(nextActiveDelta);
+        }
+
+        _activeUndoDelta = nextActiveDelta;
+    }
+
+    internal void RestoreUndoSnapshot(ConsoleBufferUndoSnapshot snapshot, ConsoleLineUndoDelta? nextActiveDelta = null)
+    {
+        // Detach before mutating lines so undo replay never records into any delta.
+        _activeUndoDelta = null;
+
+        if (snapshot.LineDelta is { } delta)
+        {
+            delta.ApplyUndo(_physicalLines);
+        }
+        else
+        {
+            _physicalLines.ReplaceAll(snapshot.PhysicalLines);
+        }
+
+        RestoreStateMetadata(snapshot);
+        _activeUndoDelta = nextActiveDelta;
+    }
+
+    private void RestoreStateMetadata(ConsoleBufferUndoSnapshot snapshot)
+    {
         _backgroundImages.Clear();
         _backgroundImages.AddRange(snapshot.BackgroundImages);
         _cbgLayers.Clear();
@@ -489,14 +528,35 @@ public sealed partial class VirtualConsoleBuffer
         InvalidatePendingCache();
     }
 
+    private void AddLastPhysicalLine(ConsoleLine line)
+    {
+        _physicalLines.AddLast(line);
+        _activeUndoDelta?.RecordAddLast();
+    }
+
+    private void AddFirstPhysicalLine(ConsoleLine line)
+    {
+        _physicalLines.AddFirst(line);
+        _activeUndoDelta?.RecordAddFirst();
+    }
+
+    private void RemoveLastPhysicalLine()
+    {
+        ConsoleLine removed = _physicalLines.RemoveLast();
+        _activeUndoDelta?.RecordRemoveLast(removed);
+    }
+
+    private void RemoveFirstPhysicalLine()
+    {
+        ConsoleLine removed = _physicalLines.RemoveFirst();
+        _activeUndoDelta?.RecordRemoveFirst(removed);
+    }
+
     private void TrimLogIfNeeded()
     {
-        if (_physicalLines.Count <= _maxLogLines)
+        while (_physicalLines.Count > _maxLogLines)
         {
-            return;
+            RemoveFirstPhysicalLine();
         }
-
-        int excess = _physicalLines.Count - _maxLogLines;
-        _physicalLines.RemoveRange(0, excess);
     }
 }

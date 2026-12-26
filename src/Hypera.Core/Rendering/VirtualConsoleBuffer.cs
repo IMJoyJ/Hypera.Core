@@ -9,7 +9,8 @@ namespace Hypera.Rendering;
 /// </summary>
 public sealed partial class VirtualConsoleBuffer
 {
-    private readonly List<ConsoleLine> _physicalLines = [];
+    private readonly ConsoleLineRingBuffer _physicalLines = new();
+    private ConsoleLineUndoDelta? _activeUndoDelta;
     private readonly List<BackgroundImageLayer> _backgroundImages = [];
     private readonly List<CbgLayer> _cbgLayers = [];
     private readonly List<HtmlIslandLayer> _islandLayers = [];

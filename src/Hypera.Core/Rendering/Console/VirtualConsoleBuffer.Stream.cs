@@ -9,8 +9,27 @@ public sealed partial class VirtualConsoleBuffer
     private long _streamLineId;
     private HtmlEffectSpan[] _streamEffects = [];
 
-    private bool HasStreamLine =>
-        _streamLineId != 0 && _physicalLines.FindLastIndex(l => l.LogicalLineId == _streamLineId && l.IsLogicalLine) >= 0;
+    private bool HasStreamLine
+    {
+        get
+        {
+            if (_streamLineId == 0)
+            {
+                return false;
+            }
+
+            for (int i = _physicalLines.Count - 1; i >= 0; i--)
+            {
+                ConsoleLine line = _physicalLines[i];
+                if (line.LogicalLineId == _streamLineId && line.IsLogicalLine)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     internal bool AppendToStream(string text)
     {
@@ -48,8 +67,21 @@ public sealed partial class VirtualConsoleBuffer
     private void GrowLine(int first, string text)
     {
         ConsoleLine line = _physicalLines[first];
-        List<ConsoleLine> rows = _physicalLines[first..];
-        HtmlButtonContext? button = rows.SelectMany(static r => r.Parts).FirstOrDefault(static p => p.Button is not null)?.Button;
+        int oldRowCount = _physicalLines.Count - first;
+        HtmlButtonContext? button = null;
+        for (int i = first; i < _physicalLines.Count && button is null; i++)
+        {
+            IReadOnlyList<ConsoleRenderPart> parts = _physicalLines[i].Parts;
+            for (int p = 0; p < parts.Count; p++)
+            {
+                if (parts[p].Button is { } found)
+                {
+                    button = found;
+                    break;
+                }
+            }
+        }
+
         IReadOnlyList<ConsoleLine> parsed = HtmlPrintEngine.ParseToLines(
             _streamEffects,
             WithText(line.RawHtml, text),
@@ -61,10 +93,22 @@ public sealed partial class VirtualConsoleBuffer
             _sprites,
             line.NoWrap,
             structuralDepth: 0);
-        _physicalLines.RemoveRange(first, rows.Count);
-        _physicalLines.Add(parsed[0] with { ReplacedInPlace = line.ReplacedInPlace });
-        _physicalLines.AddRange(parsed.Skip(1));
-        _totalPhysicalLineNo += parsed.Count - rows.Count;
+
+        for (int i = 0; i < oldRowCount; i++)
+        {
+            RemoveLastPhysicalLine();
+        }
+
+        if (parsed.Count > 0)
+        {
+            AddLastPhysicalLine(parsed[0] with { ReplacedInPlace = line.ReplacedInPlace });
+            for (int i = 1; i < parsed.Count; i++)
+            {
+                AddLastPhysicalLine(parsed[i]);
+            }
+        }
+
+        _totalPhysicalLineNo += parsed.Count - oldRowCount;
         _visualMutationVersion++;
         TrimLogIfNeeded();
     }

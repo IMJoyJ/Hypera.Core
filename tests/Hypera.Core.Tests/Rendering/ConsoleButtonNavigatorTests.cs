@@ -1067,4 +1067,54 @@ public sealed class ConsoleButtonNavigatorTests
         Assert.True(revealed.IsVisible);
         Assert.Null(revealed.PreferredScrollOffsetLines);
     }
+
+    [Fact]
+    public void CollectTargetsAndCollectActiveTargets_IndexedOcclusionFiltering_SkipsOccludedAndPreservesUnoccludedAcrossLayers()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        VirtualConsoleBuffer buffer = CreateBuffer(measurer, width: 320, height: 160, lineHeight: 20);
+
+        // Line 0 (top Y=80): fully occluded by Island overlay at (10..90, 80..100)
+        buffer.HtmlPrint(RectButtonHtml("occludedByIsland", 10, 0, 60, 18));
+        // Line 1 (top Y=100): partially occluded on left half by foreground depth=-5 button; right half stays clickable
+        buffer.HtmlPrint(
+            RectButtonHtml("partialBase", 10, 0, 80, 18) +
+            "<button value='fgOccluder' depth='-5'><shape type='rect' param='10px,0px,40px,18px' color='#FF0000'/></button>");
+        // Line 2 (top Y=120): fully occluded by escaped negative-YOffset button on Line 3
+        buffer.HtmlPrint(RectButtonHtml("occludedByEscaped", 10, 0, 60, 18));
+        // Line 3 (top Y=140): negative YOffset=-20px covers Line 2's (10..70, 120..138)
+        buffer.HtmlPrint(RectButtonHtml("escapedCover", 10, -20, 60, 18));
+
+        ConsoleScene baseScene = buffer.CaptureScene();
+
+        // Add an Island HUD button directly over Line 0 (Y=80..100)
+        HtmlButtonContext islandHudBtn = MakeButton("islandHud", generationId: baseScene.ActiveButtonGeneration);
+        HtmlIslandLayer island = new(
+            Depth: -1,
+            Lines: [MakeLine(9001, 20, MakeRectPart(10f, 80f, 80f, 20f, islandHudBtn))]);
+
+        ConsoleScene scene = baseScene with { IslandLayers = [island] };
+
+        // filterOccluded: true should skip occludedByIsland and occludedByEscaped, keeping islandHud, fgOccluder, partialBase, escapedCover
+        IReadOnlyList<ConsoleFocusableTarget> filteredTargets = ConsoleButtonNavigator.CollectTargets(scene, filterOccluded: true);
+        IReadOnlyList<ConsoleFocusableTarget> filteredActiveTargets = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene, filterOccluded: true);
+
+        string[] expectedFiltered = ["islandHud", "fgOccluder", "partialBase", "escapedCover"];
+        Assert.Equal(expectedFiltered.OrderBy(static s => s), filteredTargets.Select(static t => t.DisplayValue).OrderBy(static s => s));
+        Assert.Equal(expectedFiltered.OrderBy(static s => s), filteredActiveTargets.Select(static t => t.DisplayValue).OrderBy(static s => s));
+
+        // Every activation point returned by indexed occlusion filtering must hit the exact same button under stateless HitTestLogicalPoint
+        foreach (ConsoleFocusableTarget target in filteredTargets)
+        {
+            ConsoleHitTestResult statelessHit = ConsoleHitTester.HitTestLogicalPoint(scene, target.ActivationPoint.X, target.ActivationPoint.Y);
+            Assert.Same(target.HtmlButton, statelessHit.ActiveButton);
+        }
+
+        // filterOccluded: false should retain all 6 buttons (no occlusion probing)
+        IReadOnlyList<ConsoleFocusableTarget> unfilteredTargets = ConsoleButtonNavigator.CollectTargets(scene, filterOccluded: false);
+        IReadOnlyList<ConsoleFocusableTarget> unfilteredActiveTargets = ConsoleButtonNavigator.CollectActiveTargets(buffer, scene, filterOccluded: false);
+        Assert.Equal(6, unfilteredTargets.Count);
+        Assert.Equal(6, unfilteredActiveTargets.Count);
+    }
 }

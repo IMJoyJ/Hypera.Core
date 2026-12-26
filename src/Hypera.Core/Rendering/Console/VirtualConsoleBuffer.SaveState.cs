@@ -6,7 +6,8 @@ public sealed partial class VirtualConsoleBuffer
     /// Captures a complete immutable save state snapshot of all physical lines, background/CBG/island layers,
     /// pending HTML/styled-run buffers, counters, viewport, style, and tooltip state.
     /// </summary>
-    internal ConsoleBufferUndoSnapshot CaptureSaveStateSnapshot() => CaptureUndoSnapshot();
+    internal ConsoleBufferUndoSnapshot CaptureSaveStateSnapshot() =>
+        CaptureStateSnapshotCore(physicalLines: _physicalLines.ToArray(), lineDelta: null);
 
     /// <summary>
     /// Restores the console buffer from an immutable save state snapshot without mutating the snapshot,
@@ -15,6 +16,8 @@ public sealed partial class VirtualConsoleBuffer
     internal void RestoreSaveStateSnapshot(ConsoleBufferUndoSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        RestoreUndoSnapshot(snapshot);
+        _activeUndoDelta?.RecordFullReset(_physicalLines);
+        _physicalLines.ReplaceAll(snapshot.PhysicalLines);
+        RestoreStateMetadata(snapshot);
     }
 }
