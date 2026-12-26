@@ -168,7 +168,8 @@ public sealed record BuiltinMethodCallExpr(
     BuiltinMethodSpec Method,
     ImmutableArray<ExprNode?> Arguments,
     SourceSpan Span,
-    VariableValueKind? ReturnKindOverride = null)
+    VariableValueKind? ReturnKindOverride = null,
+    MethodOverloadSpec? MatchedOverload = null)
     : ExprNode(ReturnKindOverride ?? Method.ReturnKind, Span, Above(Arguments));
 
 /// <summary>A use of a declared <c>#HPR_FUNC</c> or <c>#HPR_FUNCS</c> inside an expression.</summary>

@@ -638,4 +638,140 @@ public sealed partial class EmueraCompatibilityFixesTests
         Assert.Equal(-1L, run.GetInt("A", 7));
         Assert.Equal("77:88", run.GetStr("STR", 0));
     }
+
+    [Fact]
+    public void MapGetKeys_TwoArgByRef_DoOutputAndMissingMapParity()
+    {
+        string erb = """
+            @MAIN
+            #DIMS DYNAMIC OUT, 4 = "old0", "old1", "old2", "old3"
+            CALLF MAP_CREATE("M")
+            CALLF MAP_SET("M", "k1", "v1")
+            CALLF MAP_SET("M", "k2", "v2")
+
+            ; 1. 2-arg ByRef (omitted doOutput defaults to 1): writes keys, preserves trailing slots, updates RESULT, preserves RESULTS, returns ""
+            RESULT = 99
+            RESULTS:0 '= "keep_res"
+            STR:0 '= MAP_GETKEYS("M", OUT)
+            A:0 = RESULT
+            STR:1 '= OUT:0
+            STR:2 '= OUT:1
+            STR:3 '= OUT:2
+            STR:4 '= OUT:3
+            STR:5 '= RESULTS:0
+
+            ; 2. 3-arg ByRef with doOutput == 1: writes keys, preserves trailing slots, updates RESULT, returns ""
+            RESULT = 88
+            OUT:0 '= "a0"
+            OUT:1 '= "a1"
+            OUT:2 '= "keep2"
+            OUT:3 '= "keep3"
+            STR:6 '= MAP_GETKEYS("M", OUT, 1)
+            A:1 = RESULT
+            STR:7 '= OUT:0
+            STR:8 '= OUT:1
+            STR:9 '= OUT:2
+            STR:10 '= OUT:3
+
+            ; 3. 3-arg ByRef with doOutput == 0: no-op (preserves OUT and RESULT, returns "")
+            RESULT = 77
+            OUT:0 '= "stay0"
+            OUT:1 '= "stay1"
+            OUT:2 '= "stay2"
+            STR:11 '= MAP_GETKEYS("M", OUT, 0)
+            A:2 = RESULT
+            STR:12 '= OUT:0
+            STR:13 '= OUT:1
+            STR:14 '= OUT:2
+
+            ; 4. 2-arg RESULTS with doOutput == 0: no-op (preserves RESULTS and RESULT, returns "")
+            RESULT = 66
+            RESULTS:0 '= "r0"
+            RESULTS:1 '= "r1"
+            RESULTS:2 '= "r2"
+            STR:15 '= MAP_GETKEYS("M", 0)
+            A:3 = RESULT
+            STR:16 '= RESULTS:0
+            STR:17 '= RESULTS:1
+            STR:18 '= RESULTS:2
+
+            ; 5. 2-arg RESULTS with doOutput == 1: writes keys to RESULTS, preserves trailing RESULTS slots, updates RESULT, returns RESULTS:0
+            RESULT = 55
+            STR:19 '= MAP_GETKEYS("M", 1)
+            A:4 = RESULT
+            STR:20 '= RESULTS:0
+            STR:21 '= RESULTS:1
+            STR:22 '= RESULTS:2
+
+            ; 6. Missing map: returns "", preserves OUT/RESULTS and preserves RESULT
+            RESULT = 44
+            OUT:0 '= "miss_out0"
+            STR:23 '= MAP_GETKEYS("NO_SUCH_MAP", OUT)
+            A:5 = RESULT
+            STR:24 '= OUT:0
+
+            RESULT = 33
+            STR:25 '= MAP_GETKEYS("NO_SUCH_MAP", OUT, 1)
+            A:6 = RESULT
+            STR:26 '= OUT:0
+
+            RESULT = 22
+            RESULTS:0 '= "miss_res0"
+            STR:27 '= MAP_GETKEYS("NO_SUCH_MAP", 1)
+            A:7 = RESULT
+            STR:28 '= RESULTS:0
+            RETURN 0
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb);
+        Assert.Null(run.Engine.FaultException);
+
+        // 1. 2-arg ByRef (omitted doOutput -> writes keys, preserves trailing slots, updates RESULT, preserves RESULTS)
+        Assert.Equal(string.Empty, run.GetStr("STR", 0));
+        Assert.Equal(2L, run.GetInt("A", 0));
+        Assert.Equal(["k1", "k2"], new[] { run.GetStr("STR", 1), run.GetStr("STR", 2) }.OrderBy(static k => k).ToArray());
+        Assert.Equal("old2", run.GetStr("STR", 3));
+        Assert.Equal("old3", run.GetStr("STR", 4));
+        Assert.Equal("keep_res", run.GetStr("STR", 5));
+
+        // 2. 3-arg ByRef with doOutput == 1
+        Assert.Equal(string.Empty, run.GetStr("STR", 6));
+        Assert.Equal(2L, run.GetInt("A", 1));
+        Assert.Equal(["k1", "k2"], new[] { run.GetStr("STR", 7), run.GetStr("STR", 8) }.OrderBy(static k => k).ToArray());
+        Assert.Equal("keep2", run.GetStr("STR", 9));
+        Assert.Equal("keep3", run.GetStr("STR", 10));
+
+        // 3. 3-arg ByRef with doOutput == 0 (no-op)
+        Assert.Equal(string.Empty, run.GetStr("STR", 11));
+        Assert.Equal(77L, run.GetInt("A", 2));
+        Assert.Equal("stay0", run.GetStr("STR", 12));
+        Assert.Equal("stay1", run.GetStr("STR", 13));
+        Assert.Equal("stay2", run.GetStr("STR", 14));
+
+        // 4. 2-arg RESULTS with doOutput == 0 (no-op)
+        Assert.Equal(string.Empty, run.GetStr("STR", 15));
+        Assert.Equal(66L, run.GetInt("A", 3));
+        Assert.Equal("r0", run.GetStr("STR", 16));
+        Assert.Equal("r1", run.GetStr("STR", 17));
+        Assert.Equal("r2", run.GetStr("STR", 18));
+
+        // 5. 2-arg RESULTS with doOutput == 1
+        Assert.Equal(run.GetStr("STR", 20), run.GetStr("STR", 19));
+        Assert.Equal(2L, run.GetInt("A", 4));
+        Assert.Equal(["k1", "k2"], new[] { run.GetStr("STR", 20), run.GetStr("STR", 21) }.OrderBy(static k => k).ToArray());
+        Assert.Equal("r2", run.GetStr("STR", 22));
+
+        // 6. Missing map (ByRef 2-arg, ByRef 3-arg, RESULTS 2-arg)
+        Assert.Equal(string.Empty, run.GetStr("STR", 23));
+        Assert.Equal(44L, run.GetInt("A", 5));
+        Assert.Equal("miss_out0", run.GetStr("STR", 24));
+
+        Assert.Equal(string.Empty, run.GetStr("STR", 25));
+        Assert.Equal(33L, run.GetInt("A", 6));
+        Assert.Equal("miss_out0", run.GetStr("STR", 26));
+
+        Assert.Equal(string.Empty, run.GetStr("STR", 27));
+        Assert.Equal(22L, run.GetInt("A", 7));
+        Assert.Equal("miss_res0", run.GetStr("STR", 28));
+    }
 }
