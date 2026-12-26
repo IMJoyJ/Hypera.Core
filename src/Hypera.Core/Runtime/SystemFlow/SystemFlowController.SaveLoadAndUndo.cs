@@ -240,7 +240,6 @@ public sealed partial class SystemFlowController
         bool IsAwaitingSystemInput,
         int[] ComAbleMap,
         int LastCheckedComCode,
-        int LastAddedDisplayCom,
         int PrintedComColumns,
         long DoTrainCom,
         bool NeedWaitAfterEventComEnd,
@@ -277,7 +276,6 @@ public sealed partial class SystemFlowController
             IsAwaitingSystemInput: IsAwaitingSystemInput,
             ComAbleMap: _comAbleMap.Length > 0 ? [.. _comAbleMap] : [],
             LastCheckedComCode: _lastCheckedComCode,
-            LastAddedDisplayCom: _lastAddedDisplayCom,
             PrintedComColumns: _printedComColumns,
             DoTrainCom: _doTrainCom,
             NeedWaitAfterEventComEnd: _needWaitAfterEventComEnd,
@@ -296,7 +294,6 @@ public sealed partial class SystemFlowController
         IsAwaitingSystemInput = snapshot.IsAwaitingSystemInput;
         _comAbleMap = snapshot.ComAbleMap.Length > 0 ? [.. snapshot.ComAbleMap] : [];
         _lastCheckedComCode = snapshot.LastCheckedComCode;
-        _lastAddedDisplayCom = snapshot.LastAddedDisplayCom;
         _printedComColumns = snapshot.PrintedComColumns;
         _doTrainCom = snapshot.DoTrainCom;
         _needWaitAfterEventComEnd = snapshot.NeedWaitAfterEventComEnd;

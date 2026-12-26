@@ -17,7 +17,6 @@ public sealed partial class SystemFlowController
     // Train command state
     private int[] _comAbleMap = [];
     private int _lastCheckedComCode = -1;
-    private int _lastAddedDisplayCom = -1;
     private int _printedComColumns;
     private long _doTrainCom = -1;
     private bool _needWaitAfterEventComEnd;

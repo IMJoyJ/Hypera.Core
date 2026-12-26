@@ -188,7 +188,6 @@ public sealed partial class SystemFlowController
 
         _comAbleMap.AsSpan().Fill(-1);
         _lastCheckedComCode = -1;
-        _lastAddedDisplayCom = -1;
         _printedComColumns = 0;
     }
 
@@ -199,10 +198,9 @@ public sealed partial class SystemFlowController
 
         if (_lastCheckedComCode >= 0 && _lastCheckedComCode < trainNames.Length && !string.IsNullOrEmpty(trainNames[_lastCheckedComCode]))
         {
-            _lastAddedDisplayCom++;
             if (vars.Result != 0)
             {
-                RecordAvailableTrainCom(trainNames[_lastCheckedComCode], _lastCheckedComCode, _lastAddedDisplayCom);
+                RecordAvailableTrainCom(trainNames[_lastCheckedComCode], _lastCheckedComCode);
             }
         }
 
@@ -220,10 +218,9 @@ public sealed partial class SystemFlowController
                 return; // Suspend loop until @COM_ABLE{N} returns its RESULT!
             }
 
-            _lastAddedDisplayCom++;
             if (vars.ReplaceConfig.ComAbleDefault != 0)
             {
-                RecordAvailableTrainCom(tName, _lastCheckedComCode, _lastAddedDisplayCom);
+                RecordAvailableTrainCom(tName, _lastCheckedComCode);
             }
         }
 
@@ -233,12 +230,12 @@ public sealed partial class SystemFlowController
         _engine.TryPushNamedFunction("SHOW_USERCOM");
     }
 
-    private void RecordAvailableTrainCom(string trainName, int trainCode, int displayNo)
+    private void RecordAvailableTrainCom(string trainName, int trainCode)
     {
-        _comAbleMap[displayNo] = trainCode;
+        _comAbleMap[trainCode] = trainCode;
         if (!_isCallTrainActive)
         {
-            _engine.PrintButtonColumn($"{trainName}[{displayNo,3}]", displayNo, rightAlign: true);
+            _engine.PrintButtonColumn($"{trainName}[{trainCode,3}]", trainCode, rightAlign: true);
             _printedComColumns++;
             if (_engine.Options.PrintCPerLine > 0 && _printedComColumns % _engine.Options.PrintCPerLine == 0)
             {
@@ -255,7 +252,7 @@ public sealed partial class SystemFlowController
         if (_isCallTrainActive && _callTrainCommands.Count > 0)
         {
             long nextCom = _callTrainCommands.Dequeue();
-            HandleTrainInput(nextCom, isFromCallTrain: true);
+            HandleTrainInput(nextCom);
             return;
         }
 
@@ -263,30 +260,13 @@ public sealed partial class SystemFlowController
         RequestSystemInput(InputRequestKind.IntValue);
     }
 
-    private void HandleTrainInput(long inputVal, bool isFromCallTrain = false)
+    private void HandleTrainInput(long inputVal)
     {
         VariableStore vars = _engine.RequireVariableStore();
-        int resolvedCom = -1;
 
-        if (isFromCallTrain)
+        if ((ulong)inputVal < (ulong)_comAbleMap.Length && _comAbleMap[(int)inputVal] == inputVal)
         {
-            for (int i = 0; i < _comAbleMap.Length; i++)
-            {
-                if (_comAbleMap[i] == inputVal)
-                {
-                    resolvedCom = (int)inputVal;
-                    break;
-                }
-            }
-        }
-        else if ((ulong)inputVal < (ulong)_comAbleMap.Length)
-        {
-            resolvedCom = _comAbleMap[(int)inputVal];
-        }
-
-        if (resolvedCom >= 0)
-        {
-            vars.SelectCom = resolvedCom;
+            vars.SelectCom = inputVal;
             BeginExecuteSelectedCom();
         }
         else
@@ -345,7 +325,9 @@ public sealed partial class SystemFlowController
 
     private void StepTrainAfterSourceCheck()
     {
+        VariableStore vars = _engine.RequireVariableStore();
         ClearSourceArraysAfterCheck();
+        vars.PrevCom = vars.SelectCom;
         _needWaitAfterEventComEnd = true;
         State = SystemFlowState.TrainAfterEventComEnd;
         _engine.TryPushEventGroup("EVENTCOMEND");
