@@ -1,4 +1,3 @@
-using System.Globalization;
 using Hypera.Configuration;
 using Hypera.Diagnostics;
 
@@ -126,7 +125,7 @@ public sealed partial class CsvGameDataLoader
                 case "単位の位置":
                 case "单位位置":
                 case "MoneyFirst":
-                    if (ConfigLoader.TryParseBool(val, out bool moneyFirst))
+                    if (ConfigLoader.TryParseBool(StripTrailingComment(val).ToString(), out bool moneyFirst))
                     {
                         cfg = cfg with { MoneyFirst = moneyFirst };
                     }
@@ -139,7 +138,7 @@ public sealed partial class CsvGameDataLoader
                 case "販売アイテム数":
                 case "出售物品数":
                 case "MaxShopItem":
-                    if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int maxShop))
+                    if (TryParseInt(val, out int maxShop))
                     {
                         cfg = cfg with { MaxShopItem = maxShop };
                     }
@@ -184,7 +183,7 @@ public sealed partial class CsvGameDataLoader
                 case "COM_ABLE初期値":
                 case "COM_ABLE初始值":
                 case "ComAbleDefault":
-                    if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int comAble))
+                    if (TryParseInt(val, out int comAble))
                     {
                         cfg = cfg with { ComAbleDefault = comAble };
                     }
@@ -307,9 +306,13 @@ public sealed partial class CsvGameDataLoader
                     break;
                 }
 
-                if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int dim) && dim >= 0)
+                if (TryParseInt(part, out int dim) && dim >= 0)
                 {
                     dims.Add(dim);
+                    if (part.Contains(';'))
+                    {
+                        break;
+                    }
                 }
                 else
                 {

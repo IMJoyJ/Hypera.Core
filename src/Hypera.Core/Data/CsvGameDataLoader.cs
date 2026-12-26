@@ -460,18 +460,33 @@ public sealed partial class CsvGameDataLoader
         return trimmed.StartsWith(';') ? string.Empty : trimmed;
     }
 
+    private static ReadOnlySpan<char> StripTrailingComment(ReadOnlySpan<char> text)
+    {
+        int commentIdx = text.IndexOf(';');
+        if (commentIdx >= 0)
+        {
+            text = text[..commentIdx];
+        }
+
+        return text.Trim();
+    }
+
+    private static bool TryParseInt(string text, out int value) =>
+        int.TryParse(StripTrailingComment(text), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
     private static bool TryParseLong(string text, out long value) =>
-        long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+        long.TryParse(StripTrailingComment(text), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
     private static int ParseIntOrDefault(string text, int fallback) =>
-        int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int val) ? val : fallback;
+        TryParseInt(text, out int val) ? val : fallback;
 
     private static bool TryParseLongList(string raw, out long[] values)
     {
-        string[] parts = raw.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string cleaned = StripTrailingComment(raw).ToString();
+        string[] parts = cleaned.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0)
         {
-            parts = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            parts = cleaned.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         }
 
         var list = new List<long>(parts.Length);

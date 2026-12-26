@@ -1,4 +1,3 @@
-using System.Globalization;
 using Hypera.Configuration;
 using Hypera.Diagnostics;
 
@@ -26,7 +25,7 @@ public sealed partial class CsvGameDataLoader
                 continue;
             }
 
-            if (!int.TryParse(cols[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+            if (!TryParseInt(cols[0], out int index))
             {
                 continue;
             }
@@ -96,7 +95,7 @@ public sealed partial class CsvGameDataLoader
             {
                 case "番号":
                 case "NO":
-                    if (int.TryParse(arg1, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedId))
+                    if (TryParseInt(arg1, out int parsedId))
                     {
                         id = parsedId;
                     }
@@ -161,7 +160,7 @@ public sealed partial class CsvGameDataLoader
                     break;
                 case "相性":
                 case "RELATION":
-                    if (int.TryParse(arg1, NumberStyles.Integer, CultureInfo.InvariantCulture, out int relIdx) &&
+                    if (TryParseInt(arg1, out int relIdx) &&
                         TryParseLong(arg2, out long relVal))
                     {
                         relationDict[relIdx] = relVal;
@@ -204,7 +203,7 @@ public sealed partial class CsvGameDataLoader
                 case "SP":
                 case "SPキャラ":
                 case "SPCHARA":
-                    isSpChara = arg1.Length == 0 || (TryParseLong(arg1, out long spFlag) && spFlag != 0);
+                    isSpChara = StripTrailingComment(arg1).IsEmpty || (TryParseLong(arg1, out long spFlag) && spFlag != 0);
                     break;
             }
         }
@@ -248,7 +247,7 @@ public sealed partial class CsvGameDataLoader
         string tableKey,
         out int index)
     {
-        if (int.TryParse(rawIndex, NumberStyles.Integer, CultureInfo.InvariantCulture, out index))
+        if (TryParseInt(rawIndex, out index))
         {
             return true;
         }

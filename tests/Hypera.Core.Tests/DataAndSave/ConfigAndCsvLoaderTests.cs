@@ -685,7 +685,7 @@ public sealed class ConfigAndCsvLoaderTests
             "\n" +
             "   \t  \n" +
             "0,Hearts &amp; Spades\n" +
-            "1,&#x2665; Love &amp; Peace &#x2665;,1250\n";
+            "1,&#x2665; Love &amp; Peace &#x2665;,1250;price\n";
 
         long[] itemPrices = new long[10];
         CsvNameTable table = CsvGameDataLoader.ParseNameTable(nameTableCsv, length: 10, itemPrices: itemPrices);
@@ -694,19 +694,33 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal("&#x2665; Love &amp; Peace &#x2665;", table[1]);
         Assert.Equal(1250L, itemPrices[1]);
 
-        // 2. ParseCharacterCsv: preserves HTML entities and inline semicolons in character fields.
+        // 2. ParseCharacterCsv: preserves HTML entities and inline semicolons in string fields while parsing
+        // numeric IDs, indices, and signed values that carry trailing inline ;comments (matching EmuEra ConstantData.tryToInt64),
+        // and still resolving pure non-numeric names via TryResolveIndex.
         string charaCsv =
             "; Character comment\n" +
             "  ; Indented character comment\n" +
-            "番号,7\n" +
+            "番号,7;id\n" +
             "名前,Alice &amp; Bob\n" +
             "呼び名,&#x2665;Alice&#x2665;\n" +
             "あだ名,A;B;C\n" +
+            "基礎,0,2000;体力\n" +
+            "素質,2,2;性別\n" +
+            "素質,11,-1;態度\n" +
+            "素質,処女\n" +
+            "能力,0,0;C感覚\n" +
+            "フラグ,7,573;服装\n" +
+            "相性,2;partner,120;affinity\n" +
             "CSTR,0,Line 1 &lt;b&gt;&#x2665;&lt;/b&gt;\n";
+
+        var charaTables = new Dictionary<string, CsvNameTable>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["TALENTNAME"] = new CsvNameTable(100, new Dictionary<int, string> { [0] = "処女" }, ignoreCase: true),
+        };
 
         CharacterTemplate? chara = CsvGameDataLoader.ParseCharacterCsv(
             charaCsv,
-            new Dictionary<string, CsvNameTable>(),
+            charaTables,
             CompilerOptions.Default);
 
         Assert.NotNull(chara);
@@ -714,13 +728,21 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal("Alice &amp; Bob", chara.Name);
         Assert.Equal("&#x2665;Alice&#x2665;", chara.CallName);
         Assert.Equal("A;B;C", chara.NickName);
+        Assert.Equal(2000L, chara.Base[0]);
+        Assert.Equal(2000L, chara.MaxBase[0]);
+        Assert.Equal(2L, chara.Talent[2]);
+        Assert.Equal(-1L, chara.Talent[11]);
+        Assert.Equal(1L, chara.Talent[0]);
+        Assert.Equal(0L, chara.Abl[0]);
+        Assert.Equal(573L, chara.CFlag[7]);
+        Assert.Equal(120L, chara.Relation[2]);
         Assert.Equal("Line 1 &lt;b&gt;&#x2665;&lt;/b&gt;", chara.CStr[0]);
 
-        // 3. ParseGameBase: preserves inline semicolons while ignoring leading-semicolon comments.
+        // 3. ParseGameBase: preserves inline semicolons in string fields while parsing trailing-comment numerics.
         string gameBaseCsv =
             "; GameBase comment\n" +
             "\t; Tabbed comment\n" +
-            "コード,42\n" +
+            "コード,42;code\n" +
             "タイトル,Era &amp; Hypera; Redux\n" +
             "追加情報,Part 1; Part 2; &#x2665;\n" +
             "URL,https://example.invalid/game?a=1;b=2\n";
@@ -745,16 +767,26 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal("&#x2665;;&#x2661;", renames["[[HEARTS]]"]);
         Assert.Equal("foo;bar", renames["[[SEMI_PAIR]]"]);
 
-        // 5. ParseReplaceConfig: preserves inline semicolons in values while skipping leading-semicolon comments.
+        // 5. ParseReplaceConfig: preserves inline semicolons in string values while parsing trailing-comment numerics.
         string replaceCsv =
             "; Replace comment\n" +
             "  ; Indented replace comment\n" +
             "お金の単位,&yen;\n" +
-            "起動時簡略表示,Loading&#x2026;;Please wait\n";
+            "起動時簡略表示,Loading&#x2026;;Please wait\n" +
+            "販売アイテム数,50;shop limit\n" +
+            "汚れの初期値,0/1/2/4;stain default\n";
 
         ReplaceConfiguration replace = CsvGameDataLoader.ParseReplaceConfig(replaceCsv);
         Assert.Equal("&yen;", replace.MoneyLabel);
         Assert.Equal("Loading&#x2026;;Please wait", replace.LoadLabel);
+        Assert.Equal(50, replace.MaxShopItem);
+        Assert.Equal([0L, 1L, 2L, 4L], replace.StainDefault);
+
+        // 6. ApplyVariableSizeCsv: parses numeric dimensions with trailing inline ;comments.
+        var varSizes = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+        CsvGameDataLoader.ApplyVariableSizeCsv("ABL,50;ability size\nCDFLAG,10,20;dimensions,99\n", varSizes);
+        Assert.Equal([50], varSizes["ABL"]);
+        Assert.Equal([10, 20], varSizes["CDFLAG"]);
     }
 
     private static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);

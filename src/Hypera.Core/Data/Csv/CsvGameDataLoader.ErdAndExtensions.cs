@@ -26,7 +26,7 @@ public sealed partial class CsvGameDataLoader
                 continue;
             }
 
-            if (!int.TryParse(cols[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+            if (!TryParseInt(cols[0], out int index))
             {
                 continue;
             }
@@ -60,7 +60,7 @@ public sealed partial class CsvGameDataLoader
                 continue;
             }
 
-            if (!int.TryParse(cols[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+            if (!TryParseInt(cols[0], out int index))
             {
                 continue;
             }
@@ -119,7 +119,7 @@ public sealed partial class CsvGameDataLoader
                 continue;
             }
 
-            if (!int.TryParse(cols[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+            if (!TryParseInt(cols[0], out int index))
             {
                 continue;
             }
@@ -190,10 +190,17 @@ public sealed partial class CsvGameDataLoader
             {
                 for (int i = 1; i < cols.Length; i++)
                 {
-                    string entryName = cols[i].Trim();
+                    string rawCol = cols[i];
+                    int commentIdx = rawCol.IndexOf(';');
+                    string entryName = (commentIdx >= 0 ? rawCol[..commentIdx] : rawCol).Trim();
                     if (entryName.Length > 0)
                     {
                         definitions.Add(new VarExtDefinition(entryName, headerKind, headerSaved, headerGlobal, InitialValue: null, IsStatic: headerStatic));
+                    }
+
+                    if (commentIdx >= 0)
+                    {
+                        break;
                     }
                 }
 
@@ -226,22 +233,27 @@ public sealed partial class CsvGameDataLoader
 
             for (int i = 2; i < cols.Length; i++)
             {
-                string flag = cols[i].Trim();
-                if (flag.Equals("SAVEDATA", StringComparison.OrdinalIgnoreCase))
+                string rawCol = cols[i];
+                ReadOnlySpan<char> flagToken = StripTrailingComment(rawCol);
+                if (flagToken.Equals("SAVEDATA", StringComparison.OrdinalIgnoreCase))
                 {
                     isSavedata = true;
                 }
-                else if (flag.Equals("GLOBAL", StringComparison.OrdinalIgnoreCase))
+                else if (flagToken.Equals("GLOBAL", StringComparison.OrdinalIgnoreCase))
                 {
                     isGlobal = true;
                 }
-                else if (flag.Equals("STATIC", StringComparison.OrdinalIgnoreCase))
+                else if (flagToken.Equals("STATIC", StringComparison.OrdinalIgnoreCase))
                 {
                     isStatic = true;
                 }
-                else if (flag.Length > 0 && initialValue is null)
+                else
                 {
-                    initialValue = flag;
+                    string trimmed = rawCol.Trim();
+                    if (trimmed.Length > 0 && initialValue is null)
+                    {
+                        initialValue = trimmed;
+                    }
                 }
             }
 
