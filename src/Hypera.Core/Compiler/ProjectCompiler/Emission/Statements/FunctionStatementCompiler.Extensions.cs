@@ -27,7 +27,7 @@ public sealed partial class ErbProjectCompiler
 
             if (!declaration.IsStatement)
             {
-                CompileBareMethodCallStatement(declaration.Name, rawAfterName, line, col1Based, lineSpan);
+                CompileBareMethodCallStatement(declaration.Name, rawAfterName, line, col1Based, lineSpan, storeResult: false);
                 return;
             }
 
