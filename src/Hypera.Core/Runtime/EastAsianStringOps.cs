@@ -374,13 +374,15 @@ public static class EastAsianStringOps
         while (utfIndex < str.Length)
         {
             char c = str[utfIndex];
-            sb.Append(c);
-            outBytes += GetCharByteWidth(c, codePage);
-            utfIndex++;
-            if (outBytes >= len)
+            int charWidth = GetCharByteWidth(c, codePage);
+            if (outBytes + charWidth > len)
             {
                 break;
             }
+
+            sb.Append(c);
+            outBytes += charWidth;
+            utfIndex++;
         }
 
         return sb.ToString();

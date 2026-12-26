@@ -71,6 +71,33 @@ public sealed class SubsystemsAndStringOpsTests
     }
 
     [Fact]
+    public void EastAsianStringOps_SubstringS_StopsBeforeExceedingByteBudget()
+    {
+        // 2-byte Shift-JIS characters straddling byteLength must not be appended
+        Assert.Equal("", EastAsianStringOps.SubstringS("あいう", 0, 1, codePage: 932));
+        Assert.Equal("a", EastAsianStringOps.SubstringS("aあ", 0, 2, codePage: 932));
+        Assert.Equal("あ", EastAsianStringOps.SubstringS("あいう", 0, 3, codePage: 932));
+
+        // Exact multibyte and ASCII fits remain unchanged
+        Assert.Equal("あい", EastAsianStringOps.SubstringS("あいう", 0, 4, codePage: 932));
+        Assert.Equal("あいう", EastAsianStringOps.SubstringS("あいう", 0, 6, codePage: 932));
+        Assert.Equal("aあ", EastAsianStringOps.SubstringS("aあ", 0, 3, codePage: 932));
+
+        // Non-zero startByte offsets combined with odd byteLength limits
+        Assert.Equal("い", EastAsianStringOps.SubstringS("あいう", 2, 3, codePage: 932));
+        Assert.Equal("", EastAsianStringOps.SubstringS("あいう", 2, 1, codePage: 932));
+        Assert.Equal("あ", EastAsianStringOps.SubstringS("aあいう", 1, 3, codePage: 932));
+
+        // Early-return and unbounded length edge cases
+        Assert.Equal("", EastAsianStringOps.SubstringS(null, 0, 4, codePage: 932));
+        Assert.Equal("", EastAsianStringOps.SubstringS("", 0, 4, codePage: 932));
+        Assert.Equal("", EastAsianStringOps.SubstringS("あいう", 0, 0, codePage: 932));
+        Assert.Equal("", EastAsianStringOps.SubstringS("あいう", 6, 2, codePage: 932));
+        Assert.Equal("あいう", EastAsianStringOps.SubstringS("あいう", 0, -1, codePage: 932));
+        Assert.Equal("いう", EastAsianStringOps.SubstringS("あいう", 2, -1, codePage: 932));
+    }
+
+    [Fact]
     public void DataTableStore_CrudFilterSortSelectAndXmlRoundTrip()
     {
         var dt = new DataTableStore();
