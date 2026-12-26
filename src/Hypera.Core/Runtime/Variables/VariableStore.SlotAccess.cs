@@ -372,7 +372,9 @@ public sealed partial class VariableStore
                 slot.SlotId == NextComSlotId ||
                 slot.SlotId == PrevComSlotId ||
                 slot.SlotId == PbandSlotId ||
-                slot.SlotId == EjacSlotId)
+                slot.SlotId == EjacSlotId ||
+                slot.SlotId == PalamLvSlotId ||
+                slot.SlotId == ExpLvSlotId)
             {
                 yield return slot;
             }

@@ -130,6 +130,18 @@ public sealed partial class CharacterStore
         return index;
     }
 
+    /// <summary>
+    /// Creates a character for save-file restoration with <c>STAIN</c> and <c>RELATION</c> zero-initialized
+    /// so omitted arrays and trimmed trailing zeros stay <c>0</c> instead of falling back to <c>_Replace.csv</c> defaults.
+    /// </summary>
+    internal int AddLoadedCharacter()
+    {
+        int index = AddVoidCharacter();
+        if (StainSlotId >= 0) ClearCharacterSlot(index, StainSlotId);
+        if (RelationSlotId >= 0) ClearCharacterSlot(index, RelationSlotId);
+        return index;
+    }
+
     public void RemoveCharacterAt(int characterIndex)
     {
         ValidateCharacterIndex(characterIndex);

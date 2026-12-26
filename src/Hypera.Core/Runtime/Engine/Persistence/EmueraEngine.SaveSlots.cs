@@ -278,7 +278,7 @@ public sealed partial class EmueraEngine
         CharacterStore chars = vars.Characters;
         foreach (EraCharacterSaveData cData in snap.Characters)
         {
-            int idx = chars.AddVoidCharacter();
+            int idx = chars.AddLoadedCharacter();
             if (chars.NoSlotId >= 0) chars.SetInt0D(idx, chars.NoSlotId, cData.No);
             if (chars.IsAssiSlotId >= 0) chars.SetInt0D(idx, chars.IsAssiSlotId, cData.IsAssi);
             if (chars.NameSlotId >= 0) chars.SetStr0D(idx, chars.NameSlotId, cData.Name);
