@@ -247,7 +247,7 @@ public sealed class WritableSaveDirectory : IWritableUserStorage
         byte[] bytes = ReadAllBytes(relativePath);
         if (overrideEncoding is not null)
         {
-            return overrideEncoding.GetString(bytes);
+            return EncodingDetector.DecodeWithEncoding(bytes, overrideEncoding);
         }
 
         return _encodingDetector.Decode(bytes, out _);

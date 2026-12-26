@@ -95,6 +95,27 @@ public sealed class EncodingDetector : IEncodingDetector
         return detection.Encoding.GetString(payload);
     }
 
+    public static string DecodeWithEncoding(ReadOnlySpan<byte> data, Encoding encoding)
+    {
+        ArgumentNullException.ThrowIfNull(encoding);
+
+        ReadOnlySpan<byte> preamble = encoding.Preamble;
+        if (!preamble.IsEmpty && data.StartsWith(preamble))
+        {
+            data = data[preamble.Length..];
+        }
+        else if (encoding is UTF8Encoding &&
+                 data.Length >= 3 &&
+                 data[0] == 0xEF &&
+                 data[1] == 0xBB &&
+                 data[2] == 0xBF)
+        {
+            data = data[3..];
+        }
+
+        return encoding.GetString(data);
+    }
+
     private static bool IsValidEncoding(ReadOnlySpan<byte> data, Encoding strictEncoding)
     {
         try

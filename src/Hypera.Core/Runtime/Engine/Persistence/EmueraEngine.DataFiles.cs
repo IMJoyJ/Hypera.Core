@@ -380,7 +380,9 @@ public sealed partial class EmueraEngine
             else if (FileSystem.FileExists(relPath))
             {
                 byte[] bytes = FileSystem.ReadAllBytes(relPath);
-                loaded = forceUtf8 ? Encoding.UTF8.GetString(bytes) : EncodingDetector.Default.Decode(bytes, out _);
+                loaded = forceUtf8
+                    ? EncodingDetector.DecodeWithEncoding(bytes, Encoding.UTF8)
+                    : EncodingDetector.Default.Decode(bytes, out _);
             }
 
             return loaded is null ? string.Empty : loaded.Replace("\r", string.Empty);
