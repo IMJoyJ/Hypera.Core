@@ -260,6 +260,23 @@ public sealed class MapStore
         }
     }
 
+    public void ResetGlobal()
+    {
+        var toRemove = new List<string>();
+        foreach (string key in _maps.Keys)
+        {
+            if (_globalKeys.Contains(key))
+            {
+                toRemove.Add(key);
+            }
+        }
+
+        foreach (string key in toRemove)
+        {
+            _maps.Remove(key);
+        }
+    }
+
     public void ResetGlobalAndStatic()
     {
         var toRemove = new List<string>();

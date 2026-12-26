@@ -91,7 +91,8 @@ public sealed partial class EmueraEngine
             return false;
         }
 
-        if (!TryLoadSaveData(bytes, name, out EraSaveSnapshot? snap) || snap.Header.FileType != EraSaveFileType.Var)
+        if (!TryLoadSaveData(bytes, name, out EraSaveSnapshot? snap)
+            || !TryValidateSaveHeader(snap.Header, vars.GameBase, EraSaveFileType.Var, name))
         {
             return false;
         }
@@ -169,7 +170,8 @@ public sealed partial class EmueraEngine
             return false;
         }
 
-        if (!TryLoadSaveData(bytes, name, out EraSaveSnapshot? snap) || snap.Header.FileType != EraSaveFileType.CharVar)
+        if (!TryLoadSaveData(bytes, name, out EraSaveSnapshot? snap)
+            || !TryValidateSaveHeader(snap.Header, vars.GameBase, EraSaveFileType.CharVar, name))
         {
             return false;
         }
@@ -487,6 +489,17 @@ public sealed partial class EmueraEngine
         }
     }
 
+    private bool TryValidateSaveHeader(EraSaveHeader header, GameBaseData gameBase, EraSaveFileType expectedType, string name)
+    {
+        if (ValidateSaveHeader(header, gameBase, expectedType, out string message) != 0L)
+        {
+            RecordDiagnostic("IO", $"Cannot read '{name}': {message}");
+            return false;
+        }
+
+        return true;
+    }
+
     private static long ValidateSaveHeader(EraSaveHeader header, GameBaseData gameBase, EraSaveFileType expectedType, out string message)
     {
         if (header.FileType != expectedType)
@@ -503,7 +516,9 @@ public sealed partial class EmueraEngine
 
         if (gameBase.Version != 0 &&
             header.ScriptVersion != gameBase.Version &&
-            (gameBase.AllowVersion < 0 || header.ScriptVersion < gameBase.AllowVersion))
+            (header.ScriptVersion > gameBase.Version ||
+             gameBase.AllowVersion < 0 ||
+             header.ScriptVersion < gameBase.AllowVersion))
         {
             message = "Game version mismatch.";
             return 3L;

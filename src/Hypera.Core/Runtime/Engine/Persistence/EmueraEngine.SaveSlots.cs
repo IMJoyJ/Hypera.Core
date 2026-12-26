@@ -40,6 +40,7 @@ public sealed partial class EmueraEngine
             if (_writableStorage.FileExists(relPath))
             {
                 if (!TryLoadSaveData(_writableStorage.ReadAllBytes(relPath), relPath, out EraSaveSnapshot? loaded)
+                    || !TryValidateSaveHeader(loaded.Header, vars.GameBase, EraSaveFileType.Normal, relPath)
                     || !TryParseVarExt(vars, loaded, isGlobal: false, relPath, out ParsedVarExt? parsed))
                 {
                     return false;
@@ -155,6 +156,7 @@ public sealed partial class EmueraEngine
             if (_writableStorage.FileExists(rel))
             {
                 if (!TryLoadSaveData(_writableStorage.ReadAllBytes(rel), rel, out EraSaveSnapshot? loaded)
+                    || !TryValidateSaveHeader(loaded.Header, vars.GameBase, EraSaveFileType.Global, rel)
                     || !TryParseVarExt(vars, loaded, isGlobal: true, rel, out ParsedVarExt? parsed))
                 {
                     return false;
@@ -167,6 +169,7 @@ public sealed partial class EmueraEngine
         }
 
         if (_memoryGlobalSnapshot is not null
+            && TryValidateSaveHeader(_memoryGlobalSnapshot.Header, vars.GameBase, EraSaveFileType.Global, "global")
             && TryParseVarExt(vars, _memoryGlobalSnapshot, isGlobal: true, "global", out ParsedVarExt? kept))
         {
             ApplyGlobalSnapshot(vars, _memoryGlobalSnapshot, kept);
@@ -328,6 +331,8 @@ public sealed partial class EmueraEngine
 
     private void ApplyGlobalSnapshot(VariableStore vars, EraSaveSnapshot snap, ParsedVarExt parsed)
     {
+        vars.ResetSavedGlobalVariables();
+
         foreach ((string name, EraSaveValue val) in snap.Variables)
         {
             if (!vars.TryResolveSlot(name, out int slotId)) continue;
