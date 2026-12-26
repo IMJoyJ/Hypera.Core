@@ -86,6 +86,20 @@ public readonly record struct InputHitTestSlots(
         3 or 4 => MouseButtonMiddle,
         _ => mouseButton,
     };
+
+    /// <summary>
+    /// Translates WinForms <c>MouseButtons</c> bitflags or legacy small button codes into EM+EE
+    /// <c>MouseExtended</c> <c>RESULT:1</c> button codes (1=Left, 2=Right, 3=Middle), returning 0
+    /// for unsupported buttons such as XButton1/XButton2.
+    /// </summary>
+    public static int ToMouseExtendedButtonCode(int mouseButton, bool defaultToLeft = true) => mouseButton switch
+    {
+        0 => defaultToLeft ? 1 : 0,
+        MouseButtonLeft or 1 => 1,
+        MouseButtonRight or 2 => 2,
+        MouseButtonMiddle or 3 or 4 => 3,
+        _ => 0,
+    };
 }
 
 public sealed record InputResponse(

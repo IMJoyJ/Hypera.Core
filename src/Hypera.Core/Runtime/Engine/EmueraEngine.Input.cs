@@ -252,13 +252,11 @@ public sealed partial class EmueraEngine
                 {
                     res[0] = 1L;
                     res[1] = InputHitTestSlots.NormalizeMouseButton(response.HitTest.MouseButton, defaultToLeft: true);
-                    res[2] = response.HitTest.HasHitColor && response.HitTest.Result4SecondaryColor >= 0
+                    res[2] = response.HitTest.LogicalX;
+                    res[3] = response.HitTest.LogicalY - Viewport.LogicalHeight;
+                    res[4] = response.HitTest.HasHitColor && response.HitTest.Result4SecondaryColor >= 0
                         ? response.HitTest.Result4SecondaryColor
-                        : 0L;
-                    res[3] = response.HitTest.HasHitColor && response.HitTest.Result3PrimaryColor >= 0
-                        ? response.HitTest.Result3PrimaryColor
-                        : 0L;
-                    res[4] = response.HitTest.ModifierKeyBits & InputHitTestSlots.ModifierKeyMask;
+                        : -1L;
                     res[5] = response.IntValue ?? 0L;
                     res[6] = response.HitTest.Result6HoverOrAuxColor;
                     vars.Results = response.StringValue ?? string.Empty;
@@ -280,6 +278,14 @@ public sealed partial class EmueraEngine
         }
 
         bool isMouseInput = response.HitTest.MouseButton != 0 || response.HitTest.HasHitColor;
+        if (meta.MouseExtended &&
+            !response.IsTimeout &&
+            response.HitTest.MouseButton != 0 &&
+            InputHitTestSlots.ToMouseExtendedButtonCode(response.HitTest.MouseButton, defaultToLeft: false) == 0)
+        {
+            return false; // EM+EE MouseExtended only accepts Left/Right/Middle clicks (rejects XButton1/XButton2).
+        }
+
         bool isMouseExtendedClick = meta.MouseExtended && !response.IsTimeout && isMouseInput;
         bool isOneInput = meta.Kind is InputRequestKind.OneInt or InputRequestKind.OneString;
         bool isIntInput = meta.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt;
@@ -426,7 +432,7 @@ public sealed partial class EmueraEngine
 
     private void ApplyMouseExtendedSlots(InputHitTestSlots hitTest, string clickedButtonValue)
     {
-        long mouseBtn = InputHitTestSlots.NormalizeMouseButton(hitTest.MouseButton, defaultToLeft: true);
+        long mouseBtn = InputHitTestSlots.ToMouseExtendedButtonCode(hitTest.MouseButton, defaultToLeft: true);
         long modifierBits = hitTest.ModifierKeyBits & InputHitTestSlots.ModifierKeyMask;
         WriteResultSlot(1, mouseBtn);
         WriteResultSlot(2, modifierBits);
