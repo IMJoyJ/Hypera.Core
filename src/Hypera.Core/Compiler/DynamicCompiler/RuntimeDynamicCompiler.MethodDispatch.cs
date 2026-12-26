@@ -117,7 +117,9 @@ public sealed partial class RuntimeDynamicCompiler
             or BuiltinMethodKind.SUMCARRAY
             or BuiltinMethodKind.MAXCARRAY
             or BuiltinMethodKind.MINCARRAY
-            or BuiltinMethodKind.INRANGECARRAY;
+            or BuiltinMethodKind.INRANGECARRAY
+            or BuiltinMethodKind.FINDCHARA
+            or BuiltinMethodKind.FINDLASTCHARA;
         for (int i = 0; i < count; i++)
         {
             ExprNode? arg = bm.Arguments[i];

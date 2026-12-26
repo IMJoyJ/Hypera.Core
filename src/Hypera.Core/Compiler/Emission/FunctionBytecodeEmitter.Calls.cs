@@ -181,7 +181,9 @@ internal sealed partial class FunctionBytecodeEmitter
             or BuiltinMethodKind.SUMCARRAY
             or BuiltinMethodKind.MAXCARRAY
             or BuiltinMethodKind.MINCARRAY
-            or BuiltinMethodKind.INRANGECARRAY;
+            or BuiltinMethodKind.INRANGECARRAY
+            or BuiltinMethodKind.FINDCHARA
+            or BuiltinMethodKind.FINDLASTCHARA;
         PrepareCallArgumentWindow(
             bm.Arguments,
             argIdx => matchedOv is not null && IsRefParamAt(matchedOv, argIdx),

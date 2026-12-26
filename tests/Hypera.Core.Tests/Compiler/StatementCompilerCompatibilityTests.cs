@@ -676,7 +676,8 @@ public sealed class StatementCompilerCompatibilityTests
             #FUNCTION
             #DIM DYNAMIC COND_FLAG
             #DIM DYNAMIC VAL
-            RETURNF COND_FLAG * 100 + VAL
+            A:6 = COND_FLAG * 100 + VAL
+            RETURNF A:6
 
             @MAIN
             #DIM DYNAMIC SEQ
@@ -705,6 +706,7 @@ public sealed class StatementCompilerCompatibilityTests
 
             ; Bare method call with == and prefix ++ inside arguments (must NOT be misread as assignment)
             X = 5
+            RESULT = 42
             BARE_USER_FN X == 5, ++X
             A:3 = RESULT
             A:4 = X
@@ -727,9 +729,10 @@ public sealed class StatementCompilerCompatibilityTests
         Assert.Equal(10L, run.GetInt("A", 1));
         Assert.Equal(11L, run.GetInt("A", 2));
         Assert.Equal("first", run.GetStr("STR", 0));
-        Assert.Equal(106L, run.GetInt("A", 3));
+        Assert.Equal(42L, run.GetInt("A", 3));
         Assert.Equal(6L, run.GetInt("A", 4));
         Assert.Equal(50L, run.GetInt("A", 5));
+        Assert.Equal(106L, run.GetInt("A", 6));
 
         // CompatiFunctionNoIgnoreCase = true enforces exact casing on bare method statements
         CompilerOptions caseSensitiveFnOpts = CompilerOptions.Default with
@@ -745,5 +748,134 @@ public sealed class StatementCompilerCompatibilityTests
             "@MAIN\nDT_CREATE \"T\"\nA:0 = RESULT\n",
             options: caseSensitiveFnOpts);
         Assert.Equal(1L, exactCaseRun.GetInt("A", 0));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CallF_TryCallF_CallFormF_TryCallFormF_AndBareUserMethods_PreserveResultAndResults(bool optimized)
+    {
+        const string erb = """
+            @RET_INT(V)
+            #FUNCTION
+            #DIM DYNAMIC V
+            B:0 += V
+            RETURNF V * 10
+
+            @RET_STR(S)
+            #FUNCTIONS
+            #DIMS DYNAMIC S
+            STR:0 = %STR:0%%S%
+            RETURNF @"ret_%S%"
+
+            @MAIN
+            #DIMS DYNAMIC DYN_INT = "RET_INT"
+            #DIMS DYNAMIC DYN_STR = "RET_STR"
+            #DIMS DYNAMIC DYN_MISSING = "NO_SUCH_METHOD"
+            RESULT = 777
+            RESULTS '= "keep_me"
+
+            ; Static CALLF / TRYCALLF
+            CALLF RET_INT, 1
+            A:0 = RESULT
+            STR:1 '= RESULTS
+
+            CALLF RET_STR, "a"
+            A:1 = RESULT
+            STR:2 '= RESULTS
+
+            TRYCALLF RET_INT, 2
+            A:2 = RESULT
+            STR:3 '= RESULTS
+
+            TRYCALLF RET_STR, "b"
+            A:3 = RESULT
+            STR:4 '= RESULTS
+
+            TRYCALLF MISSING_STATIC_METHOD, 99
+            A:4 = RESULT
+            STR:5 '= RESULTS
+
+            ; Staticized constant CALLFORMF / TRYCALLFORMF
+            CALLFORMF RET_INT, 3
+            A:5 = RESULT
+            STR:6 '= RESULTS
+
+            CALLFORMF RET_STR, "c"
+            A:6 = RESULT
+            STR:7 '= RESULTS
+
+            TRYCALLFORMF RET_INT, 4
+            A:7 = RESULT
+            STR:8 '= RESULTS
+
+            TRYCALLFORMF RET_STR, "d"
+            A:8 = RESULT
+            STR:9 '= RESULTS
+
+            TRYCALLFORMF MISSING_CONST_FORM_METHOD, 99
+            A:9 = RESULT
+            STR:10 '= RESULTS
+
+            ; Dynamic CALLFORMF / TRYCALLFORMF
+            CALLFORMF %DYN_INT%, 5
+            A:10 = RESULT
+            STR:11 '= RESULTS
+
+            CALLFORMF %DYN_STR%, "e"
+            A:11 = RESULT
+            STR:12 '= RESULTS
+
+            TRYCALLFORMF %DYN_INT%, 6
+            A:12 = RESULT
+            STR:13 '= RESULTS
+
+            TRYCALLFORMF %DYN_STR%, "f"
+            A:13 = RESULT
+            STR:14 '= RESULTS
+
+            TRYCALLFORMF %DYN_MISSING%, 99
+            A:14 = RESULT
+            STR:15 '= RESULTS
+
+            ; Bare user #FUNCTION / #FUNCTIONS statements
+            RET_INT 7
+            A:15 = RESULT
+            STR:16 '= RESULTS
+
+            RET_STR "g"
+            A:16 = RESULT
+            STR:17 '= RESULTS
+
+            ; CALLF targeting a builtin method also preserves RESULT/RESULTS
+            CALLF ABS(-999)
+            A:17 = RESULT
+            STR:18 '= RESULTS
+
+            ; Bare statement-form builtin call still writes RESULT
+            DT_CREATE "PRESERVE_TEST_TBL"
+            A:18 = RESULT
+            """;
+
+        CompilerOptions options = CompilerOptions.Default with
+        {
+            OptimizationProfile = optimized ? BytecodeOptimizationProfile.DebugOptimized : BytecodeOptimizationProfile.DebugUnoptimized,
+            FunctionNotFoundWarning = DisplayWarningFlag.IGNORE,
+        };
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, options: options);
+
+        // All user method side effects ran: 1+2+3+4+5+6+7 = 28 and "abcdefg".
+        Assert.Equal(28L, run.GetInt("B", 0));
+        Assert.Equal("abcdefg", run.GetStr("STR", 0));
+
+        // RESULT and RESULTS remained untouched across all CALLF / TRYCALLF / CALLFORMF / TRYCALLFORMF / bare user method / CALLF builtin calls.
+        for (int i = 0; i <= 17; i++)
+        {
+            Assert.Equal(777L, run.GetInt("A", i));
+            Assert.Equal("keep_me", run.GetStr("STR", i + 1));
+        }
+
+        // Bare statement-form builtin call still wrote RESULT = 1.
+        Assert.Equal(1L, run.GetInt("A", 18));
     }
 }

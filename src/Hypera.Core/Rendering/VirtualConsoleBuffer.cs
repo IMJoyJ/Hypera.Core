@@ -41,7 +41,7 @@ public sealed partial class VirtualConsoleBuffer
     private int? _cbgButtonMapGraphicsId;
     private TooltipState _tooltip = new();
 
-    private ConsoleLine? _cachedPendingLine;
+    private IReadOnlyList<ConsoleLine>? _cachedPendingLines;
     private long _cachedPendingVersion = -1;
     private long _pendingVersion;
     private long _visualMutationVersion = 1;
@@ -137,7 +137,8 @@ public sealed partial class VirtualConsoleBuffer
                 Viewport.LineHeight,
                 SamplingMode);
             int visibleCapacity = Math.Max(1, Viewport.LogicalHeight / effLineH);
-            int total = _physicalLines.Count + (HasPendingLine ? 1 : 0);
+            int pendingCount = HasPendingLine ? GetOrBuildPendingLines().Count : 0;
+            int total = _physicalLines.Count + pendingCount;
             return Math.Max(0, total - visibleCapacity);
         }
     }

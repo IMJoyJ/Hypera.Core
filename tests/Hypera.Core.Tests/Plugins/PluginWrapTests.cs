@@ -622,6 +622,7 @@ public sealed class PluginWrapTests : IDisposable
             #FUNCTION
             #DIM N
             HPR_CALL_BASE
+            FLAG:0 = RESULT + 1
             RETURNF RESULT + 1
 
             @ON_NAME(N)
@@ -646,7 +647,7 @@ public sealed class PluginWrapTests : IDisposable
             CALL HOP
             PRINTFORML hop {RESULT}
             CALLFORMF DOUBLE, 8
-            PRINTFORML callformf {RESULT}
+            PRINTFORML callformf {FLAG:0} {RESULT}
             PRINTFORMS "strform {DOUBLE(1)}"
             PRINTL
 
@@ -688,7 +689,7 @@ public sealed class PluginWrapTests : IDisposable
             show 9
             after 90
             hop 90
-            callformf 17
+            callformf 17 90
             strform 3
 
             """.ReplaceLineEndings("\n"),

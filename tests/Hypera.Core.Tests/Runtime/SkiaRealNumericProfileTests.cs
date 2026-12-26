@@ -209,7 +209,7 @@ public sealed class SkiaRealNumericProfileTests
     {
         var vfs = new CompilerMemoryVfs();
         vfs.AddFile("ERB/HEADER.ERH", """
-            #DIMF GLOBAL_R, 4
+            #DIMF GLOBAL_R, 5
             #DIMF CONST CONST_HALF = 0.5
             """);
         vfs.AddFile("ERB/MAIN.ERB", """
@@ -225,10 +225,12 @@ public sealed class SkiaRealNumericProfileTests
             CALL MUTATE_REF, ARR
             GLOBAL_R:2 = ARR:0
             GLOBAL_R:3 = SCALE_PAIR(3.0, 2)
+            RESULTF:0 = 3.5
             CALLF REAL_METHOD, 4.5
             A:0 = TOINT(VAL * 4)
             A:1 = TOINT(LOCALF:0 * 100)
-            A:2 = TOINT(RESULTF:0 * 10)
+            A:2 = TOINT(GLOBAL_R:4 * 10)
+            A:3 = TOINT(RESULTF:0 * 10)
             CALL DYNAMIC_REINIT_TEST
             CALL DYNAMIC_REINIT_TEST
 
@@ -243,7 +245,8 @@ public sealed class SkiaRealNumericProfileTests
 
             @REAL_METHOD(ARGF)
             #FUNCTIONF
-            RETURNF ARGF:0 * 2.0
+            GLOBAL_R:4 = ARGF:0 * 2.0
+            RETURNF GLOBAL_R:4
 
             @DYNAMIC_REINIT_TEST
             #DIMF DYNAMIC FRESH = 1.5
@@ -261,6 +264,7 @@ public sealed class SkiaRealNumericProfileTests
             Assert.Equal(5L, GetInt(vars, "A", 0));
             Assert.Equal(175L, GetInt(vars, "A", 1));
             Assert.Equal(90L, GetInt(vars, "A", 2));
+            Assert.Equal(35L, GetInt(vars, "A", 3));
             // DYNAMIC_REINIT_TEST called twice: each call starts at FRESH = 1.5 -> 3.5 -> +35 => 70 total.
             Assert.Equal(70L, GetInt(vars, "B", 0));
 
