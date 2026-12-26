@@ -36,6 +36,7 @@ public enum PrintModifierFlags : ushort
     HtmlIslandDepthReg = 1 << 11, // HTML_PRINT_ISLAND str, depthExpr (stored in insn.B)
     ConstString = 1 << 12,        // Read literal directly from StringConstants[insn.Immediate]
     FromStrForm = 1 << 13,        // Consume formatted text directly from frame.FinishStrForm()
+    RightAlignColumn = 1 << 14,   // PRINTBUTTONC
 }
 
 /// <summary>

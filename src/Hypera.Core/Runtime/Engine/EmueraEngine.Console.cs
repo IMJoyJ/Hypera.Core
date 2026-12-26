@@ -160,7 +160,10 @@ public sealed partial class EmueraEngine
         PrintNewLine();
     }
 
-    internal void PrintButtonColumn(string label, long intVal, bool rightAlign)
+    internal void PrintButtonColumn(string label, long intVal, bool rightAlign) =>
+        PrintButtonColumn(label, isInt: true, intVal, strVal: null, rightAlign);
+
+    internal void PrintButtonColumn(string label, bool isInt, long intVal, string? strVal, bool rightAlign)
     {
         int widthCols = Math.Max(1, Options.PrintCLength);
         int textBytes = EastAsianStringOps.GetStrlenS(label, Options.LanguageCodePage);
@@ -170,7 +173,7 @@ public sealed partial class EmueraEngine
             PrintStyled(new string(' ', pad), PrintModifierFlags.PlainText);
         }
 
-        PrintButtonSpan(label, isInt: true, intVal, null);
+        PrintButtonSpan(label, isInt, intVal, strVal);
         if (!rightAlign && pad > 0)
         {
             PrintStyled(new string(' ', pad), PrintModifierFlags.PlainText);

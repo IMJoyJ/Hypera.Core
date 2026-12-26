@@ -192,7 +192,7 @@ public static class BuiltinInstructionCatalog
 
         // Buttons, Plain, Rich Print & Console Layout
         list.Add(new(BuiltinInstructionKind.PRINTBUTTON, "PRINTBUTTON", InstructionArgumentPattern.PrintButton, SafeExt));
-        list.Add(new(BuiltinInstructionKind.PRINTBUTTONC, "PRINTBUTTONC", InstructionArgumentPattern.PrintButton, SafeExt));
+        list.Add(new(BuiltinInstructionKind.PRINTBUTTONC, "PRINTBUTTONC", InstructionArgumentPattern.PrintButton, SafeExt, PrintModifierFlags.RightAlignColumn));
         list.Add(new(BuiltinInstructionKind.PRINTBUTTONLC, "PRINTBUTTONLC", InstructionArgumentPattern.PrintButton, SafeExt, PrintModifierFlags.LeftAlignColumn));
         list.Add(new(BuiltinInstructionKind.PRINTPLAIN, "PRINTPLAIN", InstructionArgumentPattern.RawStringNullable, SafeExt, PrintModifierFlags.PlainText));
         list.Add(new(BuiltinInstructionKind.PRINTPLAINFORM, "PRINTPLAINFORM", InstructionArgumentPattern.FormStringNullable, SafeExt, PrintModifierFlags.PlainText));
