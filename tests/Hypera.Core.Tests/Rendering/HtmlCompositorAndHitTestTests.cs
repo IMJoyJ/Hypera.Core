@@ -529,4 +529,186 @@ public sealed class HtmlCompositorAndHitTestTests
         // At (40, 20) — right of short text "L5", inside viewport — TALL_BG green pixel MUST still be rendered!
         Assert.Equal(new SKColor(0x22, 0xAA, 0x44, 0xFF), bmp.GetPixel(40, 20));
     }
+
+    [Fact]
+    public void HitTestIndex_ProducesIdenticalResultsToStateless_AcrossNormalLayeredIslandEscapedAndMapScenes()
+    {
+        using var fonts = new FontRegistry();
+        using var measurer = new GlyphMeasurer(fonts);
+        using var gm = new GraphicsManager(fonts, measurer);
+        using var sprites = new SpriteRegistry();
+
+        const int vpW = 240;
+        const int vpH = 200;
+        const long activeGen = 7;
+
+        // CBGSETBMAPG surface (bottom-left anchored) with two colored regions
+        gm.Create(10, vpW, vpH);
+        gm.Clear(10, 0x00000000u);
+        gm.ClearRect(10, 0xFF112233u, 10, 10, 100, 80);
+        gm.ClearRect(10, 0xFF445566u, 120, 100, 100, 80);
+
+        // <img srcm> sprite map with opaque region on left half, transparent on right half
+        gm.Create(11, 40, 20);
+        gm.Clear(11, 0x00000000u);
+        gm.ClearRect(11, 0xFFABCDEFu, 0, 0, 20, 20);
+        sprites.CreateSprite("SRCM_TEST", 11, gm);
+
+        static HtmlButtonContext MakeBtn(string val, long gen = activeGen, bool isButton = true, string? title = null)
+        {
+            bool isInt = long.TryParse(val, out long intVal);
+            return new HtmlButtonContext(gen, isButton, false, isInt, isInt ? intVal : 0, val, title, 0xFFFF00FFu);
+        }
+
+        static ConsoleRenderPart MakeRect(float x, float yOff, float w, float h, HtmlButtonContext? btn = null, int depth = 0) =>
+            new(ConsolePartKind.RectShape, x, yOff, w, h, Depth: depth, ColorRgba: 0xFFFFFFFFu, Button: btn);
+
+        static ConsoleLine MakeLine(long id, int lineHeight, params ConsoleRenderPart[] parts) =>
+            new(id, true, TextAlignment.Left, false, string.Empty, string.Empty, 0f, lineHeight, parts);
+
+        // 7 visible lines x 20px = 140px total -> VisibleLineTops = [60, 80, 100, 120, 140, 160, 180]
+        // Note: Y in [0, 60) is strictly above VisibleLineTops[0]!
+        HtmlButtonContext btnL0Normal = MakeBtn("100", title: "L0Normal");
+        HtmlButtonContext btnL0Tall = MakeBtn("101", title: "L0Tall");
+        HtmlButtonContext btnL1BgA = MakeBtn("201", title: "BgDepth5A");
+        HtmlButtonContext btnL2BgB = MakeBtn("202", title: "BgDepth5B");
+        HtmlButtonContext btnL2BgDeep = MakeBtn("203", title: "BgDepth10");
+        HtmlButtonContext btnL2Flow = MakeBtn("102", title: "L2Flow");
+        HtmlButtonContext btnL3StaleTip = MakeBtn("999", gen: activeGen - 1, isButton: true, title: "StaleTooltip");
+        HtmlButtonContext btnL3AbsDiv = MakeBtn("103", title: "AbsDivBtn");
+        HtmlButtonContext btnL4RelDiv = MakeBtn("104", title: "RelDivBtn");
+        HtmlButtonContext btnL4FgA = MakeBtn("301", title: "FgDepthMinus5A");
+        HtmlButtonContext btnL5FgB = MakeBtn("302", title: "FgDepthMinus5B");
+        HtmlButtonContext btnL5FgTop = MakeBtn("303", title: "FgDepthMinus10");
+        HtmlButtonContext btnL5NegY = MakeBtn("105", title: "NegYEscaped");
+        HtmlButtonContext btnL6Normal = MakeBtn("106", title: "L6Normal");
+        HtmlButtonContext btnIslandTieA = MakeBtn("401", title: "IslandTieA");
+        HtmlButtonContext btnIslandTieB = MakeBtn("402", title: "IslandTieB");
+        HtmlButtonContext btnIslandFront = MakeBtn("403", title: "IslandFront");
+
+        var absDivStyle = new DivBoxStyle(
+            DisplayMode: DivDisplayMode.Absolute,
+            Depth: 0,
+            XPos: 20f,
+            YPos: 150f, // top = 200 - 150 - 30 = 20 (above VisibleLineTops[0]!)
+            Width: 70f,
+            Height: 30f,
+            BackgroundColorRgba: 0x333333FFu,
+            Margin: new BoxEdges(2f, 2f, 2f, 2f),
+            Border: new BoxEdges(1f, 1f, 1f, 1f),
+            Padding: new BoxEdges(2f, 2f, 2f, 2f),
+            Radius: default,
+            BorderColors: null,
+            Children: [MakeLine(1001, 20, MakeRect(0f, 0f, 60f, 18f, btnL3AbsDiv))]);
+
+        var relDivStyle = new DivBoxStyle(
+            DisplayMode: DivDisplayMode.Relative,
+            Depth: 0,
+            XPos: 0f,
+            YPos: -10f, // escapes upward into Line 3 and downward into Line 5
+            Width: 60f,
+            Height: 50f,
+            BackgroundColorRgba: 0x444444FFu,
+            Margin: default,
+            Border: default,
+            Padding: default,
+            Radius: default,
+            BorderColors: null,
+            Children: [MakeLine(1002, 20, MakeRect(0f, 0f, 55f, 45f, btnL4RelDiv))]);
+
+        ConsoleRenderPart srcmImgPart = new(
+            Kind: ConsolePartKind.Image,
+            X: 170f,
+            YOffset: 0f,
+            Width: 40f,
+            Height: 20f,
+            Depth: 0,
+            ImageSrc: "SRCM_TEST",
+            ImageSrcMap: "SRCM_TEST");
+
+        ConsoleLine[] visibleLines =
+        [
+            MakeLine(1, 20,
+                MakeRect(10f, 0f, 50f, 18f, btnL0Normal),
+                MakeRect(70f, 0f, 40f, 55f, btnL0Tall)), // tall part escaping into lines 1 & 2
+            MakeLine(2, 20,
+                MakeRect(75f, 0f, 45f, 20f, btnL1BgA, depth: 5)),
+            MakeLine(3, 20,
+                MakeRect(80f, -5f, 45f, 25f, btnL2BgB, depth: 5),   // depth tie with btnL1BgA (later line wins)
+                MakeRect(85f, 0f, 50f, 20f, btnL2BgDeep, depth: 10), // deeper background
+                MakeRect(10f, 2f, 40f, 16f, btnL2Flow)),
+            MakeLine(4, 20,
+                MakeRect(70f, 0f, 40f, 20f, btnL3StaleTip), // stale button contributing tooltip only
+                new ConsoleRenderPart(ConsolePartKind.Div, 0f, 0f, 70f, 30f, Depth: 0, Div: absDivStyle)),
+            MakeLine(5, 20,
+                new ConsoleRenderPart(ConsolePartKind.Div, 110f, 0f, 60f, 50f, Depth: 0, Div: relDivStyle),
+                MakeRect(130f, 0f, 40f, 20f, btnL4FgA, depth: -5),
+                srcmImgPart),
+            MakeLine(6, 20,
+                MakeRect(135f, -15f, 40f, 25f, btnL5FgB, depth: -5),  // depth tie with btnL4FgA (later line wins)
+                MakeRect(145f, -10f, 30f, 20f, btnL5FgTop, depth: -10), // most negative depth wins
+                MakeRect(15f, -45f, 45f, 30f, btnL5NegY)), // negative YOffset escaping upward into lines 3 & 4
+            MakeLine(7, 20,
+                MakeRect(10f, 0f, 80f, 18f, btnL6Normal)),
+        ];
+
+        // Unsorted IslandLayers including a Depth tie (Depth = 0 appears twice, Depth = -2 should win)
+        HtmlIslandLayer[] islands =
+        [
+            new HtmlIslandLayer(Depth: 0, Lines: [MakeLine(2001, 20, MakeRect(180f, 5f, 40f, 20f, btnIslandTieA))]),
+            new HtmlIslandLayer(Depth: -2, Lines: [MakeLine(2002, 20, MakeRect(195f, 10f, 30f, 20f, btnIslandFront))]),
+            new HtmlIslandLayer(Depth: 0, Lines: [MakeLine(2003, 20, MakeRect(180f, 5f, 40f, 20f, btnIslandTieB))]),
+        ];
+
+        CbgLayer[] cbgLayers =
+        [
+            new CbgLayer(Depth: 10, X: 10, Y: 110, GraphicsId: 10, IsButton: true, ButtonValue: 0x112233, Tooltip: "CbgTip1"),
+            new CbgLayer(Depth: 5, X: 120, Y: 20, GraphicsId: 10, IsButton: true, ButtonValue: 0x445566, Tooltip: "CbgTip2"),
+        ];
+
+        var scene = new ConsoleScene(
+            Viewport: new LogicalViewport(vpW, vpH, FontSize: 16, LineHeight: 20),
+            BackgroundColorRgba: 0x000000FFu,
+            BackgroundImages: [],
+            CbgLayers: cbgLayers,
+            CbgButtonMapGraphicsId: 10,
+            VisibleLines: visibleLines,
+            IslandLayers: islands,
+            Tooltip: new TooltipState(),
+            ActiveButtonGeneration: activeGen);
+
+        ConsoleHitTestIndex index = ConsoleHitTester.CreateIndex(scene);
+
+        // Verify out-of-viewport points match
+        Assert.Equal(
+            ConsoleHitTester.HitTestLogicalPoint(scene, -1f, 50f, gm, sprites),
+            ConsoleHitTester.HitTestLogicalPoint(index, -1f, 50f, gm, sprites));
+        Assert.Equal(
+            ConsoleHitTester.HitTestLogicalPoint(scene, vpW, 50f, gm, sprites),
+            ConsoleHitTester.HitTestLogicalPoint(index, vpW, 50f, gm, sprites));
+
+        // Exhaustive grid check across the entire viewport (including Y < VisibleLineTops[0], exact line boundaries,
+        // overlapping escaped parts, depth ties, islands, CBGSETBMAPG, and <img srcm>).
+        int activeButtonHits = 0;
+        int srcMapHits = 0;
+        int cbgHits = 0;
+        for (int y = 0; y < vpH; y += 3)
+        {
+            for (int x = 0; x < vpW; x += 3)
+            {
+                ConsoleHitTestResult expected = ConsoleHitTester.HitTestLogicalPoint(scene, x, y, gm, sprites);
+                ConsoleHitTestResult actual = ConsoleHitTester.HitTestLogicalPoint(index, x, y, gm, sprites);
+                Assert.Equal(expected, actual);
+
+                if (actual.HasActiveButton) activeButtonHits++;
+                if (actual.HasSrcMapHit) srcMapHits++;
+                if (actual.HasCbgButtonMapHit) cbgHits++;
+            }
+        }
+
+        // Sanity-check that the grid actually exercised all hit categories
+        Assert.True(activeButtonHits > 50);
+        Assert.True(srcMapHits > 0);
+        Assert.True(cbgHits > 50);
+    }
 }

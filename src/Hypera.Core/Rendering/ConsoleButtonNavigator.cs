@@ -124,19 +124,31 @@ public static class ConsoleButtonNavigator
         }
 
         var viewportRect = new LogicalRect(0f, 0f, vpWidth, vpHeight);
+        ConsoleHitTestIndex? hitTestIndex = filterOccluded
+            ? ConsoleHitTester.CreateIndex(scene)
+            : null;
         var htmlGroups = new List<(HtmlButtonContext Button, List<LogicalRect> ClippedParts)>();
         var htmlGroupIndices = new Dictionary<HtmlButtonContext, int>(ReferenceEqualityComparer.Instance);
 
         // 1. HTML_PRINT_ISLAND layers (ordered by Depth ascending)
         if (scene.IslandLayers.Count > 0)
         {
-            var sortedIslands = new List<HtmlIslandLayer>(scene.IslandLayers);
-            sortedIslands.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
+            IReadOnlyList<HtmlIslandLayer> sortedIslands;
+            if (hitTestIndex is not null)
+            {
+                sortedIslands = hitTestIndex.SortedIslands;
+            }
+            else
+            {
+                var islandList = new List<HtmlIslandLayer>(scene.IslandLayers);
+                islandList.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
+                sortedIslands = islandList;
+            }
 
-            foreach (HtmlIslandLayer island in sortedIslands)
+            for (int i = 0; i < sortedIslands.Count; i++)
             {
                 CollectLineList(
-                    island.Lines,
+                    sortedIslands[i].Lines,
                     startTopY: 0f,
                     originOffsetX: 0f,
                     clipRect: viewportRect,
@@ -149,7 +161,9 @@ public static class ConsoleButtonNavigator
         // 2. Visible console lines (bottom-anchored)
         if (scene.VisibleLines.Count > 0)
         {
-            float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
+            float[] lineTops = hitTestIndex is not null
+                ? hitTestIndex.VisibleLineTops
+                : ConsoleHitTester.ComputeVisibleLineTops(scene);
             for (int i = 0; i < scene.VisibleLines.Count; i++)
             {
                 CollectLineParts(
@@ -172,8 +186,8 @@ public static class ConsoleButtonNavigator
             parts.Sort(static (a, b) => (b.Width * b.Height).CompareTo(a.Width * a.Height));
 
             LogicalRect unionBounds = ComputeUnion(parts);
-            LogicalPoint? activationPoint = filterOccluded
-                ? FindHtmlActivationPoint(scene, button, parts, graphics, sprites)
+            LogicalPoint? activationPoint = hitTestIndex is not null
+                ? FindHtmlActivationPoint(hitTestIndex, button, parts, graphics, sprites)
                 : GetRectCenter(parts[0]);
 
             if (activationPoint.HasValue)
@@ -189,7 +203,7 @@ public static class ConsoleButtonNavigator
         }
 
         // 3. CBG button layers (deduplicated by ButtonValue; reverse iteration / smallest Depth wins)
-        CollectCbgTargets(scene, viewportRect, graphics, sprites, filterOccluded, targets);
+        CollectCbgTargets(scene, viewportRect, graphics, sprites, hitTestIndex, targets);
 
         targets.Sort(CompareTargetsDeterministic);
         return targets;
@@ -221,6 +235,9 @@ public static class ConsoleButtonNavigator
         }
 
         var viewportRect = new LogicalRect(0f, 0f, vpWidth, vpHeight);
+        ConsoleHitTestIndex? hitTestIndex = filterOccluded
+            ? ConsoleHitTester.CreateIndex(scene)
+            : null;
         var targets = new List<ConsoleFocusableTarget>();
 
         // 1. Fixed HTML_PRINT_ISLAND layers (ordered by Depth ascending)
@@ -228,13 +245,22 @@ public static class ConsoleButtonNavigator
         {
             var islandGroups = new List<(HtmlButtonContext Button, List<LogicalRect> ClippedParts)>();
             var islandGroupIndices = new Dictionary<HtmlButtonContext, int>(ReferenceEqualityComparer.Instance);
-            var sortedIslands = new List<HtmlIslandLayer>(scene.IslandLayers);
-            sortedIslands.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
+            IReadOnlyList<HtmlIslandLayer> sortedIslands;
+            if (hitTestIndex is not null)
+            {
+                sortedIslands = hitTestIndex.SortedIslands;
+            }
+            else
+            {
+                var islandList = new List<HtmlIslandLayer>(scene.IslandLayers);
+                islandList.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
+                sortedIslands = islandList;
+            }
 
-            foreach (HtmlIslandLayer island in sortedIslands)
+            for (int i = 0; i < sortedIslands.Count; i++)
             {
                 CollectLineList(
-                    island.Lines,
+                    sortedIslands[i].Lines,
                     startTopY: 0f,
                     originOffsetX: 0f,
                     clipRect: viewportRect,
@@ -249,8 +275,8 @@ public static class ConsoleButtonNavigator
                 parts.Sort(static (a, b) => (b.Width * b.Height).CompareTo(a.Width * a.Height));
 
                 LogicalRect unionBounds = ComputeUnion(parts);
-                LogicalPoint? activationPoint = filterOccluded
-                    ? FindHtmlActivationPoint(scene, button, parts, graphics, sprites)
+                LogicalPoint? activationPoint = hitTestIndex is not null
+                    ? FindHtmlActivationPoint(hitTestIndex, button, parts, graphics, sprites)
                     : GetRectCenter(parts[0]);
 
                 if (activationPoint.HasValue)
@@ -269,10 +295,10 @@ public static class ConsoleButtonNavigator
         }
 
         // 2. All console lines in buffer (physical lines + optional pending line)
-        CollectBufferConsoleTargets(buffer, scene, viewportRect, vpHeight, graphics, sprites, filterOccluded, targets);
+        CollectBufferConsoleTargets(buffer, scene, viewportRect, vpHeight, graphics, sprites, hitTestIndex, targets);
 
         // 3. Fixed CBG button layers (deduplicated by ButtonValue; reverse iteration / smallest Depth wins)
-        CollectCbgTargets(scene, viewportRect, graphics, sprites, filterOccluded, targets);
+        CollectCbgTargets(scene, viewportRect, graphics, sprites, hitTestIndex, targets);
 
         targets.Sort(CompareTargetsDeterministic);
         return targets;
@@ -839,7 +865,7 @@ public static class ConsoleButtonNavigator
         LogicalRect viewportRect,
         GraphicsManager? graphics,
         SpriteRegistry? sprites,
-        bool filterOccluded,
+        ConsoleHitTestIndex? hitTestIndex,
         List<ConsoleFocusableTarget> targets)
     {
         if (scene.CbgLayers.Count == 0)
@@ -883,8 +909,8 @@ public static class ConsoleButtonNavigator
                 continue;
             }
 
-            LogicalPoint? activationPoint = filterOccluded
-                ? FindCbgActivationPoint(scene, cbg, clipped, graphics, sprites)
+            LogicalPoint? activationPoint = hitTestIndex is not null
+                ? FindCbgActivationPoint(hitTestIndex, cbg, clipped, graphics, sprites)
                 : GetRectCenter(clipped);
 
             if (activationPoint.HasValue)
@@ -907,7 +933,7 @@ public static class ConsoleButtonNavigator
         float vpHeight,
         GraphicsManager? graphics,
         SpriteRegistry? sprites,
-        bool filterOccluded,
+        ConsoleHitTestIndex? hitTestIndex,
         List<ConsoleFocusableTarget> targets)
     {
         IReadOnlyList<ConsoleLine> physicalLines = buffer.PhysicalLines;
@@ -978,8 +1004,8 @@ public static class ConsoleButtonNavigator
                 clippedParts.Sort(static (a, b) => (b.Width * b.Height).CompareTo(a.Width * a.Height));
                 LogicalRect clippedUnion = ComputeUnion(clippedParts);
 
-                LogicalPoint? activationPoint = filterOccluded
-                    ? FindHtmlActivationPoint(scene, group.Button, clippedParts, graphics, sprites)
+                LogicalPoint? activationPoint = hitTestIndex is not null
+                    ? FindHtmlActivationPoint(hitTestIndex, group.Button, clippedParts, graphics, sprites)
                     : GetRectCenter(clippedParts[0]);
 
                 if (!activationPoint.HasValue)
@@ -1462,7 +1488,7 @@ public static class ConsoleButtonNavigator
     }
 
     private static LogicalPoint? FindHtmlActivationPoint(
-        ConsoleScene scene,
+        ConsoleHitTestIndex hitTestIndex,
         HtmlButtonContext button,
         List<LogicalRect> partsOrderedByAreaDesc,
         GraphicsManager? graphics,
@@ -1472,7 +1498,7 @@ public static class ConsoleButtonNavigator
         for (int i = 0; i < partsOrderedByAreaDesc.Count; i++)
         {
             LogicalPoint center = GetRectCenter(partsOrderedByAreaDesc[i]);
-            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, center.X, center.Y, graphics, sprites);
+            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(hitTestIndex, center.X, center.Y, graphics, sprites);
             if (ReferenceEquals(hit.ActiveButton, button))
             {
                 return center;
@@ -1488,10 +1514,10 @@ public static class ConsoleButtonNavigator
             float y25 = r.Y + (r.Height * 0.25f);
             float y75 = r.Y + (r.Height * 0.75f);
 
-            if (TryProbeHtmlPoint(scene, button, x25, y25, graphics, sprites, out LogicalPoint pt) ||
-                TryProbeHtmlPoint(scene, button, x75, y25, graphics, sprites, out pt) ||
-                TryProbeHtmlPoint(scene, button, x25, y75, graphics, sprites, out pt) ||
-                TryProbeHtmlPoint(scene, button, x75, y75, graphics, sprites, out pt))
+            if (TryProbeHtmlPoint(hitTestIndex, button, x25, y25, graphics, sprites, out LogicalPoint pt) ||
+                TryProbeHtmlPoint(hitTestIndex, button, x75, y25, graphics, sprites, out pt) ||
+                TryProbeHtmlPoint(hitTestIndex, button, x25, y75, graphics, sprites, out pt) ||
+                TryProbeHtmlPoint(hitTestIndex, button, x75, y75, graphics, sprites, out pt))
             {
                 return pt;
             }
@@ -1501,7 +1527,7 @@ public static class ConsoleButtonNavigator
     }
 
     private static bool TryProbeHtmlPoint(
-        ConsoleScene scene,
+        ConsoleHitTestIndex hitTestIndex,
         HtmlButtonContext button,
         float px,
         float py,
@@ -1509,7 +1535,7 @@ public static class ConsoleButtonNavigator
         SpriteRegistry? sprites,
         out LogicalPoint point)
     {
-        ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, px, py, graphics, sprites);
+        ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(hitTestIndex, px, py, graphics, sprites);
         if (ReferenceEquals(hit.ActiveButton, button))
         {
             point = new LogicalPoint(px, py);
@@ -1521,16 +1547,16 @@ public static class ConsoleButtonNavigator
     }
 
     private static LogicalPoint? FindCbgActivationPoint(
-        ConsoleScene scene,
+        ConsoleHitTestIndex hitTestIndex,
         CbgLayer cbg,
         LogicalRect clipped,
         GraphicsManager? graphics,
         SpriteRegistry? sprites)
     {
-        bool hasBmap = scene.CbgButtonMapGraphicsId.HasValue;
+        bool hasBmap = hitTestIndex.Scene.CbgButtonMapGraphicsId.HasValue;
 
         LogicalPoint center = GetRectCenter(clipped);
-        if (IsCbgPointValid(scene, cbg, hasBmap, center.X, center.Y, graphics, sprites))
+        if (IsCbgPointValid(hitTestIndex, cbg, hasBmap, center.X, center.Y, graphics, sprites))
         {
             return center;
         }
@@ -1546,7 +1572,7 @@ public static class ConsoleButtonNavigator
                 }
 
                 float px = clipped.X + (clipped.Width * ((ix + 0.5f) / 5f));
-                if (IsCbgPointValid(scene, cbg, hasBmap, px, py, graphics, sprites))
+                if (IsCbgPointValid(hitTestIndex, cbg, hasBmap, px, py, graphics, sprites))
                 {
                     return new LogicalPoint(px, py);
                 }
@@ -1557,7 +1583,7 @@ public static class ConsoleButtonNavigator
     }
 
     private static bool IsCbgPointValid(
-        ConsoleScene scene,
+        ConsoleHitTestIndex hitTestIndex,
         CbgLayer cbg,
         bool hasBmap,
         float px,
@@ -1565,7 +1591,7 @@ public static class ConsoleButtonNavigator
         GraphicsManager? graphics,
         SpriteRegistry? sprites)
     {
-        ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, px, py, graphics, sprites);
+        ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(hitTestIndex, px, py, graphics, sprites);
         return hasBmap
             ? hit.ActiveCbgButton?.ButtonValue == cbg.ButtonValue && hit.ActiveButton is null
             : hit.ActiveButton is null;
