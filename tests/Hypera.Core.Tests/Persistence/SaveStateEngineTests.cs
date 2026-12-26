@@ -5,9 +5,12 @@ using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Tests.Compiler;
+using Hypera.Tests.Plugins;
+using Hypera.VirtualFs;
 using Xunit;
 
 namespace Hypera.Tests.Persistence;
@@ -933,5 +936,298 @@ RETURN
 
         Assert.True(result.Succeeded, result.ErrorMessage);
         Assert.Contains(reader.TraceLog, d => d.Category == "Audio");
+    }
+
+    private static EmueraEngine CompileAndCreateEngineWithGameBase(
+        string erbSource,
+        GameBaseData gameBase,
+        InMemoryWritableStorage? storage = null,
+        string? erHeader = null)
+    {
+        var vfs = new CompilerMemoryVfs().AddFile("ERB/MAIN.ERB", erbSource);
+        if (erHeader is not null)
+        {
+            vfs.AddFile("ERB/HEADER.ERH", erHeader);
+        }
+
+        var compiler = new ErbProjectCompiler(CompilerOptions.Default);
+        CompilationResult compiled = compiler.CompileProject(vfs, throwOnError: true);
+        var engine = new EmueraEngine(compiled.Module, vfs, RuntimeOptions.Default);
+        GameData gameData = CreateMinimalGameData(gameBase.Code, gameBase.Title, gameBase.Version);
+        gameData = new GameData
+        {
+            GameBase = gameBase,
+            ReplaceConfig = gameData.ReplaceConfig,
+            RenameDictionary = gameData.RenameDictionary,
+            VariableSizes = gameData.VariableSizes,
+            NameTables = gameData.NameTables,
+            ItemPrices = gameData.ItemPrices,
+            Characters = gameData.Characters,
+            SpCharacters = gameData.SpCharacters,
+            ErdDefinitions = gameData.ErdDefinitions,
+            VarExtDefinitions = gameData.VarExtDefinitions,
+            Resources = gameData.Resources,
+        };
+        engine.ApplyGameData(gameData);
+        if (storage is not null)
+        {
+            engine.ConfigureWritableStorage(storage);
+        }
+
+        return engine;
+    }
+
+    [Theory]
+    [InlineData("wrong_type", 7153L, 900L, EraSaveFileType.Global, 4L)]
+    [InlineData("wrong_code", 9999L, 900L, EraSaveFileType.Normal, 2L)]
+    [InlineData("below_allow", 7153L, 599L, EraSaveFileType.Normal, 3L)]
+    [InlineData("future_version", 7153L, 901L, EraSaveFileType.Normal, 3L)]
+    public void LoadFromSlot_RejectsInvalidSaveHeader_AndLeavesLiveStateUntouched(
+        string scenario,
+        long headerCode,
+        long headerVersion,
+        EraSaveFileType headerType,
+        long expectedCheckCode)
+    {
+        _ = scenario;
+        var storage = new InMemoryWritableStorage();
+        var gameBase = new GameBaseData { Code = 7153L, Title = "HeaderTest", Version = 900L, AllowVersion = 600L };
+        using EmueraEngine engine = CompileAndCreateEngineWithGameBase("@MAIN\nRETURN\n", gameBase, storage);
+        engine.FastVariables!.SetInt("FLAG", 777L, 1);
+
+        var snap = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(headerCode, headerVersion, "BadSlot", headerType),
+        };
+        snap.Variables["FLAG"] = EraSaveValue.FromIntArray([0L, 123L]);
+        string relPath = storage.GetSaveSlotVirtualPath(0, engine.Options.UseSaveFolder);
+        storage.WriteAllBytes(relPath, EraSaveSerializer.Save(snap, EraSaveFormat.Binary));
+
+        Assert.Equal(expectedCheckCode, engine.CheckSaveSlot(0, out _));
+        Assert.False(engine.LoadFromSlot(0));
+        Assert.Equal(777L, engine.FastVariables.GetInt("FLAG", 1));
+    }
+
+    [Theory]
+    [InlineData(7153L, 900L, 600L, 7153L, 600L)]   // Lower bound inclusive (AllowVersion)
+    [InlineData(7153L, 900L, 600L, 7153L, 900L)]   // Exact Version match
+    [InlineData(0L, 900L, 600L, 9999L, 800L)]      // GameBase.Code == 0 skips code check
+    [InlineData(7153L, 0L, -1L, 7153L, 9999L)]     // GameBase.Version == 0 skips version check
+    public void LoadFromSlot_AcceptsValidSaveHeader(
+        long gameCode,
+        long gameVersion,
+        long allowVersion,
+        long headerCode,
+        long headerVersion)
+    {
+        var storage = new InMemoryWritableStorage();
+        var gameBase = new GameBaseData { Code = gameCode, Title = "HeaderTest", Version = gameVersion, AllowVersion = allowVersion };
+        using EmueraEngine engine = CompileAndCreateEngineWithGameBase("@MAIN\nRETURN\n", gameBase, storage);
+        engine.FastVariables!.SetInt("FLAG", 777L, 1);
+
+        var snap = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(headerCode, headerVersion, "ValidSlot", EraSaveFileType.Normal),
+        };
+        snap.Variables["FLAG"] = EraSaveValue.FromIntArray([0L, 123L]);
+        string relPath = storage.GetSaveSlotVirtualPath(0, engine.Options.UseSaveFolder);
+        storage.WriteAllBytes(relPath, EraSaveSerializer.Save(snap, EraSaveFormat.Binary));
+
+        Assert.Equal(0L, engine.CheckSaveSlot(0, out string summary));
+        Assert.Equal("ValidSlot", summary);
+        Assert.True(engine.LoadFromSlot(0));
+        Assert.Equal(123L, engine.FastVariables.GetInt("FLAG", 1));
+    }
+
+    [Theory]
+    [InlineData(true, 7153L, 900L, EraSaveFileType.Normal, 4L)]
+    [InlineData(true, 9999L, 900L, EraSaveFileType.Global, 2L)]
+    [InlineData(true, 7153L, 599L, EraSaveFileType.Global, 3L)]
+    [InlineData(true, 7153L, 901L, EraSaveFileType.Global, 3L)]
+    [InlineData(false, 9999L, 900L, EraSaveFileType.Global, 2L)]
+    [InlineData(false, 7153L, 599L, EraSaveFileType.Global, 3L)]
+    [InlineData(false, 7153L, 901L, EraSaveFileType.Global, 3L)]
+    public void LoadGlobal_RejectsInvalidSaveHeader_ForStorageAndMemoryFallback(
+        bool useStorage,
+        long headerCode,
+        long headerVersion,
+        EraSaveFileType headerType,
+        long expectedCheckCode)
+    {
+        var storage = useStorage ? new InMemoryWritableStorage() : null;
+        var initialGameBase = new GameBaseData { Code = headerCode, Title = "HeaderTest", Version = headerVersion, AllowVersion = -1L };
+        using EmueraEngine engine = CompileAndCreateEngineWithGameBase("@MAIN\nRETURN\n", initialGameBase, storage);
+
+        if (useStorage)
+        {
+            var snap = new EraSaveSnapshot
+            {
+                Header = new EraSaveHeader(headerCode, headerVersion, string.Empty, headerType),
+            };
+            snap.Variables["GLOBAL"] = EraSaveValue.FromIntArray([123L]);
+            string rel = storage!.GetGlobalSaveVirtualPath(engine.Options.UseSaveFolder);
+            storage.WriteAllBytes(rel, EraSaveSerializer.Save(snap, EraSaveFormat.Binary));
+        }
+        else
+        {
+            // Save into _memoryGlobalSnapshot under headerCode/headerVersion, then switch GameBase to target version/code.
+            engine.FastVariables!.SetInt("GLOBAL", 123L, 0);
+            engine.SaveGlobal();
+        }
+
+        // Switch engine GameBase to target (Code=7153, Version=900, AllowVersion=600)
+        engine.ApplyGameData(CreateMinimalGameData(7153L, "HeaderTest", 900L));
+        engine.ApplyGameData(new GameData
+        {
+            GameBase = new GameBaseData { Code = 7153L, Title = "HeaderTest", Version = 900L, AllowVersion = 600L },
+            ReplaceConfig = ReplaceConfiguration.Default,
+            RenameDictionary = new Dictionary<string, string>(),
+            VariableSizes = new Dictionary<string, int[]>(),
+            NameTables = new Dictionary<string, CsvNameTable>(),
+            ItemPrices = [],
+            Characters = new Dictionary<int, CharacterTemplate>(),
+            SpCharacters = new Dictionary<int, CharacterTemplate>(),
+            ErdDefinitions = [],
+            VarExtDefinitions = [],
+            Resources = ResourceCatalog.Empty,
+        });
+        engine.FastVariables!.SetInt("GLOBAL", 555L, 0);
+
+        Assert.Equal(expectedCheckCode, engine.CheckGlobalData(out _));
+        Assert.False(engine.LoadGlobal());
+        Assert.Equal(555L, engine.FastVariables.GetInt("GLOBAL", 0));
+    }
+
+    [Theory]
+    [InlineData(7153L, 900L, EraSaveFileType.Normal, 4L)]
+    [InlineData(9999L, 900L, EraSaveFileType.Var, 2L)]
+    [InlineData(7153L, 599L, EraSaveFileType.Var, 3L)]
+    [InlineData(7153L, 901L, EraSaveFileType.Var, 3L)]
+    public void LoadVarData_RejectsInvalidSaveHeader_AndLeavesLiveStateUntouched(
+        long headerCode,
+        long headerVersion,
+        EraSaveFileType headerType,
+        long expectedCheckCode)
+    {
+        var storage = new InMemoryWritableStorage();
+        var gameBase = new GameBaseData { Code = 7153L, Title = "HeaderTest", Version = 900L, AllowVersion = 600L };
+        using EmueraEngine engine = CompileAndCreateEngineWithGameBase("@MAIN\nRETURN\n", gameBase, storage, erHeader: "#DIM MYVAR\n");
+        Assert.True(engine.FastVariables!.TryResolveSlot("MYVAR", out int myVarSlot));
+        engine.FastVariables.SetInt0D(myVarSlot, 444L);
+
+        var snap = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(headerCode, headerVersion, "VarDesc", headerType),
+        };
+        snap.Variables["MYVAR"] = EraSaveValue.FromInt(999L);
+        string rel = storage.GetDatVirtualPath("testvar", isCharaVar: false);
+        storage.WriteAllBytes(rel, EraSaveSerializer.Save(snap, EraSaveFormat.Binary));
+
+        Assert.Equal(expectedCheckCode, engine.CheckDatFile("testvar", isCharaVar: false, out _));
+        Assert.False(engine.LoadVarData("testvar"));
+        Assert.Equal(444L, engine.FastVariables.GetInt0D(myVarSlot));
+    }
+
+    [Theory]
+    [InlineData(7153L, 900L, EraSaveFileType.Var, 4L)]
+    [InlineData(9999L, 900L, EraSaveFileType.CharVar, 2L)]
+    [InlineData(7153L, 599L, EraSaveFileType.CharVar, 3L)]
+    [InlineData(7153L, 901L, EraSaveFileType.CharVar, 3L)]
+    public void LoadCharaData_RejectsInvalidSaveHeader_AndLeavesLiveStateUntouched(
+        long headerCode,
+        long headerVersion,
+        EraSaveFileType headerType,
+        long expectedCheckCode)
+    {
+        var storage = new InMemoryWritableStorage();
+        var gameBase = new GameBaseData { Code = 7153L, Title = "HeaderTest", Version = 900L, AllowVersion = 600L };
+        using EmueraEngine engine = CompileAndCreateEngineWithGameBase("@MAIN\nRETURN\n", gameBase, storage);
+
+        var snap = new EraSaveSnapshot
+        {
+            Header = new EraSaveHeader(headerCode, headerVersion, "CharaDesc", headerType),
+        };
+        snap.Characters.Add(new EraCharacterSaveData { No = 42, Name = "Alice" });
+        string rel = storage.GetDatVirtualPath("testchara", isCharaVar: true);
+        storage.WriteAllBytes(rel, EraSaveSerializer.Save(snap, EraSaveFormat.Binary));
+
+        Assert.Equal(expectedCheckCode, engine.CheckDatFile("testchara", isCharaVar: true, out _));
+        Assert.False(engine.LoadCharaData("testchara"));
+        Assert.Equal(0, engine.FastCharacters!.Count);
+    }
+
+    [Fact]
+    public void LoadGlobal_ResetsModifiedGlobalsOmittedAsZero_AndPreservesStaticVarExtAndNonSavedPluginGlobals()
+    {
+        using var kit = new LinkerTestKit();
+        PluginPackage plugin = kit.Plugin(
+            "plug.global",
+            "@TOUCH\nSAVED_PG = 11\nTRANSIENT_PG = 22\n",
+            ["TOUCH()=TOUCH"],
+            "#DIM GLOBAL SAVEDATA SAVED_PG\n#DIM GLOBAL TRANSIENT_PG\n");
+
+        const string Header =
+            "#HPR_INSTR TOUCH()\n" +
+            "#DIM GLOBAL G_INT\n" +
+            "#DIMS GLOBAL G_STR\n" +
+            "#DIM GLOBAL G_INIT = 5\n";
+        const string Script =
+            "@MAIN\n" +
+            "SAVEGLOBAL\n" +
+            "GLOBAL:0 = 77\n" +
+            "G_INT = 88\n" +
+            "G_STR '= \"dirty\"\n" +
+            "G_INIT = 99\n" +
+            "TOUCH\n" +
+            "RETURN\n";
+
+        var storage = new InMemoryWritableStorage();
+        using HyperaGameHost host = LinkerTestKit.Game(Script, Header, [plugin]);
+        host.Engine.ConfigureWritableStorage(storage);
+        VariableStore vars = host.Engine.FastVariables!;
+        vars.Maps.RegisterVarExt("G_MAP", isSavedata: false, isGlobal: true);
+        vars.Maps.RegisterVarExt("ST_MAP", isSavedata: false, isGlobal: false, isStatic: true);
+        vars.Xmls.RegisterVarExt("G_XML", isSavedata: false, isGlobal: true);
+        vars.Xmls.RegisterVarExt("ST_XML", isSavedata: false, isGlobal: false, isStatic: true);
+        vars.DataTables.RegisterVarExt("G_DT", isSavedata: false, isGlobal: true);
+        vars.DataTables.RegisterVarExt("ST_DT", isSavedata: false, isGlobal: false, isStatic: true);
+
+        // Run @MAIN: SAVEGLOBAL while all globals & global VarExt are zero/empty, then mutate everything.
+        LinkerTestKit.Run(host);
+
+        // Mutate global and static VarExt containers after SAVEGLOBAL.
+        vars.Maps.Create("G_MAP");
+        vars.Maps.Set("G_MAP", "k", "dirty_global");
+        vars.Maps.Create("ST_MAP");
+        vars.Maps.Set("ST_MAP", "k", "keep_static");
+        vars.Xmls.CreateDocument("G_XML", "<g/>");
+        vars.Xmls.CreateDocument("ST_XML", "<s/>");
+        vars.DataTables.Create("G_DT");
+        vars.DataTables.Create("ST_DT");
+
+        // LOADGLOBAL must clear modified saved globals & global VarExt, preserve non-saved plugin global & static VarExt, and keep UnlinkedGlobalsDropped == false.
+        Assert.True(host.Engine.LoadGlobal());
+        Assert.False(vars.UnlinkedGlobalsDropped);
+
+        Assert.Equal(0L, vars.GetInt("GLOBAL", 0));
+        Assert.True(vars.TryResolveSlot("G_INT", out int gIntSlot));
+        Assert.True(vars.TryResolveSlot("G_STR", out int gStrSlot));
+        Assert.True(vars.TryResolveSlot("G_INIT", out int gInitSlot));
+        Assert.True(vars.TryResolveSlot("plug.global!SAVED_PG", out int savedPgSlot));
+        Assert.True(vars.TryResolveSlot("plug.global!TRANSIENT_PG", out int transientPgSlot));
+
+        Assert.Equal(0L, vars.GetInt0D(gIntSlot));
+        Assert.Equal(string.Empty, vars.GetStr0D(gStrSlot));
+        Assert.Equal(5L, vars.GetInt0D(gInitSlot));
+        Assert.Equal(0L, vars.GetInt0D(savedPgSlot));
+        Assert.Equal(22L, vars.GetInt0D(transientPgSlot));
+
+        Assert.Equal(0L, vars.Maps.Exists("G_MAP"));
+        Assert.Equal(1L, vars.Maps.Exists("ST_MAP"));
+        Assert.Equal("keep_static", vars.Maps.Get("ST_MAP", "k"));
+        Assert.Equal(0L, vars.Xmls.Exists("G_XML"));
+        Assert.Equal(1L, vars.Xmls.Exists("ST_XML"));
+        Assert.Equal(0L, vars.DataTables.Exists("G_DT"));
+        Assert.Equal(1L, vars.DataTables.Exists("ST_DT"));
     }
 }

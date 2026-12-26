@@ -809,6 +809,26 @@ public sealed class DataTableStore
         }
     }
 
+    public void ResetGlobal()
+    {
+        var toRemove = new List<string>();
+        foreach (string key in _tables.Keys)
+        {
+            if (_globalKeys.Contains(key))
+            {
+                toRemove.Add(key);
+            }
+        }
+
+        foreach (string key in toRemove)
+        {
+            if (_tables.Remove(key, out DataTable? dt))
+            {
+                dt.Dispose();
+            }
+        }
+    }
+
     public void ResetGlobalAndStatic()
     {
         var toRemove = new List<string>();

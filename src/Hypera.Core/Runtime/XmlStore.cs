@@ -441,6 +441,23 @@ public sealed class XmlStore
         }
     }
 
+    public void ResetGlobal()
+    {
+        var toRemove = new List<string>();
+        foreach (string key in _documents.Keys)
+        {
+            if (_globalKeys.Contains(key))
+            {
+                toRemove.Add(key);
+            }
+        }
+
+        foreach (string key in toRemove)
+        {
+            _documents.Remove(key);
+        }
+    }
+
     public void ResetGlobalAndStatic()
     {
         var toRemove = new List<string>();
