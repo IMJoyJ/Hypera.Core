@@ -70,6 +70,11 @@ public static partial class EraSaveSerializer
         }
         else if (fourthLine is not null && long.TryParse(fourthLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long charaCount))
         {
+            if (charaCount < 0)
+            {
+                throw new InvalidDataException($"Invalid character count: {charaCount}.");
+            }
+
             for (long i = 0; i < charaCount; i++)
             {
                 sr.Arrays.BeginCharacter();
@@ -222,6 +227,30 @@ public static partial class EraSaveSerializer
                     w.WriteLine(Finisher);
                     break;
                 }
+                case EraSaveDataType.IntArray3D:
+                {
+                    long[,,] arr = val.AsIntArray3D();
+                    int d0 = arr.GetLength(0);
+                    int d1 = arr.GetLength(1);
+                    int d2 = arr.GetLength(2);
+                    w.WriteLine($"IA3:{key}:{d0},{d1},{d2}");
+                    for (int i = 0; i < d0; i++)
+                    {
+                        for (int j = 0; j < d1; j++)
+                        {
+                            for (int k = 0; k < d2; k++)
+                            {
+                                if (arr[i, j, k] != 0)
+                                {
+                                    w.WriteLine($"{i},{j},{k}:{arr[i, j, k].ToString(CultureInfo.InvariantCulture)}");
+                                }
+                            }
+                        }
+                    }
+
+                    w.WriteLine(Finisher);
+                    break;
+                }
                 case EraSaveDataType.FloatArray3D:
                 {
                     double[,,] arr = val.AsFloatArray3D();
@@ -246,6 +275,50 @@ public static partial class EraSaveSerializer
                     w.WriteLine(Finisher);
                     break;
                 }
+                case EraSaveDataType.StrArray2D:
+                {
+                    string[,] arr = val.AsStrArray2D();
+                    int d0 = arr.GetLength(0);
+                    int d1 = arr.GetLength(1);
+                    w.WriteLine($"SA2:{key}:{d0},{d1}");
+                    for (int i = 0; i < d0; i++)
+                    {
+                        for (int j = 0; j < d1; j++)
+                        {
+                            if (!string.IsNullOrEmpty(arr[i, j]))
+                            {
+                                w.WriteLine($"{i},{j}:{EscapeTextLine(arr[i, j])}");
+                            }
+                        }
+                    }
+
+                    w.WriteLine(Finisher);
+                    break;
+                }
+                case EraSaveDataType.StrArray3D:
+                {
+                    string[,,] arr = val.AsStrArray3D();
+                    int d0 = arr.GetLength(0);
+                    int d1 = arr.GetLength(1);
+                    int d2 = arr.GetLength(2);
+                    w.WriteLine($"SA3:{key}:{d0},{d1},{d2}");
+                    for (int i = 0; i < d0; i++)
+                    {
+                        for (int j = 0; j < d1; j++)
+                        {
+                            for (int k = 0; k < d2; k++)
+                            {
+                                if (!string.IsNullOrEmpty(arr[i, j, k]))
+                                {
+                                    w.WriteLine($"{i},{j},{k}:{EscapeTextLine(arr[i, j, k])}");
+                                }
+                            }
+                        }
+                    }
+
+                    w.WriteLine(Finisher);
+                    break;
+                }
                 case EraSaveDataType.Map:
                 {
                     Dictionary<string, string> map = val.AsMap();
@@ -261,6 +334,15 @@ public static partial class EraSaveSerializer
                 case EraSaveDataType.Xml:
                     w.WriteLine($"XML:{key}:{EscapeTextLine(val.AsXml())}");
                     break;
+                case EraSaveDataType.DataTable:
+                {
+                    (string schemaXml, string dataXml) = SerializeDataTableXml(key, val.AsDataTable());
+                    w.WriteLine($"DT:{key}:");
+                    w.WriteLine(EscapeTextLine(schemaXml));
+                    w.WriteLine(EscapeTextLine(dataXml));
+                    w.WriteLine(Finisher);
+                    break;
+                }
             }
         }
     }
@@ -320,7 +402,7 @@ public static partial class EraSaveSerializer
                     break;
                 case "IA":
                 {
-                    int len = int.Parse(rest, CultureInfo.InvariantCulture);
+                    int len = ParseDim1(rest, kind);
                     ((SaveTextReader)sr).Arrays.Claim(len);
                     long[] arr = new long[len];
                     string? itemLine;
@@ -336,12 +418,17 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromIntArray(arr);
                     break;
                 }
                 case "FA":
                 {
-                    int len = int.Parse(rest, CultureInfo.InvariantCulture);
+                    int len = ParseDim1(rest, kind);
                     ((SaveTextReader)sr).Arrays.Claim(len);
                     double[] arr = new double[len];
                     string? itemLine;
@@ -357,12 +444,17 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromFloatArray(arr);
                     break;
                 }
                 case "SA":
                 {
-                    int len = int.Parse(rest, CultureInfo.InvariantCulture);
+                    int len = ParseDim1(rest, kind);
                     ((SaveTextReader)sr).Arrays.Claim(len);
                     string[] arr = new string[len];
                     Array.Fill(arr, string.Empty);
@@ -378,14 +470,17 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromStrArray(arr);
                     break;
                 }
                 case "IA2":
                 {
-                    string[] dims = rest.Split(',');
-                    int d0 = int.Parse(dims[0], CultureInfo.InvariantCulture);
-                    int d1 = int.Parse(dims[1], CultureInfo.InvariantCulture);
+                    (int d0, int d1) = ParseDim2(rest, kind);
                     ((SaveTextReader)sr).Arrays.Claim(d0, d1);
                     long[,] arr = new long[d0, d1];
                     string? itemLine;
@@ -406,14 +501,17 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromIntArray2D(arr);
                     break;
                 }
                 case "FA2":
                 {
-                    string[] dims = rest.Split(',');
-                    int d0 = int.Parse(dims[0], CultureInfo.InvariantCulture);
-                    int d1 = int.Parse(dims[1], CultureInfo.InvariantCulture);
+                    (int d0, int d1) = ParseDim2(rest, kind);
                     ((SaveTextReader)sr).Arrays.Claim(d0, d1);
                     double[,] arr = new double[d0, d1];
                     string? itemLine;
@@ -434,15 +532,49 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromFloatArray2D(arr);
+                    break;
+                }
+                case "IA3":
+                {
+                    (int d0, int d1, int d2) = ParseDim3(rest, kind);
+                    ((SaveTextReader)sr).Arrays.Claim(d0, d1, d2);
+                    long[,,] arr = new long[d0, d1, d2];
+                    string? itemLine;
+                    while ((itemLine = sr.ReadLine()) is not null && itemLine != Finisher)
+                    {
+                        int sep = itemLine.IndexOf(':');
+                        if (sep > 0)
+                        {
+                            string[] coords = itemLine[..sep].Split(',');
+                            if (coords.Length == 3 &&
+                                int.TryParse(coords[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) &&
+                                int.TryParse(coords[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int j) &&
+                                int.TryParse(coords[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) &&
+                                long.TryParse(itemLine[(sep + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out long v) &&
+                                (uint)i < (uint)d0 && (uint)j < (uint)d1 && (uint)k < (uint)d2)
+                            {
+                                arr[i, j, k] = v;
+                            }
+                        }
+                    }
+
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
+                    target[key] = EraSaveValue.FromIntArray3D(arr);
                     break;
                 }
                 case "FA3":
                 {
-                    string[] dims = rest.Split(',');
-                    int d0 = int.Parse(dims[0], CultureInfo.InvariantCulture);
-                    int d1 = int.Parse(dims[1], CultureInfo.InvariantCulture);
-                    int d2 = int.Parse(dims[2], CultureInfo.InvariantCulture);
+                    (int d0, int d1, int d2) = ParseDim3(rest, kind);
                     ((SaveTextReader)sr).Arrays.Claim(d0, d1, d2);
                     double[,,] arr = new double[d0, d1, d2];
                     string? itemLine;
@@ -464,7 +596,92 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromFloatArray3D(arr);
+                    break;
+                }
+                case "SA2":
+                {
+                    (int d0, int d1) = ParseDim2(rest, kind);
+                    ((SaveTextReader)sr).Arrays.Claim(d0, d1);
+                    string[,] arr = new string[d0, d1];
+                    for (int a = 0; a < d0; a++)
+                    {
+                        for (int b = 0; b < d1; b++)
+                        {
+                            arr[a, b] = string.Empty;
+                        }
+                    }
+
+                    string? itemLine;
+                    while ((itemLine = sr.ReadLine()) is not null && itemLine != Finisher)
+                    {
+                        int sep = itemLine.IndexOf(':');
+                        if (sep > 0)
+                        {
+                            string[] coords = itemLine[..sep].Split(',');
+                            if (coords.Length == 2 &&
+                                int.TryParse(coords[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) &&
+                                int.TryParse(coords[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int j) &&
+                                (uint)i < (uint)d0 && (uint)j < (uint)d1)
+                            {
+                                arr[i, j] = UnescapeTextLine(itemLine[(sep + 1)..]);
+                            }
+                        }
+                    }
+
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
+                    target[key] = EraSaveValue.FromStrArray2D(arr);
+                    break;
+                }
+                case "SA3":
+                {
+                    (int d0, int d1, int d2) = ParseDim3(rest, kind);
+                    ((SaveTextReader)sr).Arrays.Claim(d0, d1, d2);
+                    string[,,] arr = new string[d0, d1, d2];
+                    for (int a = 0; a < d0; a++)
+                    {
+                        for (int b = 0; b < d1; b++)
+                        {
+                            for (int c = 0; c < d2; c++)
+                            {
+                                arr[a, b, c] = string.Empty;
+                            }
+                        }
+                    }
+
+                    string? itemLine;
+                    while ((itemLine = sr.ReadLine()) is not null && itemLine != Finisher)
+                    {
+                        int sep = itemLine.IndexOf(':');
+                        if (sep > 0)
+                        {
+                            string[] coords = itemLine[..sep].Split(',');
+                            if (coords.Length == 3 &&
+                                int.TryParse(coords[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) &&
+                                int.TryParse(coords[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int j) &&
+                                int.TryParse(coords[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) &&
+                                (uint)i < (uint)d0 && (uint)j < (uint)d1 && (uint)k < (uint)d2)
+                            {
+                                arr[i, j, k] = UnescapeTextLine(itemLine[(sep + 1)..]);
+                            }
+                        }
+                    }
+
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
+                    target[key] = EraSaveValue.FromStrArray3D(arr);
                     break;
                 }
                 case "MAP":
@@ -480,12 +697,31 @@ public static partial class EraSaveSerializer
                         }
                     }
 
+                    if (itemLine is null)
+                    {
+                        throw CutShort();
+                    }
+
                     target[key] = EraSaveValue.FromMap(map);
                     break;
                 }
                 case "XML":
                     target[key] = EraSaveValue.FromXml(UnescapeTextLine(rest));
                     break;
+                case "DT":
+                {
+                    string? schemaLine = sr.ReadLine();
+                    string? dataLine = sr.ReadLine();
+                    string? endLine = sr.ReadLine();
+                    if (schemaLine is null || dataLine is null || endLine != Finisher)
+                    {
+                        throw CutShort();
+                    }
+
+                    target[key] = EraSaveValue.FromDataTable(
+                        DeserializeDataTableXml(UnescapeTextLine(schemaLine), UnescapeTextLine(dataLine)));
+                    break;
+                }
             }
         }
 
@@ -493,6 +729,45 @@ public static partial class EraSaveSerializer
         {
             throw CutShort();
         }
+    }
+
+    private static int ParseDim1(string rest, string kind)
+    {
+        if (!int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out int d0) || d0 < 0)
+        {
+            throw new InvalidDataException($"Invalid {kind} dimension: '{rest}'.");
+        }
+
+        return d0;
+    }
+
+    private static (int D0, int D1) ParseDim2(string rest, string kind)
+    {
+        string[] dims = rest.Split(',');
+        if (dims.Length != 2 ||
+            !int.TryParse(dims[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int d0) ||
+            !int.TryParse(dims[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int d1) ||
+            d0 < 0 || d1 < 0)
+        {
+            throw new InvalidDataException($"Invalid {kind} dimensions: '{rest}'.");
+        }
+
+        return (d0, d1);
+    }
+
+    private static (int D0, int D1, int D2) ParseDim3(string rest, string kind)
+    {
+        string[] dims = rest.Split(',');
+        if (dims.Length != 3 ||
+            !int.TryParse(dims[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int d0) ||
+            !int.TryParse(dims[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int d1) ||
+            !int.TryParse(dims[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int d2) ||
+            d0 < 0 || d1 < 0 || d2 < 0)
+        {
+            throw new InvalidDataException($"Invalid {kind} dimensions: '{rest}'.");
+        }
+
+        return (d0, d1, d2);
     }
 
     private static InvalidDataException CutShort() => new("The save data ends before its end mark.");
