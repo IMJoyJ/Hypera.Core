@@ -493,6 +493,83 @@ public sealed class RuntimeBuiltinCompletenessTests
     }
 
     [Fact]
+    public void SaveText_LoadText_ForceUtf8_StripsLeadingBomAcrossDiskInMemoryAndVfs()
+    {
+        string erb = """
+            @MAIN
+            ; Repeated SAVETEXT -> LOADTEXT(..., forceUtf8 = 1) roundtrips on writable storage
+            A:0 = SAVETEXT("Hello 世界", "notes/roundtrip.txt", 0, 1)
+            TSTR:0 '= LOADTEXT("notes/roundtrip.txt", 0, 1)
+            A:1 = SAVETEXT(TSTR:0, "notes/roundtrip.txt", 0, 1)
+            TSTR:1 '= LOADTEXT("notes/roundtrip.txt", 0, 1)
+
+            ; Numbered slot with forceSavDir=1, forceUtf8=1
+            A:2 = SAVETEXT("SlotBody", 7, 1, 1)
+            TSTR:2 '= LOADTEXT(7, 1, 1)
+
+            ; Empty string roundtrip (file contains only UTF-8 BOM on storage)
+            A:3 = SAVETEXT("", "notes/empty.txt", 0, 1)
+            TSTR:3 '= LOADTEXT("notes/empty.txt", 0, 1)
+
+            ; VFS fallback reads with forceUtf8=1 (BOM-prefixed, BOM-only, and BOM-free)
+            TSTR:4 '= LOADTEXT("vfs_bom.txt", 0, 1)
+            TSTR:5 '= LOADTEXT("vfs_bom_only.txt", 0, 1)
+            TSTR:6 '= LOADTEXT("vfs_no_bom.txt", 0, 1)
+            """;
+
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERB/MAIN.ERB", erb);
+        vfs.AddBinaryFile("vfs_bom.txt", [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("FromVfsBom")]);
+        vfs.AddBinaryFile("vfs_bom_only.txt", [0xEF, 0xBB, 0xBF]);
+        vfs.AddBinaryFile("vfs_no_bom.txt", Encoding.UTF8.GetBytes("FromVfsPlain"));
+
+        CompilationResult res = CompilerTestHarness.Compile(
+            vfs,
+            CompilerOptions.Default with { IgnoreUncalledFunction = false },
+            throwOnError: true);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"hypera_loadtext_bom_{Guid.NewGuid():N}");
+        try
+        {
+            IWritableUserStorage[] storages =
+            [
+                new WritableSaveDirectory(tempDir, RuntimeOptions.Default.ValidExtensions),
+                new InMemoryWritableStorage(validTextExtensions: RuntimeOptions.Default.ValidExtensions),
+            ];
+
+            foreach (IWritableUserStorage storage in storages)
+            {
+                using var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default);
+                engine.ConfigureWritableStorage(storage);
+                var vars = (VariableStore)engine.Variables!;
+                res.ApplyStaticInitializers(vars);
+                new RuntimeDynamicCompiler(res.Module, res.Symbols).AttachTo(engine);
+                engine.PushEntryFrame(res.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+                Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+
+                Assert.Equal(1L, GetInt(vars, "A", 0));
+                Assert.Equal("Hello 世界", GetStr(vars, "TSTR", 0));
+                Assert.Equal(1L, GetInt(vars, "A", 1));
+                Assert.Equal("Hello 世界", GetStr(vars, "TSTR", 1));
+                Assert.Equal(1L, GetInt(vars, "A", 2));
+                Assert.Equal("SlotBody", GetStr(vars, "TSTR", 2));
+                Assert.Equal(1L, GetInt(vars, "A", 3));
+                Assert.Equal(string.Empty, GetStr(vars, "TSTR", 3));
+                Assert.Equal("FromVfsBom", GetStr(vars, "TSTR", 4));
+                Assert.Equal(string.Empty, GetStr(vars, "TSTR", 5));
+                Assert.Equal("FromVfsPlain", GetStr(vars, "TSTR", 6));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void Graphics_Sprites_BgImage_Tooltips_And_AnimationHelpers()
     {
         string erb = """

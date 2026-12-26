@@ -319,7 +319,7 @@ public sealed class InMemoryWritableStorage : IWritableUserStorage
         EnsureAllowedTextExtension(relativePath);
         byte[] bytes = ReadAllBytes(relativePath);
         return overrideEncoding is not null
-            ? overrideEncoding.GetString(bytes)
+            ? EncodingDetector.DecodeWithEncoding(bytes, overrideEncoding)
             : _encodingDetector.Decode(bytes, out _);
     }
 

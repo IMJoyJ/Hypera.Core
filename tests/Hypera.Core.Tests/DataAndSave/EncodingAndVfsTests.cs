@@ -170,4 +170,93 @@ public sealed class EncodingAndVfsTests
             }
         }
     }
+
+    [Fact]
+    public void DecodeWithEncoding_StripsSingleLeadingMatchingBomAndHandlesEdgeCases()
+    {
+        var utf8NoBomEnc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        // UTF-8 BOM-prefixed bytes with both Encoding.UTF8 and non-BOM UTF8Encoding
+        byte[] bomPrefixed = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("こんにちはHello")];
+        Assert.Equal("こんにちはHello", EncodingDetector.DecodeWithEncoding(bomPrefixed, Encoding.UTF8));
+        Assert.Equal("こんにちはHello", EncodingDetector.DecodeWithEncoding(bomPrefixed, utf8NoBomEnc));
+
+        // BOM-only -> empty string
+        byte[] bomOnly = [0xEF, 0xBB, 0xBF];
+        Assert.Equal(string.Empty, EncodingDetector.DecodeWithEncoding(bomOnly, Encoding.UTF8));
+        Assert.Equal(string.Empty, EncodingDetector.DecodeWithEncoding(bomOnly, utf8NoBomEnc));
+
+        // Empty and short (< 3 bytes) inputs do not throw
+        Assert.Equal(string.Empty, EncodingDetector.DecodeWithEncoding([], Encoding.UTF8));
+        Assert.Equal("A", EncodingDetector.DecodeWithEncoding("A"u8, Encoding.UTF8));
+        Assert.Equal("AB", EncodingDetector.DecodeWithEncoding("AB"u8, Encoding.UTF8));
+
+        // BOM-free UTF-8 decodes unchanged
+        byte[] noBom = Encoding.UTF8.GetBytes("NoBomText");
+        Assert.Equal("NoBomText", EncodingDetector.DecodeWithEncoding(noBom, Encoding.UTF8));
+
+        // Only a single leading BOM is stripped; subsequent \uFEFF characters are preserved
+        byte[] doubleBom = [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Body")];
+        Assert.Equal("\uFEFFBody", EncodingDetector.DecodeWithEncoding(doubleBom, Encoding.UTF8));
+
+        byte[] midBom = [.. Encoding.UTF8.GetBytes("Head"), 0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Tail")];
+        Assert.Equal("Head\uFEFFTail", EncodingDetector.DecodeWithEncoding(midBom, Encoding.UTF8));
+
+        // UTF-16 LE BOM
+        byte[] utf16Le = [0xFF, 0xFE, .. Encoding.Unicode.GetBytes("テスト")];
+        Assert.Equal("テスト", EncodingDetector.DecodeWithEncoding(utf16Le, Encoding.Unicode));
+    }
+
+    [Fact]
+    public void WritableStorages_LoadText_WithOverrideUtf8_StripsLeadingBom()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"hypera_bomtest_{Guid.NewGuid():N}");
+        try
+        {
+            var utf8NoBomEnc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            IWritableUserStorage[] storages =
+            [
+                new WritableSaveDirectory(tempDir, validTextExtensions: ["txt"]),
+                new InMemoryWritableStorage(validTextExtensions: ["txt"]),
+            ];
+
+            foreach (IWritableUserStorage storage in storages)
+            {
+                // SaveText writes UTF-8 with BOM; forced UTF-8 LoadText must strip it across repeated roundtrips
+                storage.SaveText("notes/bom.txt", "Hello こんにちは");
+                string round1 = storage.LoadText("notes/bom.txt", Encoding.UTF8);
+                Assert.Equal("Hello こんにちは", round1);
+                Assert.Equal("Hello こんにちは", storage.LoadText("notes/bom.txt", utf8NoBomEnc));
+
+                storage.SaveText("notes/bom.txt", round1);
+                Assert.Equal("Hello こんにちは", storage.LoadText("notes/bom.txt", Encoding.UTF8));
+
+                // BOM-only file -> empty string
+                storage.WriteAllBytes("notes/bom_only.txt", [0xEF, 0xBB, 0xBF]);
+                Assert.Equal(string.Empty, storage.LoadText("notes/bom_only.txt", Encoding.UTF8));
+                Assert.Equal(string.Empty, storage.LoadText("notes/bom_only.txt", utf8NoBomEnc));
+
+                // BOM-free file -> unchanged
+                storage.WriteAllBytes("notes/no_bom.txt", Encoding.UTF8.GetBytes("PlainText"));
+                Assert.Equal("PlainText", storage.LoadText("notes/no_bom.txt", Encoding.UTF8));
+
+                // Empty & short files
+                storage.WriteAllBytes("notes/empty.txt", []);
+                Assert.Equal(string.Empty, storage.LoadText("notes/empty.txt", Encoding.UTF8));
+                storage.WriteAllBytes("notes/short.txt", "Hi"u8.ToArray());
+                Assert.Equal("Hi", storage.LoadText("notes/short.txt", Encoding.UTF8));
+
+                // Intentional second \uFEFF is preserved
+                storage.WriteAllBytes("notes/double_bom.txt", [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("KeepOne")]);
+                Assert.Equal("\uFEFFKeepOne", storage.LoadText("notes/double_bom.txt", Encoding.UTF8));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }
