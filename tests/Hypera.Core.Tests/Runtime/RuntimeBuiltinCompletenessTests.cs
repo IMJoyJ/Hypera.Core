@@ -558,6 +558,102 @@ public sealed class RuntimeBuiltinCompletenessTests
     }
 
     [Fact]
+    public void GDrawSprite_AppliesColorMatrix_And_PreservesDefaultWhenOmittedOrShort()
+    {
+        string erb = """
+            @MAIN
+            #DIM CM, 5, 5
+            #DIM SHORT_CM, 2, 2
+            CALLF GCREATE(1, 8, 8)
+            CALLF GCLEAR(1, 0xFFFF0000)
+            CALLF SPRITECREATE("red_spr", 1, 0, 0, 8, 8)
+
+            ; Swap Red -> Green (256 == 1.0)
+            CM:0:1 = 256
+            CM:3:3 = 256
+
+            ; 7-arg call with 5x5 ColorMatrix
+            CALLF GCREATE(2, 8, 8)
+            CALLF GCLEAR(2, 0x00000000)
+            A:0 = GDRAWSPRITE(2, "red_spr", 0, 0, 8, 8, CM)
+            A:1 = GGETCOLOR(2, 4, 4)
+
+            ; 6-arg call (7th argument omitted) preserves original red
+            CALLF GCREATE(3, 8, 8)
+            CALLF GCLEAR(3, 0x00000000)
+            A:2 = GDRAWSPRITE(3, "red_spr", 0, 0, 8, 8)
+            A:3 = GGETCOLOR(3, 4, 4)
+
+            ; 7-arg call with fewer than 25 elements preserves original red
+            SHORT_CM:0:1 = 256
+            CALLF GCREATE(4, 8, 8)
+            CALLF GCLEAR(4, 0x00000000)
+            A:4 = GDRAWSPRITE(4, "red_spr", 0, 0, 8, 8, SHORT_CM)
+            A:5 = GGETCOLOR(4, 4, 4)
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb);
+
+        Assert.Equal(1L, run.GetInt("A", 0));
+        Assert.Equal(0xFF00FF00L, run.GetInt("A", 1) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 2));
+        Assert.Equal(0xFFFF0000L, run.GetInt("A", 3) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 4));
+        Assert.Equal(0xFFFF0000L, run.GetInt("A", 5) & 0xFFFFFFFFL);
+    }
+
+    [Fact]
+    public void GDrawSprite_AdvancesAnimatedSpriteFrame_WithElapsedAnimationMs()
+    {
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERB/MAIN.ERB", """
+            @SETUP
+            CALLF GCREATE(1, 8, 8)
+            CALLF GCLEAR(1, 0xFFFF0000)
+            CALLF GCREATE(2, 8, 8)
+            CALLF GCLEAR(2, 0xFF0000FF)
+            CALLF GCREATE(3, 8, 8)
+            CALLF SPRITEANIMECREATE("anim_spr", 8, 8)
+            CALLF SPRITEANIMEADDFRAME("anim_spr", 1, 0, 0, 8, 8, 0, 0, 100)
+            CALLF SPRITEANIMEADDFRAME("anim_spr", 2, 0, 0, 8, 8, 0, 0, 100)
+
+            @DRAW_FRAME
+            CALLF GCLEAR(3, 0x00000000)
+            A:0 = GDRAWSPRITE(3, "anim_spr", 0, 0, 8, 8)
+            A:1 = GGETCOLOR(3, 4, 4)
+            """);
+
+        CompilationResult res = CompilerTestHarness.Compile(
+            vfs,
+            CompilerOptions.Default with { IgnoreUncalledFunction = false },
+            throwOnError: true);
+
+        using var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default);
+        var vars = (VariableStore)engine.Variables!;
+        res.ApplyStaticInitializers(vars);
+
+        FunctionDescriptor setupFn = res.Module.Functions.First(f => f.Name.Equals("SETUP", StringComparison.OrdinalIgnoreCase));
+        FunctionDescriptor drawFn = res.Module.Functions.First(f => f.Name.Equals("DRAW_FRAME", StringComparison.OrdinalIgnoreCase));
+
+        engine.PushEntryFrame(setupFn);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+
+        // At t = 0 ms, frame 0 (red) is drawn
+        engine.ElapsedAnimationMs = 0;
+        engine.PushEntryFrame(drawFn);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+        Assert.Equal(1L, GetInt(vars, "A", 0));
+        Assert.Equal(0xFFFF0000L, GetInt(vars, "A", 1) & 0xFFFFFFFFL);
+
+        // At t = 150 ms (past frame 0's 100 ms duration), frame 1 (blue) is drawn
+        engine.ElapsedAnimationMs = 150;
+        engine.PushEntryFrame(drawFn);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+        Assert.Equal(1L, GetInt(vars, "A", 0));
+        Assert.Equal(0xFF0000FFL, GetInt(vars, "A", 1) & 0xFFFFFFFFL);
+    }
+
+    [Fact]
     public void HostInput_Window_TextBox_Memory_Hotkeys_FlowInput_ForceKana_SkipLog_DebugClear_UpdateCheck()
     {
         string erb = """
