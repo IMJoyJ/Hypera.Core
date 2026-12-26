@@ -362,19 +362,11 @@ public sealed partial class VariableStore
         {
             if (slot.ValueKind != VariableValueKind.Str)
             {
-                long[] trimmed = slot.ExportTrimmedIntArray();
-                if (trimmed.Length > 0)
-                {
-                    savedInts[slot.SlotId] = trimmed;
-                }
+                savedInts[slot.SlotId] = slot.ExportTrimmedIntArray();
             }
             else
             {
-                string[] trimmed = slot.ExportTrimmedStrArray();
-                if (trimmed.Length > 0)
-                {
-                    savedStrs[slot.SlotId] = trimmed;
-                }
+                savedStrs[slot.SlotId] = slot.ExportTrimmedStrArray();
             }
         }
 
