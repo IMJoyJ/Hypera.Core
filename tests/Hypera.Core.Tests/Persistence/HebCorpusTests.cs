@@ -81,6 +81,8 @@ public sealed class HebCorpusTests
         OpCode.CallSharpPlugin,
         OpCode.CallBase,
         OpCode.YieldFrame,
+        OpCode.PrintImg,
+        OpCode.PrintShape,
         OpCode.GraphicsCreate,
         OpCode.GraphicsDispose,
         OpCode.GraphicsClear,

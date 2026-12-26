@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Hypera.Rendering;
@@ -89,6 +90,76 @@ public sealed partial class VirtualConsoleBuffer
         string fragment = $"<button value='{escapedVal}'{titleAttr}>{escapedCap}</button>";
         AppendStyledPendingFragment(fragment, useDefaultColor ? DefaultForeColorRgba : CurrentForeColorRgba);
     }
+
+    public void PrintImg(
+        string src,
+        string? srcb = null,
+        string? srcm = null,
+        MixedNum? height = null,
+        MixedNum? width = null,
+        MixedNum? ypos = null)
+    {
+        FlushPendingRunsToHtml();
+        var sb = new StringBuilder(64);
+        sb.Append("<img src='").Append(HtmlPrintEngine.Escape(src ?? string.Empty)).Append('\'');
+        if (!string.IsNullOrEmpty(srcb))
+        {
+            sb.Append(" srcb='").Append(HtmlPrintEngine.Escape(srcb)).Append('\'');
+        }
+
+        if (!string.IsNullOrEmpty(srcm))
+        {
+            sb.Append(" srcm='").Append(HtmlPrintEngine.Escape(srcm)).Append('\'');
+        }
+
+        if (height.HasValue)
+        {
+            sb.Append(" height='").Append(FormatMixedNum(height.Value)).Append('\'');
+        }
+
+        if (width.HasValue)
+        {
+            sb.Append(" width='").Append(FormatMixedNum(width.Value)).Append('\'');
+        }
+
+        if (ypos.HasValue)
+        {
+            sb.Append(" ypos='").Append(FormatMixedNum(ypos.Value)).Append('\'');
+        }
+
+        sb.Append('>');
+        _pendingHtmlBuffer.Append(sb);
+        InvalidatePendingCache();
+    }
+
+    public void PrintRect(MixedNum x, MixedNum y, MixedNum width, MixedNum height)
+    {
+        FlushPendingRunsToHtml();
+        string colorHex = RenderingColor.ToHtmlHex(CurrentForeColorRgba);
+        _pendingHtmlBuffer
+            .Append("<shape type='rect' param='")
+            .Append(FormatMixedNum(x)).Append(',')
+            .Append(FormatMixedNum(y)).Append(',')
+            .Append(FormatMixedNum(width)).Append(',')
+            .Append(FormatMixedNum(height))
+            .Append("' color='").Append(colorHex).Append("'>");
+        InvalidatePendingCache();
+    }
+
+    public void PrintSpace(MixedNum width)
+    {
+        FlushPendingRunsToHtml();
+        _pendingHtmlBuffer
+            .Append("<shape type='space' param='")
+            .Append(FormatMixedNum(width))
+            .Append("'>");
+        InvalidatePendingCache();
+    }
+
+    private static string FormatMixedNum(MixedNum value) =>
+        value.IsPixel
+            ? string.Create(CultureInfo.InvariantCulture, $"{value.Value}px")
+            : value.Value.ToString(CultureInfo.InvariantCulture);
 
     public void FlushPendingAutoButtons()
     {

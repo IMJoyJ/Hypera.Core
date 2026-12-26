@@ -317,11 +317,15 @@ public sealed class PluginWrapTests : IDisposable
             wrapped.Engine.CaptureSnapshot().Operations.Select(static o => o.ToString()));
 
         using HyperaGameHost other = Game(changed, plugins: [plugin]);
-        Assert.Equal("[yes][no]\n[***...]\n", Run(other));
+        Assert.Equal("[yes][no]\n[***...]\n\n", Run(other));
         Assert.Equal(["7", "n"], other.Engine.CaptureSnapshot().Operations
             .Where(static o => o.Kind == DisplayOperationKind.PrintButtonSpan)
             .Select(static o => o.ButtonStrValue ?? o.ButtonIntValue.ToString()));
         Assert.Equal(6, other.Engine.CaptureSnapshot().Operations.Single(static o => o.Kind == DisplayOperationKind.DrawShape).Bounds.Width);
+        ConsoleRenderPart rectPart = Assert.Single(
+            other.Engine.ConsoleBuffer.CaptureScene().VisibleLines.SelectMany(static l => l.Parts),
+            static p => p.Kind == ConsolePartKind.RectShape);
+        Assert.True(rectPart.Width > 0f);
     }
 
     [Fact]
