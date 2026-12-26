@@ -391,6 +391,39 @@ public sealed partial class EmueraEngine
         }
     }
 
+    internal bool FileExistsForScript(string pathArg)
+    {
+        if (string.IsNullOrWhiteSpace(pathArg))
+        {
+            return false;
+        }
+
+        try
+        {
+            string relPath = VfsPathNormalizer.Normalize(pathArg);
+            if (relPath.Length == 0)
+            {
+                return false;
+            }
+
+            if (_writableStorage is not null && _writableStorage.FileExists(relPath))
+            {
+                return true;
+            }
+
+            if (_memoryTextFiles.ContainsKey(relPath))
+            {
+                return true;
+            }
+
+            return FileSystem.FileExists(relPath);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     internal bool WriteOutputLog(string filename, bool hideTimestamp)
     {
         try

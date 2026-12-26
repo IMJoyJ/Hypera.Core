@@ -588,7 +588,7 @@ internal static partial class VmBuiltinExecutor
             }
 
             case BuiltinMethodKind.EXISTFILE:
-                return engine.FileSystem.FileExists(w.GetStr(0)) ? 1L : 0L;
+                return engine.FileExistsForScript(w.GetStr(0)) ? 1L : 0L;
 
             case BuiltinMethodKind.EXISTSOUND:
                 return engine.CheckSoundExists(w.GetStr(0)) ? 1L : 0L;
