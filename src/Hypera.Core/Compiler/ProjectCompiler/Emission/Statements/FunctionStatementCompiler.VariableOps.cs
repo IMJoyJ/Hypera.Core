@@ -463,9 +463,6 @@ public sealed partial class ErbProjectCompiler
                 }
             }
 
-            ushort oneReg = _emitter.AllocateIntReg();
-            _emitter.EmitLoadIntLiteral(oneReg, 1L);
-            StoreIntoResult0(oneReg);
             _emitter.ReleaseTempRegs(mark);
         }
 

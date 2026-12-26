@@ -162,6 +162,90 @@ public sealed class ErhVariablesAndFunctionsTests
     }
 
     [Fact]
+    public void RefByName_MissingTarget_SetsResultZeroWithoutThrowing_AndPreservesExistingBinding()
+    {
+        string erh = """
+            #DIM GLOBAL_TARGET, 4
+            """;
+
+        string erb = """
+            @MAIN
+            #DIM DYNAMIC LOCAL_BUF, 4
+            #DIM REF MY_REF, 0
+
+            RESULT = 99
+            REFBYNAME MY_REF, "DOES_NOT_EXIST"
+            A:0 = RESULT
+
+            RESULT = 0
+            REF MY_REF, GLOBAL_TARGET
+            A:1 = RESULT
+            MY_REF:1 = 111
+
+            RESULT = 99
+            REFBYNAME MY_REF, "ALSO_MISSING"
+            A:2 = RESULT
+            MY_REF:2 = 222
+
+            RESULT = 0
+            REFBYNAME MY_REF, "LOCAL_BUF"
+            A:3 = RESULT
+            MY_REF:0 = 333
+
+            RESULT = 0
+            REFBYNAME MY_REF, "GLOBAL_TARGET"
+            A:4 = RESULT
+            MY_REF:3 = 444
+
+            RESULT = 0
+            REF MY_REF, LOCAL_BUF
+            A:5 = RESULT
+
+            B:0 = GLOBAL_TARGET:1
+            B:1 = GLOBAL_TARGET:2
+            B:2 = GLOBAL_TARGET:3
+            B:3 = LOCAL_BUF:0
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, erhSource: erh);
+        Assert.Equal(0L, run.GetInt("A", 0));
+        Assert.Equal(1L, run.GetInt("A", 1));
+        Assert.Equal(0L, run.GetInt("A", 2));
+        Assert.Equal(1L, run.GetInt("A", 3));
+        Assert.Equal(1L, run.GetInt("A", 4));
+        Assert.Equal(1L, run.GetInt("A", 5));
+
+        Assert.Equal(111L, run.GetInt("B", 0));
+        Assert.Equal(222L, run.GetInt("B", 1));
+        Assert.Equal(444L, run.GetInt("B", 2));
+        Assert.Equal(333L, run.GetInt("B", 3));
+    }
+
+    [Fact]
+    public void RefByName_TypeMismatchOrConstTarget_StillThrowsInvalidOperationException()
+    {
+        string typeMismatchErh = "#DIMS GLOBAL_STRS, 2";
+        string typeMismatchErb = """
+            @MAIN
+            #DIM REF INT_REF, 0
+            REFBYNAME INT_REF, "GLOBAL_STRS"
+            """;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            CompilerTestHarness.CompileAndRun(typeMismatchErb, erhSource: typeMismatchErh));
+
+        string constErh = "#DIM CONST GLOBAL_CONST, 2 = 10, 20";
+        string constErb = """
+            @MAIN
+            #DIM REF INT_REF, 0
+            REFBYNAME INT_REF, "GLOBAL_CONST"
+            """;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            CompilerTestHarness.CompileAndRun(constErb, erhSource: constErh));
+    }
+
+    [Fact]
     public void ExternalKeywordResolver_ResolvesCsvAndErdSubscriptNamesAtCompileTime()
     {
         var vfs = new CompilerMemoryVfs()

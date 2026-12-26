@@ -706,6 +706,7 @@ internal static partial class VmDispatcher
             if (frame.TryGetLocal(targetName, engine.Module.CompilerOptions.IgnoreCase, out FrameLocalStorage? localTarget) && localTarget is not null)
             {
                 refSlot.CopyBindingFrom(localTarget);
+                SetResultFast(engine, 1L);
                 return;
             }
 
@@ -713,10 +714,12 @@ internal static partial class VmDispatcher
             string resolved = DefaultRuntimeDynamicEvaluator.ResolveLookupVariableName(store, frame, targetName, null);
             if (!store.TryResolveSlot(resolved, out int resolvedSlotId))
             {
-                throw new KeyNotFoundException(EngineText.Of("diag.runtime.refbyname_missing", targetName));
+                store.Result = 0L;
+                return;
             }
 
             BindRefToGlobalOrCharaSlot(engine, refSlot, resolvedSlotId, hasCharaIdx ? checked((int)intRegs[insn.C]) : -1);
+            store.Result = 1L;
             return;
         }
 
@@ -724,11 +727,13 @@ internal static partial class VmDispatcher
         {
             FrameLocalStorage srcLocal = frame.LocalSlots[insn.Immediate];
             refSlot.CopyBindingFrom(srcLocal);
+            SetResultFast(engine, 1L);
             return;
         }
 
         int fixedChara = hasCharaIdx ? checked((int)intRegs[insn.B]) : -1;
         BindRefToGlobalOrCharaSlot(engine, refSlot, insn.Immediate, fixedChara);
+        SetResultFast(engine, 1L);
     }
 
     internal static void BindRefToGlobalOrCharaSlot(
@@ -814,6 +819,22 @@ internal static partial class VmDispatcher
 
         IVariableStore v = engine.RequireVariablesInterface();
         return v.TryResolveSlot("COUNT", out int slot) ? v.GetInt(slot, [0]) : 0L;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SetResultFast(EmueraEngine engine, long value)
+    {
+        if (engine.FastVariables is { } fastVars)
+        {
+            fastVars.Result = value;
+            return;
+        }
+
+        IVariableStore v = engine.RequireVariablesInterface();
+        if (v.TryResolveSlot("RESULT", out int slot))
+        {
+            v.SetInt(slot, value, [0]);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
