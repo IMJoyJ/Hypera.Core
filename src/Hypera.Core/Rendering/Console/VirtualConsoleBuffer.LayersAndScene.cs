@@ -159,7 +159,7 @@ public sealed partial class VirtualConsoleBuffer
     {
         int maxVisible = GetBaseMaxVisibleLines();
 
-        List<ConsoleLine> allLines = _physicalLines;
+        ConsoleLineRingBuffer allLines = _physicalLines;
         ConsoleLine? pendingLine = GetOrBuildPendingLine();
 
         int totalCount = allLines.Count + (pendingLine is not null ? 1 : 0);
