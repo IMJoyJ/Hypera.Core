@@ -424,6 +424,86 @@ public sealed partial class StandaloneHostTests
         }
     }
 
+    [Fact]
+    public void ExistFile_ChecksInMemoryWritableStorage_ReadOnlyAssets_DeletedSaves_AndRejectsTraversal()
+    {
+        string workDir = Path.Combine(Path.GetTempPath(), $"hypera_mem_existfile_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(workDir, "ERB"));
+        Directory.CreateDirectory(Path.Combine(workDir, "resources"));
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(workDir, "resources", "card.png"), [0x89, 0x50, 0x4E, 0x47]);
+            File.WriteAllText(
+                Path.Combine(workDir, "emuera.config"),
+                "セーブデータをSAVフォルダ内に作成する:YES\nLOADTEXTとSAVETEXTで使える拡張子:txt\n");
+            File.WriteAllText(
+                Path.Combine(workDir, "ERB", "Main.erb"),
+                """
+                @SYSTEM_TITLE
+                A:0 = EXISTFILE("resources/card.png")
+                A:1 = EXISTFILE("resources\\card.png")
+                FLAG:1 = 777
+                GLOBAL:2 = 888
+                SAVEDATA 0, "MemSave"
+                SAVEGLOBAL
+                SAVEVAR "vpack", "VarPack", FLAG
+                SAVETEXT "deck_alpha", "Deck/mydeck.txt"
+                OUTPUTLOG "session.log"
+                GCREATE 1, 8, 8
+                GCLEAR 1, 0xFFFF0000
+                GSAVE 1, 5
+                GDISPOSE 1
+                A:2 = EXISTFILE("sav/save00.sav")
+                A:3 = EXISTFILE("sav/global.sav")
+                A:4 = EXISTFILE("dat/var_vpack.dat")
+                A:5 = EXISTFILE("Deck/mydeck.txt")
+                A:6 = EXISTFILE("Deck\\mydeck.txt")
+                A:7 = EXISTFILE("session.log")
+                A:8 = EXISTFILE("img0005.png")
+                DELDATA 0
+                A:9 = EXISTFILE("sav/save00.sav")
+                A:10 = EXISTFILE("Deck/missing.txt")
+                A:11 = EXISTFILE("../escape.txt")
+                A:12 = EXISTFILE("")
+                QUIT
+                """);
+
+            var storage = new InMemoryWritableStorage(
+                storageDescription: "indexeddb://user-42/existfile-test",
+                validTextExtensions: ["txt"],
+                maxTotalBytes: 256 * 1024);
+
+            using HyperaGameHost host = HyperaGameHost.LoadFromDirectory(
+                workDir,
+                new HyperaGameLoadOptions
+                {
+                    WritableStorage = storage,
+                    AutoStartSystemFlow = true,
+                });
+
+            Assert.Equal(EngineStepStatus.Completed, host.Engine.Step());
+
+            Assert.Equal(1L, host.Engine.FastVariables!.GetInt("A", 0));  // read-only asset
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 1));   // read-only asset with backslash
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 2));   // SAVEDATA in InMemoryWritableStorage
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 3));   // SAVEGLOBAL
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 4));   // SAVEVAR
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 5));   // SAVETEXT
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 6));   // SAVETEXT with backslash
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 7));   // OUTPUTLOG
+            Assert.Equal(1L, host.Engine.FastVariables.GetInt("A", 8));   // GSAVE png
+            Assert.Equal(0L, host.Engine.FastVariables.GetInt("A", 9));   // deleted save
+            Assert.Equal(0L, host.Engine.FastVariables.GetInt("A", 10));  // missing file
+            Assert.Equal(0L, host.Engine.FastVariables.GetInt("A", 11));  // traversal path
+            Assert.Equal(0L, host.Engine.FastVariables.GetInt("A", 12));  // empty path
+        }
+        finally
+        {
+            if (Directory.Exists(workDir)) Directory.Delete(workDir, recursive: true);
+        }
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

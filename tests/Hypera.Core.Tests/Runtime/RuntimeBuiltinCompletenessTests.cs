@@ -837,6 +837,126 @@ public sealed class RuntimeBuiltinCompletenessTests
         Assert.Equal(654L, run.GetInt("A", 1));
     }
 
+    [Fact]
+    public void ExistFile_ChecksReadOnlyVfs_MemoryTextFiles_WithoutWritableStorage_AndRejectsInvalidPaths()
+    {
+        const string erb = """
+            @MAIN
+            A:0 = EXISTFILE("resources/banner.png")
+            A:1 = EXISTFILE("resources\\banner.png")
+            A:2 = EXISTFILE("notes/memo.txt")
+            A:3 = SAVETEXT("MemoBody", "notes/memo.txt")
+            A:4 = EXISTFILE("notes/memo.txt")
+            A:5 = EXISTFILE("notes\\memo.txt")
+            OUTPUTLOG "logs/run.log"
+            A:6 = EXISTFILE("logs/run.log")
+            A:7 = EXISTFILE("logs\\run.log")
+            A:8 = EXISTFILE("notes/missing.txt")
+            A:9 = EXISTFILE("")
+            A:10 = EXISTFILE("   ")
+            A:11 = EXISTFILE(".")
+            A:12 = EXISTFILE("../escape.txt")
+            A:13 = EXISTFILE("notes/../../escape.txt")
+            """;
+
+        var vfs = new CompilerMemoryVfs();
+        vfs.AddFile("ERB/MAIN.ERB", erb);
+        vfs.AddBinaryFile("resources/banner.png", [0x89, 0x50, 0x4E, 0x47]);
+
+        CompilationResult res = CompilerTestHarness.Compile(
+            vfs,
+            CompilerOptions.Default with { IgnoreUncalledFunction = false },
+            throwOnError: true);
+
+        using var engine = new EmueraEngine(res.Module, vfs, RuntimeOptions.Default);
+        var vars = (VariableStore)engine.Variables!;
+        res.ApplyStaticInitializers(vars);
+        engine.PushEntryFrame(res.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+
+        Assert.Equal(1L, GetInt(vars, "A", 0));  // read-only VFS non-text file
+        Assert.Equal(1L, GetInt(vars, "A", 1));  // backslash path in read-only VFS
+        Assert.Equal(0L, GetInt(vars, "A", 2));  // before SAVETEXT
+        Assert.Equal(1L, GetInt(vars, "A", 3));  // SAVETEXT succeeded
+        Assert.Equal(1L, GetInt(vars, "A", 4));  // _memoryTextFiles hit
+        Assert.Equal(1L, GetInt(vars, "A", 5));  // _memoryTextFiles hit with backslash
+        Assert.Equal(1L, GetInt(vars, "A", 6));  // OUTPUTLOG in _memoryTextFiles
+        Assert.Equal(1L, GetInt(vars, "A", 7));  // OUTPUTLOG with backslash
+        Assert.Equal(0L, GetInt(vars, "A", 8));  // missing file
+        Assert.Equal(0L, GetInt(vars, "A", 9));  // empty path
+        Assert.Equal(0L, GetInt(vars, "A", 10)); // whitespace path
+        Assert.Equal(0L, GetInt(vars, "A", 11)); // root-normalizing path
+        Assert.Equal(0L, GetInt(vars, "A", 12)); // traversal path
+        Assert.Equal(0L, GetInt(vars, "A", 13)); // nested traversal path
+    }
+
+    [Fact]
+    public void ExistFile_ChecksWritableSaveDirectory_AndDeletedSaves()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"hypera_existfile_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            const string erb = """
+                @MAIN
+                A:0 = EXISTFILE("resources/title.png")
+                FLAG:1 = 42
+                SAVEDATA 0, "SlotZero"
+                A:1 = EXISTFILE("sav/save00.sav")
+                A:2 = EXISTFILE("sav\\save00.sav")
+                DELDATA 0
+                A:3 = EXISTFILE("sav/save00.sav")
+                SAVEVAR "vpack", "VarPack", FLAG
+                A:4 = EXISTFILE("dat/var_vpack.dat")
+                A:5 = EXISTFILE("dat\\var_vpack.dat")
+                A:6 = SAVETEXT("NoteBody", "notes/readme.txt")
+                A:7 = EXISTFILE("notes/readme.txt")
+                A:8 = EXISTFILE("notes\\readme.txt")
+                OUTPUTLOG "session.log"
+                A:9 = EXISTFILE("session.log")
+                A:10 = EXISTFILE("../outside.txt")
+                A:11 = EXISTFILE("   ")
+                """;
+
+            var vfs = new CompilerMemoryVfs();
+            vfs.AddFile("ERB/MAIN.ERB", erb);
+            vfs.AddBinaryFile("resources/title.png", [0x89, 0x50, 0x4E, 0x47]);
+
+            CompilationResult res = CompilerTestHarness.Compile(
+                vfs,
+                CompilerOptions.Default with { IgnoreUncalledFunction = false },
+                throwOnError: true);
+
+            RuntimeOptions options = RuntimeOptions.Default with { UseSaveFolder = true };
+            using var engine = new EmueraEngine(res.Module, vfs, options);
+            engine.ConfigureSaveDirectory(new WritableSaveDirectory(tempDir, options.ValidExtensions));
+            var vars = (VariableStore)engine.Variables!;
+            res.ApplyStaticInitializers(vars);
+            engine.PushEntryFrame(res.Module.Functions.First(f => f.Name.Equals("MAIN", StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal(EngineStepStatus.Completed, engine.Step(100_000));
+
+            Assert.Equal(1L, GetInt(vars, "A", 0));  // read-only VFS asset
+            Assert.Equal(1L, GetInt(vars, "A", 1));  // SAVEDATA in WritableSaveDirectory
+            Assert.Equal(1L, GetInt(vars, "A", 2));  // SAVEDATA with backslash
+            Assert.Equal(0L, GetInt(vars, "A", 3));  // after DELDATA 0
+            Assert.Equal(1L, GetInt(vars, "A", 4));  // SAVEVAR .dat file
+            Assert.Equal(1L, GetInt(vars, "A", 5));  // SAVEVAR with backslash
+            Assert.Equal(1L, GetInt(vars, "A", 6));  // SAVETEXT succeeded
+            Assert.Equal(1L, GetInt(vars, "A", 7));  // SAVETEXT in WritableSaveDirectory
+            Assert.Equal(1L, GetInt(vars, "A", 8));  // SAVETEXT with backslash
+            Assert.Equal(1L, GetInt(vars, "A", 9));  // OUTPUTLOG .log file
+            Assert.Equal(0L, GetInt(vars, "A", 10)); // rejected traversal path
+            Assert.Equal(0L, GetInt(vars, "A", 11)); // whitespace path
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private static long GetInt(VariableStore vars, string name, params long[] indices) =>
         vars.TryResolveSlot(name, out int slot)
             ? vars.GetInt(slot, indices)
