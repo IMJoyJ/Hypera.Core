@@ -312,6 +312,60 @@ public static class SpanBuiltins
         source[..len].CopyTo(destination[..len]);
     }
 
+    public static void ArrayCopy2D<T>(
+        ReadOnlySpan<T> source, int srcDim0, int srcDim1,
+        Span<T> destination, int dstDim0, int dstDim1)
+    {
+        int d0 = Math.Min(srcDim0, dstDim0);
+        int d1 = Math.Min(srcDim1, dstDim1);
+        if (d0 <= 0 || d1 <= 0)
+        {
+            return;
+        }
+
+        if (srcDim1 == dstDim1)
+        {
+            int total = checked(d0 * d1);
+            source[..total].CopyTo(destination[..total]);
+            return;
+        }
+
+        for (int i = 0; i < d0; i++)
+        {
+            source.Slice(i * srcDim1, d1).CopyTo(destination.Slice(i * dstDim1, d1));
+        }
+    }
+
+    public static void ArrayCopy3D<T>(
+        ReadOnlySpan<T> source, int srcDim0, int srcDim1, int srcDim2,
+        Span<T> destination, int dstDim0, int dstDim1, int dstDim2)
+    {
+        int d0 = Math.Min(srcDim0, dstDim0);
+        int d1 = Math.Min(srcDim1, dstDim1);
+        int d2 = Math.Min(srcDim2, dstDim2);
+        if (d0 <= 0 || d1 <= 0 || d2 <= 0)
+        {
+            return;
+        }
+
+        if (srcDim1 == dstDim1 && srcDim2 == dstDim2)
+        {
+            int total = checked(d0 * d1 * d2);
+            source[..total].CopyTo(destination[..total]);
+            return;
+        }
+
+        for (int i = 0; i < d0; i++)
+        {
+            for (int j = 0; j < d1; j++)
+            {
+                int srcOffset = ((i * srcDim1) + j) * srcDim2;
+                int dstOffset = ((i * dstDim1) + j) * dstDim2;
+                source.Slice(srcOffset, d2).CopyTo(destination.Slice(dstOffset, d2));
+            }
+        }
+    }
+
     /// <summary>
     /// Computes stable index permutation for <c>ARRAYMSORT</c> / <c>ARRAYMSORTEX</c> over an integer key array.
     /// When <paramref name="fixedLength"/> is <c>-1</c>, stops at the first <c>0</c> element.

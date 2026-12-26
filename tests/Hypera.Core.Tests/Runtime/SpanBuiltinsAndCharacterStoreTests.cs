@@ -82,6 +82,63 @@ public sealed class SpanBuiltinsAndCharacterStoreTests
     }
 
     [Fact]
+    public void SpanBuiltins_ArrayCopy2DAnd3D_PreservesCoordinatesAcrossDifferentInnerDimensions()
+    {
+        // 2D: 3x2 into 3x4 preserves coordinates and leaves non-overlapping cells intact
+        long[] src2 = [1, 2, 3, 4, 5, 6];
+        long[] dst2Wide = new long[3 * 4];
+        Array.Fill(dst2Wide, 99L);
+        SpanBuiltins.ArrayCopy2D<long>(src2, 3, 2, dst2Wide, 3, 4);
+        Assert.Equal(
+            [1L, 2L, 99L, 99L, 3L, 4L, 99L, 99L, 5L, 6L, 99L, 99L],
+            dst2Wide);
+
+        // 2D: 3x4 into 2x2 copies only overlapping 2x2 top-left submatrix
+        long[] src2Wide =
+        [
+            10, 11, 12, 13,
+            20, 21, 22, 23,
+            30, 31, 32, 33,
+        ];
+        long[] dst2Narrow = new long[2 * 2];
+        Array.Fill(dst2Narrow, -1L);
+        SpanBuiltins.ArrayCopy2D<long>(src2Wide, 3, 4, dst2Narrow, 2, 2);
+        Assert.Equal([10L, 11L, 20L, 21L], dst2Narrow);
+
+        // 2D fast path: matching inner dimension (2x3 into 3x3) leaves row 2 untouched
+        long[] src2SameInner = [1, 2, 3, 4, 5, 6];
+        long[] dst2SameInner = [0, 0, 0, 0, 0, 0, 77, 88, 99];
+        SpanBuiltins.ArrayCopy2D<long>(src2SameInner, 2, 3, dst2SameInner, 3, 3);
+        Assert.Equal([1L, 2L, 3L, 4L, 5L, 6L, 77L, 88L, 99L], dst2SameInner);
+
+        // 3D: 2x2x2 into 2x3x4 preserves exact (i, j, k) coordinates and leaves non-overlapping cells intact
+        long[] src3 = [1, 2, 3, 4, 5, 6, 7, 8];
+        long[] dst3 = new long[2 * 3 * 4];
+        Array.Fill(dst3, -7L);
+        SpanBuiltins.ArrayCopy3D<long>(src3, 2, 2, 2, dst3, 2, 3, 4);
+
+        for (int i = 0; i < 2; i++)
+        {
+            for (int j = 0; j < 3; j++)
+            {
+                for (int k = 0; k < 4; k++)
+                {
+                    int dstIdx = ((i * 3) + j) * 4 + k;
+                    if (j < 2 && k < 2)
+                    {
+                        int srcIdx = ((i * 2) + j) * 2 + k;
+                        Assert.Equal(src3[srcIdx], dst3[dstIdx]);
+                    }
+                    else
+                    {
+                        Assert.Equal(-7L, dst3[dstIdx]);
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void CharacterStore_LifecycleSpCharaSortPickupFindAndUserCharaData()
     {
         var mb = new TestModuleBuilder
