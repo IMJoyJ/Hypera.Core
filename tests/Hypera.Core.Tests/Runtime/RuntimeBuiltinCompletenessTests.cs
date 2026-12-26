@@ -680,6 +680,101 @@ public sealed class RuntimeBuiltinCompletenessTests
     }
 
     [Fact]
+    public void GDrawGAndGDrawSprite_ColorMatrix_Respects2DStride3DSliceAndBounds()
+    {
+        string erb = """
+            @MAIN
+            #DIM CM2, 10, 10
+            #DIM SMALL, 2, 15
+            #DIM CM3, 3, 6, 8
+            #DIM OOB_SLICE
+
+            CALLF GCREATE(1, 4, 4)
+            CALLF GCLEAR(1, 0xFFFF0000)
+            CALLF GCREATE(2, 4, 4)
+            CALLF SPRITECREATE("red_spr", 1, 0, 0, 4, 4)
+
+            ; 2D 10x10 matrix: swap Red -> Green (row stride Dim1 == 10)
+            CM2:0:1 = 256
+            CM2:3:3 = 256
+
+            ; Undersized 2D 2x15 matrix (30 total cells, but Dim0 < 5)
+            SMALL:0:1 = 256
+            SMALL:1:3 = 256
+
+            ; 3D 3x6x8 matrix: slice 0 is zeroed, slice 2 swaps Red -> Blue (Dim2 == 8)
+            CM3:2:0:2 = 256
+            CM3:2:3:3 = 256
+
+            OOB_SLICE = 3
+
+            ; --- GDRAWG ---
+            ; 1) 2D 10x10 stride
+            CALLF GCLEAR(2, 0x00000000)
+            A:0 = GDRAWG(2, 1, 0, 0, 4, 4, 0, 0, 4, 4, CM2)
+            A:1 = GGETCOLOR(2, 2, 2)
+
+            ; 2) Undersized 2D (Dim0 < 5) falls back to no color matrix
+            CALLF GCLEAR(2, 0x00000000)
+            A:2 = GDRAWG(2, 1, 0, 0, 4, 4, 0, 0, 4, 4, SMALL)
+            A:3 = GGETCOLOR(2, 2, 2)
+
+            ; 3) 3D slice 2 with Dim2 == 8 stride
+            CALLF GCLEAR(2, 0x00000000)
+            A:4 = GDRAWG(2, 1, 0, 0, 4, 4, 0, 0, 4, 4, CM3:2:0:0)
+            A:5 = GGETCOLOR(2, 2, 2)
+
+            ; 4) Out-of-range 3D slice index returns null without throwing
+            CALLF GCLEAR(2, 0x00000000)
+            A:6 = GDRAWG(2, 1, 0, 0, 4, 4, 0, 0, 4, 4, CM3:OOB_SLICE:0:0)
+            A:7 = GGETCOLOR(2, 2, 2)
+
+            ; --- GDRAWSPRITE ---
+            ; 5) 2D 10x10 stride
+            CALLF GCLEAR(2, 0x00000000)
+            A:8 = GDRAWSPRITE(2, "red_spr", 0, 0, 4, 4, CM2)
+            A:9 = GGETCOLOR(2, 2, 2)
+
+            ; 6) Undersized 2D (Dim0 < 5) falls back to no color matrix
+            CALLF GCLEAR(2, 0x00000000)
+            A:10 = GDRAWSPRITE(2, "red_spr", 0, 0, 4, 4, SMALL)
+            A:11 = GGETCOLOR(2, 2, 2)
+
+            ; 7) 3D slice 2 with Dim2 == 8 stride
+            CALLF GCLEAR(2, 0x00000000)
+            A:12 = GDRAWSPRITE(2, "red_spr", 0, 0, 4, 4, CM3:2:0:0)
+            A:13 = GGETCOLOR(2, 2, 2)
+
+            ; 8) Out-of-range 3D slice index returns null without throwing
+            CALLF GCLEAR(2, 0x00000000)
+            A:14 = GDRAWSPRITE(2, "red_spr", 0, 0, 4, 4, CM3:OOB_SLICE:0:0)
+            A:15 = GGETCOLOR(2, 2, 2)
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb);
+
+        // GDRAWG assertions
+        Assert.Equal(1L, run.GetInt("A", 0));
+        Assert.Equal(0xFF00FF00L, run.GetInt("A", 1) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 2));
+        Assert.Equal(0xFFFF0000L, run.GetInt("A", 3) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 4));
+        Assert.Equal(0xFF0000FFL, run.GetInt("A", 5) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 6));
+        Assert.Equal(0xFFFF0000L, run.GetInt("A", 7) & 0xFFFFFFFFL);
+
+        // GDRAWSPRITE assertions
+        Assert.Equal(1L, run.GetInt("A", 8));
+        Assert.Equal(0xFF00FF00L, run.GetInt("A", 9) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 10));
+        Assert.Equal(0xFFFF0000L, run.GetInt("A", 11) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 12));
+        Assert.Equal(0xFF0000FFL, run.GetInt("A", 13) & 0xFFFFFFFFL);
+        Assert.Equal(1L, run.GetInt("A", 14));
+        Assert.Equal(0xFFFF0000L, run.GetInt("A", 15) & 0xFFFFFFFFL);
+    }
+
+    [Fact]
     public void GDrawSprite_AdvancesAnimatedSpriteFrame_WithElapsedAnimationMs()
     {
         var vfs = new CompilerMemoryVfs();
