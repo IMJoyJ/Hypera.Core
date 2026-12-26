@@ -174,40 +174,43 @@ public sealed partial class ErbPreprocessor
                     string innerRaw = physicalLines[index++];
                     string innerWork = applyRename ? ApplyRename(innerRaw) : innerRaw;
 
-                    ReadOnlySpan<char> trimmedStart = TrimLeadingSpaces(innerWork.AsSpan());
-                    if (trimmedStart.Length > 0)
+                    int innerPos = SkipLeadingWhitespaceAndCommentPrefixes(innerWork, 0);
+                    if (innerPos >= innerWork.Length)
                     {
-                        if (trimmedStart[0] == '}')
-                        {
-                            int closeIdx = innerWork.Length - trimmedStart.Length;
-                            int afterClose = SkipLeadingWhitespaceAndCommentPrefixes(innerWork, closeIdx + 1);
-                            if (afterClose < innerWork.Length)
-                            {
-                                diagnostics.ReportError(
-                                    "ERA1003",
-                                    "Unexpected characters after line-continuation closing brace '}'.",
-                                    SourceSpan.SingleLine(fileId, innerLineNo, afterClose + 1, innerWork.Length),
-                                    virtualPath,
-                                    innerRaw);
-                            }
+                        continue;
+                    }
 
-                            closed = true;
-                            closeLineNo = innerLineNo;
-                            break;
-                        }
-
-                        if (trimmedStart.TrimEnd().SequenceEqual("{"))
+                    if (innerWork[innerPos] == '}')
+                    {
+                        int afterClose = SkipLeadingWhitespaceAndCommentPrefixes(innerWork, innerPos + 1);
+                        if (afterClose < innerWork.Length)
                         {
                             diagnostics.ReportError(
-                                "ERA1004",
-                                "Nested line-continuation opening brace '{' is not allowed.",
-                                SourceSpan.SingleLine(fileId, innerLineNo, 1, innerRaw.Length),
+                                "ERA1003",
+                                "Unexpected characters after line-continuation closing brace '}'.",
+                                SourceSpan.SingleLine(fileId, innerLineNo, afterClose + 1, innerWork.Length),
                                 virtualPath,
                                 innerRaw);
                         }
+
+                        closed = true;
+                        closeLineNo = innerLineNo;
+                        break;
                     }
 
-                    builder.Append(innerWork);
+                    if (innerWork[innerPos] == '{' &&
+                        SkipLeadingWhitespaceAndCommentPrefixes(innerWork, innerPos + 1) >= innerWork.Length)
+                    {
+                        diagnostics.ReportError(
+                            "ERA1004",
+                            "Nested line-continuation opening brace '{' is not allowed.",
+                            SourceSpan.SingleLine(fileId, innerLineNo, innerPos + 1, innerRaw.Length),
+                            virtualPath,
+                            innerRaw);
+                        continue;
+                    }
+
+                    builder.Append(innerWork.AsSpan(innerPos));
                     builder.Append(continuationSeparator);
                 }
 
@@ -326,24 +329,6 @@ public sealed partial class ErbPreprocessor
         }
 
         return i;
-    }
-
-    private ReadOnlySpan<char> TrimLeadingSpaces(ReadOnlySpan<char> span)
-    {
-        int i = 0;
-        while (i < span.Length)
-        {
-            char c = span[i];
-            if (c is ' ' or '\t' || (c == '　' && _options.SystemAllowFullSpace))
-            {
-                i++;
-                continue;
-            }
-
-            break;
-        }
-
-        return span[i..];
     }
 
     private void ProcessDirectiveLine(

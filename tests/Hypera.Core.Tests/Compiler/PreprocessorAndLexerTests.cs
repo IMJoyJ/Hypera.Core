@@ -64,6 +64,75 @@ public sealed class PreprocessorAndLexerTests
     }
 
     [Fact]
+    public void Preprocessor_ContinuationBlock_IgnoresLeadingMiddleAndTrailingComments()
+    {
+        var options = CompilerOptions.Default with
+        {
+            ReplaceContinuationBR = "\" \"",
+        };
+
+        string erb = """
+            @MAIN
+            {
+                ; Leading comment inside continuation block
+                A:0 = 10 +
+                ; Middle comment inside continuation block
+                20
+                ; Trailing comment inside continuation block
+            }
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, options: options);
+        Assert.Equal(30L, run.GetInt("A", 0));
+    }
+
+    [Fact]
+    public void Preprocessor_ContinuationBlock_HandlesSpecialCommentPrefixesInDebugAndRelease()
+    {
+        var options = CompilerOptions.Default with
+        {
+            ReplaceContinuationBR = "\" \"",
+            SystemIgnoreTripleSymbol = false,
+        };
+        var externalDebug = new CompilerExternalContext { IsDebugMode = true };
+        var externalRelease = new CompilerExternalContext { IsDebugMode = false };
+
+        string erb = """
+            @MAIN
+            {
+                ;!; A:0 = 10
+                ;^; + 20
+                ;#; + 5
+                ;!; }
+            """;
+
+        ExecutedRun debugRun = CompilerTestHarness.CompileAndRun(erb, options: options, external: externalDebug);
+        Assert.Equal(35L, debugRun.GetInt("A", 0));
+
+        ExecutedRun releaseRun = CompilerTestHarness.CompileAndRun(erb, options: options, external: externalRelease);
+        Assert.Equal(30L, releaseRun.GetInt("A", 0));
+    }
+
+    [Fact]
+    public void Preprocessor_ContinuationBlock_CommentOnlyBlock_EmitsNoStatement()
+    {
+        string erb = """
+            @MAIN
+            {
+                ; comment line 1
+                ; comment line 2
+            }
+            A:0 = 7
+            """;
+
+        CompilationResult compiled = CompilerTestHarness.CompileSingleErb(erb, throwOnError: false);
+        Assert.DoesNotContain(compiled.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb);
+        Assert.Equal(7L, run.GetInt("A", 0));
+    }
+
+    [Fact]
     public void Preprocessor_EvaluatesSkipStart_IfMacro_IfDebug_AndResetsPerFile()
     {
         string erh = """
