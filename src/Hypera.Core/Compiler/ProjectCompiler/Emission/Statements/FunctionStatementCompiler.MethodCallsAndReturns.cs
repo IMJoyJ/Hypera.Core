@@ -40,7 +40,7 @@ public sealed partial class ErbProjectCompiler
                 }
 
                 ImmutableArray<ExprNode?> callArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn, lineSpan);
-                EmitMethodCallAndStoreResult(targetFn, callArgs, isTry);
+                EmitMethodCallAndDiscardResult(targetFn, callArgs, isTry);
                 return;
             }
 
@@ -50,7 +50,7 @@ public sealed partial class ErbProjectCompiler
             {
                 // The arguments follow the name in brackets or after a comma, as those of a user function do.
                 ReadOnlySpan<char> arguments = rawArgs.StartsWith(',') ? rawArgs.AsSpan(1) : rawArgs;
-                CompileBareMethodCallStatement(rawName, arguments, line, argCol + argsOffset, lineSpan);
+                CompileBareMethodCallStatement(rawName, arguments, line, argCol + argsOffset, lineSpan, storeResult: false);
                 return;
             }
 
@@ -65,9 +65,6 @@ public sealed partial class ErbProjectCompiler
                 ImmutableArray<ExprNode?> lateArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
                 var mark = _emitter.MarkTempRegs();
                 ushort dstInt = _emitter.AllocateIntReg();
-
-                // A missing TRYCALLF target must leave RESULT:0 alone, so it jumps over the store.
-                int skip = -1;
                 _emitter.EmitDynamicUserCall(
                     new StrLiteralExpr(rawName, lineSpan),
                     lateArgs,
@@ -75,19 +72,7 @@ public sealed partial class ErbProjectCompiler
                     expectsStr: false,
                     isMethodCall: true,
                     isTry: isTry,
-                    isJump: false,
-                    beforeCall: isTry ? () => skip = _module.Emit(Instruction.Simple(OpCode.CatchEnter, immediate: 0)) : null);
-                if (isTry)
-                {
-                    _module.Emit(Instruction.Simple(OpCode.CatchLeave));
-                }
-
-                StoreIntoResult0(dstInt);
-                if (isTry)
-                {
-                    _module.PatchImmediate(skip, _module.CurrentPc);
-                }
-
+                    isJump: false);
                 _emitter.ReleaseTempRegs(mark);
             }
         }
@@ -187,7 +172,6 @@ public sealed partial class ErbProjectCompiler
                     isMethodCall: true,
                     isTry: isTry,
                     isJump: false);
-                StoreIntoResult0(staticDstInt);
                 _emitter.ReleaseTempRegs(staticMark);
                 return;
             }
@@ -205,7 +189,6 @@ public sealed partial class ErbProjectCompiler
                 isMethodCall: true,
                 isTry: isTry,
                 isJump: false);
-            StoreIntoResult0(dstInt);
             _emitter.ReleaseTempRegs(mark);
         }
 
@@ -214,7 +197,8 @@ public sealed partial class ErbProjectCompiler
             ReadOnlySpan<char> rawAfterName,
             PreprocessedLine line,
             int col1Based,
-            SourceSpan lineSpan)
+            SourceSpan lineSpan,
+            bool storeResult)
         {
             ReadOnlySpan<char> trimmedRest = TrimSpaces(StripComment(rawAfterName));
             string exprText;
@@ -239,46 +223,48 @@ public sealed partial class ErbProjectCompiler
                 _diagnostics.ReportError("ERA1617", $"Unexpected token '{tok}' in method statement '{methodName}'.", ts.Current.Span, _fn.FilePath, null, [methodName, tok]);
             }
 
+            bool shouldStoreResult = storeResult && callExpr is not UserMethodCallExpr;
             var mark = _emitter.MarkTempRegs();
             if (callExpr.ValueKind == VariableValueKind.Str)
             {
                 ushort sr = _emitter.EmitExprToStrReg(callExpr);
-                StoreIntoResults0(sr);
+                if (shouldStoreResult)
+                {
+                    StoreIntoResults0(sr);
+                }
             }
             else if (callExpr.ValueKind == VariableValueKind.Real)
             {
                 ushort rr = _emitter.EmitExprToIntReg(callExpr);
-                StoreIntoResultF0(rr);
+                if (shouldStoreResult)
+                {
+                    StoreIntoResultF0(rr);
+                }
             }
             else
             {
                 ushort ir = _emitter.EmitExprToIntReg(callExpr);
-                StoreIntoResult0(ir);
+                if (shouldStoreResult)
+                {
+                    StoreIntoResult0(ir);
+                }
             }
 
             _emitter.ReleaseTempRegs(mark);
         }
 
-        private void EmitMethodCallAndStoreResult(UserFunctionSymbol targetFn, ImmutableArray<ExprNode?> callArgs, bool isTry)
+        private void EmitMethodCallAndDiscardResult(UserFunctionSymbol targetFn, ImmutableArray<ExprNode?> callArgs, bool isTry)
         {
             var mark = _emitter.MarkTempRegs();
             if (targetFn.MethodReturnKind == VariableValueKind.Str)
             {
                 ushort sr = _emitter.AllocateStrReg();
                 _emitter.EmitUserCall(targetFn.FunctionId, callArgs, sr, expectsStr: true, isMethodCall: true, isTry: isTry, isJump: false);
-                StoreIntoResults0(sr);
-            }
-            else if (targetFn.MethodReturnKind == VariableValueKind.Real)
-            {
-                ushort rr = _emitter.AllocateIntReg();
-                _emitter.EmitUserCall(targetFn.FunctionId, callArgs, rr, expectsStr: false, isMethodCall: true, isTry: isTry, isJump: false);
-                StoreIntoResultF0(rr);
             }
             else
             {
                 ushort ir = _emitter.AllocateIntReg();
                 _emitter.EmitUserCall(targetFn.FunctionId, callArgs, ir, expectsStr: false, isMethodCall: true, isTry: isTry, isJump: false);
-                StoreIntoResult0(ir);
             }
 
             _emitter.ReleaseTempRegs(mark);

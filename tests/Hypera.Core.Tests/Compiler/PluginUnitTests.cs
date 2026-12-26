@@ -379,15 +379,17 @@ public sealed class PluginUnitTests
     [Theory]
     [InlineData("unoptimized")]
     [InlineData("release")]
-    public void ATryCallfWhoseTargetExistsAtRunTime_StoresItsValue(string profile)
+    public void ATryCallfWhoseTargetExistsAtRunTime_RunsWithoutOverwritingResult(string profile)
     {
         const string Erb = """
             @MAIN
+            RESULT = 77
             TRYCALLF STAND_IN(4)
-            PRINTFORML {RESULT}
+            PRINTFORML {FLAG:0} {RESULT}
 
             @REAL_METHOD(ARG)
             #FUNCTION
+            FLAG:0 = ARG * 2
             RETURNF ARG * 2
             """;
         CompilationResult plugin = CompilePluginClean(Erb, Profile(profile));
@@ -396,7 +398,7 @@ public sealed class PluginUnitTests
         string[] strings = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(plugin.Module.StringConstants)!;
         strings[Array.IndexOf(strings, "STAND_IN")] = "REAL_METHOD";
 
-        Assert.Equal("8", Output(Run(plugin, FirstGame(), Profile(profile))).Trim());
+        Assert.Equal("8 77", Output(Run(plugin, FirstGame(), Profile(profile))).Trim());
     }
 
     private const string GameLookups = """

@@ -542,7 +542,7 @@ public sealed partial class ErbProjectCompiler
             {
                 isDeferrableStatement = true;
                 index++;
-                CompileBareMethodCallStatement(kw, rawAfterKw, line, col1Based, lineSpan);
+                CompileBareMethodCallStatement(kw, rawAfterKw, line, col1Based, lineSpan, storeResult: true);
                 return;
             }
 

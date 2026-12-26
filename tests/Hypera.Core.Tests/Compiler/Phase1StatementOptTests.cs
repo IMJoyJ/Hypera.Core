@@ -267,10 +267,12 @@ public sealed class Phase1StatementOptTests
 
             @INT_METHOD(V)
             #FUNCTION
+            B:0 += V * 3
             RETURNF V * 3
 
             @STR_METHOD
             #FUNCTIONS
+            STR:2 = %STR:2%ok
             RETURNF "ok_str"
 
             @JUMP_TARGET(V)
@@ -321,7 +323,7 @@ public sealed class Phase1StatementOptTests
 
             TRYCALLFORMF MISSING_METHOD_F, 1
 
-            ; #FUNCTIONS via CALLFORMF stays on CallDynamic for exact RESULT parity
+            ; #FUNCTIONS via CALLFORMF preserves RESULT on both paths
             RESULT = 123
             CALLFORMF STR_METHOD
             A:10 = RESULT
@@ -361,9 +363,14 @@ public sealed class Phase1StatementOptTests
         Assert.Equal(42L, opt.GetInt("A", 5));
         Assert.Equal(0L, opt.GetInt("A", 6));
         Assert.Equal(55L, opt.GetInt("A", 7));
-        Assert.Equal(24L, opt.GetInt("A", 8));
-        Assert.Equal(27L, opt.GetInt("A", 9));
+        Assert.Equal(9L, opt.GetInt("A", 8));
+        Assert.Equal(9L, opt.GetInt("A", 9));
+        Assert.Equal(123L, opt.GetInt("A", 10));
         Assert.Equal(2L, opt.GetInt("A", 11));
+        Assert.Equal(51L, opt.GetInt("B", 0));
+        Assert.Equal(unopt.GetInt("B", 0), opt.GetInt("B", 0));
+        Assert.Equal("ok", opt.GetStr("STR", 2));
+        Assert.Equal(unopt.GetStr("STR", 2), opt.GetStr("STR", 2));
 
         int unoptDyn = unopt.Compilation.Module.Instructions.Count(static i => i.Op is OpCode.CallDynamic or OpCode.JumpFuncDynamic);
         int optDyn = opt.Compilation.Module.Instructions.Count(static i => i.Op is OpCode.CallDynamic or OpCode.JumpFuncDynamic);
