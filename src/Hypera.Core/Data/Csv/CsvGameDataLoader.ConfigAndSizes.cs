@@ -101,7 +101,7 @@ public sealed partial class CsvGameDataLoader
         string? line;
         while ((line = reader.ReadLine()) is not null)
         {
-            string trimmed = StripInlineComment(line).Trim();
+            string trimmed = StripLeadingComment(line);
             if (trimmed.Length == 0)
             {
                 continue;

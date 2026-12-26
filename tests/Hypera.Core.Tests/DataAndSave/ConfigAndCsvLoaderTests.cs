@@ -673,5 +673,89 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.DoesNotContain(silentRes.Diagnostics, d => d.Severity == DiagnosticSeverity.Warning);
     }
 
+    [Fact]
+    public void CsvGameDataLoader_TreatsOnlyLeadingSemicolonsAsComments_AndPreservesInlineSemicolons()
+    {
+        // 1. ParseNameTable (Str.csv / Item.csv): leading-semicolon comments (with/without spaces/tabs) are skipped,
+        // while HTML entities, multiple inline semicolons, and trailing price columns remain intact.
+        string nameTableCsv =
+            "; Full-line comment\n" +
+            "   ; Indented space comment\n" +
+            "\t; Indented tab comment\n" +
+            "\n" +
+            "   \t  \n" +
+            "0,Hearts &amp; Spades\n" +
+            "1,&#x2665; Love &amp; Peace &#x2665;,1250\n";
+
+        long[] itemPrices = new long[10];
+        CsvNameTable table = CsvGameDataLoader.ParseNameTable(nameTableCsv, length: 10, itemPrices: itemPrices);
+
+        Assert.Equal("Hearts &amp; Spades", table[0]);
+        Assert.Equal("&#x2665; Love &amp; Peace &#x2665;", table[1]);
+        Assert.Equal(1250L, itemPrices[1]);
+
+        // 2. ParseCharacterCsv: preserves HTML entities and inline semicolons in character fields.
+        string charaCsv =
+            "; Character comment\n" +
+            "  ; Indented character comment\n" +
+            "番号,7\n" +
+            "名前,Alice &amp; Bob\n" +
+            "呼び名,&#x2665;Alice&#x2665;\n" +
+            "あだ名,A;B;C\n" +
+            "CSTR,0,Line 1 &lt;b&gt;&#x2665;&lt;/b&gt;\n";
+
+        CharacterTemplate? chara = CsvGameDataLoader.ParseCharacterCsv(
+            charaCsv,
+            new Dictionary<string, CsvNameTable>(),
+            CompilerOptions.Default);
+
+        Assert.NotNull(chara);
+        Assert.Equal(7, chara.Id);
+        Assert.Equal("Alice &amp; Bob", chara.Name);
+        Assert.Equal("&#x2665;Alice&#x2665;", chara.CallName);
+        Assert.Equal("A;B;C", chara.NickName);
+        Assert.Equal("Line 1 &lt;b&gt;&#x2665;&lt;/b&gt;", chara.CStr[0]);
+
+        // 3. ParseGameBase: preserves inline semicolons while ignoring leading-semicolon comments.
+        string gameBaseCsv =
+            "; GameBase comment\n" +
+            "\t; Tabbed comment\n" +
+            "コード,42\n" +
+            "タイトル,Era &amp; Hypera; Redux\n" +
+            "追加情報,Part 1; Part 2; &#x2665;\n" +
+            "URL,https://example.invalid/game?a=1;b=2\n";
+
+        GameBaseData gameBase = CsvGameDataLoader.ParseGameBase(gameBaseCsv);
+        Assert.Equal(42L, gameBase.Code);
+        Assert.Equal("Era &amp; Hypera; Redux", gameBase.Title);
+        Assert.Equal("Part 1; Part 2; &#x2665;", gameBase.Info);
+        Assert.Equal("https://example.invalid/game?a=1;b=2", gameBase.Url);
+
+        // 4. ParseRenameCsv: preserves semicolons in column 0 without dropping column 1 macro keys.
+        string renameCsv =
+            "; Rename comment\n" +
+            "   ; Indented rename comment\n" +
+            "&amp;,[[AMP]]\n" +
+            "&#x2665;;&#x2661;,[[HEARTS]]\n" +
+            "foo;bar,[[SEMI_PAIR]]\n";
+
+        Dictionary<string, string> renames = CsvGameDataLoader.ParseRenameCsv(renameCsv);
+        Assert.Equal(3, renames.Count);
+        Assert.Equal("&amp;", renames["[[AMP]]"]);
+        Assert.Equal("&#x2665;;&#x2661;", renames["[[HEARTS]]"]);
+        Assert.Equal("foo;bar", renames["[[SEMI_PAIR]]"]);
+
+        // 5. ParseReplaceConfig: preserves inline semicolons in values while skipping leading-semicolon comments.
+        string replaceCsv =
+            "; Replace comment\n" +
+            "  ; Indented replace comment\n" +
+            "お金の単位,&yen;\n" +
+            "起動時簡略表示,Loading&#x2026;;Please wait\n";
+
+        ReplaceConfiguration replace = CsvGameDataLoader.ParseReplaceConfig(replaceCsv);
+        Assert.Equal("&yen;", replace.MoneyLabel);
+        Assert.Equal("Loading&#x2026;;Please wait", replace.LoadLabel);
+    }
+
     private static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
 }
