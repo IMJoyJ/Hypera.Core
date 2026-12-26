@@ -186,24 +186,83 @@ internal static partial class VmBuiltinExecutor
             }
         }
 
-        VariableValueKind srcKind = srcIsLocal ? srcLoc!.ValueKind : vars.GetSlotOrThrow(srcSlot).ValueKind;
-        VariableValueKind dstKind = dstIsLocal ? dstLoc!.ValueKind : vars.GetSlotOrThrow(dstSlot).ValueKind;
+        VariableSlotStorage? srcSlotStorage = srcIsLocal ? null : vars.GetSlotOrThrow(srcSlot);
+        VariableSlotStorage? dstSlotStorage = dstIsLocal ? null : vars.GetSlotOrThrow(dstSlot);
+
+        VariableValueKind srcKind = srcIsLocal ? srcLoc!.ValueKind : srcSlotStorage!.ValueKind;
+        VariableValueKind dstKind = dstIsLocal ? dstLoc!.ValueKind : dstSlotStorage!.ValueKind;
         if (srcKind != dstKind)
         {
             throw new InvalidOperationException(EngineText.Of("diag.runtime.arraycopy_type_mismatch", srcName, dstName));
+        }
+
+        if (!dstIsLocal && (dstSlotStorage!.IsReadOnly || dstSlotStorage.IsConst))
+        {
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.read_only_variable", dstSlotStorage.Name));
+        }
+
+        int srcRank = srcIsLocal ? srcLoc!.Rank : srcSlotStorage!.Rank;
+        int srcDim0 = srcIsLocal ? srcLoc!.Dim0 : srcSlotStorage!.Dim0;
+        int srcDim1 = srcIsLocal ? srcLoc!.Dim1 : srcSlotStorage!.Dim1;
+        int srcDim2 = srcIsLocal ? srcLoc!.Dim2 : srcSlotStorage!.Dim2;
+
+        int dstRank = dstIsLocal ? dstLoc!.Rank : dstSlotStorage!.Rank;
+        int dstDim0 = dstIsLocal ? dstLoc!.Dim0 : dstSlotStorage!.Dim0;
+        int dstDim1 = dstIsLocal ? dstLoc!.Dim1 : dstSlotStorage!.Dim1;
+        int dstDim2 = dstIsLocal ? dstLoc!.Dim2 : dstSlotStorage!.Dim2;
+
+        if (srcRank <= 0)
+        {
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.arraycopy_not_array", srcName));
+        }
+
+        if (dstRank <= 0)
+        {
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.arraycopy_not_array", dstName));
+        }
+
+        if (srcRank != dstRank)
+        {
+            throw new InvalidOperationException(EngineText.Of("diag.runtime.arraycopy_rank_mismatch", srcName, srcRank, dstName, dstRank));
         }
 
         if (srcKind != VariableValueKind.Str)
         {
             ReadOnlySpan<long> srcSpan = srcIsLocal ? srcLoc!.GetIntSpan() : vars.GetIntSpan(srcSlot);
             Span<long> dstSpan = dstIsLocal ? dstLoc!.GetIntSpan() : vars.GetIntSpan(dstSlot);
-            SpanBuiltins.ArrayCopy(srcSpan, dstSpan);
+            switch (srcRank)
+            {
+                case 1:
+                    SpanBuiltins.ArrayCopy(srcSpan, dstSpan);
+                    break;
+                case 2:
+                    SpanBuiltins.ArrayCopy2D(srcSpan, srcDim0, srcDim1, dstSpan, dstDim0, dstDim1);
+                    break;
+                case 3:
+                    SpanBuiltins.ArrayCopy3D(srcSpan, srcDim0, srcDim1, srcDim2, dstSpan, dstDim0, dstDim1, dstDim2);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.three_dimensions"));
+            }
         }
         else
         {
             ReadOnlySpan<string> srcSpan = srcIsLocal ? srcLoc!.GetStrSpan() : vars.GetStrSpan(srcSlot);
             Span<string> dstSpan = dstIsLocal ? dstLoc!.GetStrSpan() : vars.GetStrSpan(dstSlot);
-            SpanBuiltins.ArrayCopy(srcSpan, dstSpan);
+            switch (srcRank)
+            {
+                case 1:
+                    SpanBuiltins.ArrayCopy(srcSpan, dstSpan);
+                    break;
+                case 2:
+                    SpanBuiltins.ArrayCopy2D(srcSpan, srcDim0, srcDim1, dstSpan, dstDim0, dstDim1);
+                    break;
+                case 3:
+                    SpanBuiltins.ArrayCopy3D(srcSpan, srcDim0, srcDim1, srcDim2, dstSpan, dstDim0, dstDim1, dstDim2);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(null, EngineText.Of("diag.runtime.three_dimensions"));
+            }
         }
     }
 

@@ -464,6 +464,8 @@
   "diag.runtime.arraycopy_source_missing": "找不到 ARRAYCOPY 的源变量 '{0}'。",
   "diag.runtime.arraycopy_target_missing": "找不到 ARRAYCOPY 的目标变量 '{0}'。",
   "diag.runtime.arraycopy_type_mismatch": "ARRAYCOPY 的 '{0}' 与 '{1}' 类型不一致。",
+  "diag.runtime.arraycopy_not_array": "ARRAYCOPY 的变量 '{0}' 不是数组。",
+  "diag.runtime.arraycopy_rank_mismatch": "ARRAYCOPY 的 '{0}' ({1}维) 与 '{2}' ({3}维) 维度不一致。",
   "diag.runtime.assert_failed": "脚本的 ASSERT 失败。",
   "diag.runtime.character_index_for": "{0}：角色编号 {1} 超出范围 [0..{2})。",
   "diag.runtime.cupcheck_character_index": "CUPCHECK：角色编号 {0} 超出范围 [0..{1})。",

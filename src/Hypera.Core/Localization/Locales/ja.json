@@ -464,6 +464,8 @@
   "diag.runtime.arraycopy_source_missing": "ARRAYCOPY のコピー元変数 '{0}' が見つかりません。",
   "diag.runtime.arraycopy_target_missing": "ARRAYCOPY のコピー先変数 '{0}' が見つかりません。",
   "diag.runtime.arraycopy_type_mismatch": "ARRAYCOPY の '{0}' と '{1}' の型が一致しません。",
+  "diag.runtime.arraycopy_not_array": "ARRAYCOPY の変数 '{0}' は配列ではありません。",
+  "diag.runtime.arraycopy_rank_mismatch": "ARRAYCOPY の '{0}' ({1}次元) と '{2}' ({3}次元) の次元数が一致しません。",
   "diag.runtime.assert_failed": "スクリプトの ASSERT が失敗しました。",
   "diag.runtime.character_index_for": "{0}: キャラクター番号 {1} は範囲 [0..{2}) の外です。",
   "diag.runtime.cupcheck_character_index": "CUPCHECK: キャラクター番号 {0} は範囲 [0..{1}) の外です。",

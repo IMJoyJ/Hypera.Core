@@ -774,4 +774,133 @@ public sealed partial class EmueraCompatibilityFixesTests
         Assert.Equal(22L, run.GetInt("A", 7));
         Assert.Equal("miss_res0", run.GetStr("STR", 28));
     }
+
+    [Fact]
+    public void ArrayCopy_MultiDimStrideParity_AndValidationErrors()
+    {
+        // 1. 2D numeric & string stride-aware copy + 3D numeric copy + CONST source read
+        string erh = """
+            #DIM CONST C_ARR, 3 = 1, 2, 3
+            """;
+
+        string erb = """
+            @MAIN
+            #DIM DYNAMIC SRC2, 3, 2
+            #DIM DYNAMIC DST2, 3, 4
+            #DIMS DYNAMIC SSRC2, 3, 2
+            #DIMS DYNAMIC SDST2, 3, 4
+            #DIM DYNAMIC SRC3, 2, 2, 2
+            #DIM DYNAMIC DST3, 2, 3, 4
+            #DIM DYNAMIC FROM_CONST, 3
+
+            SRC2:0:0 = 1
+            SRC2:0:1 = 2
+            SRC2:1:0 = 3
+            SRC2:1:1 = 4
+            SRC2:2:0 = 5
+            SRC2:2:1 = 6
+            DST2:0:2 = 99
+            DST2:0:3 = 99
+            ARRAYCOPY "SRC2", "DST2"
+            A:0 = DST2:0:0
+            A:1 = DST2:0:1
+            A:2 = DST2:0:2
+            A:3 = DST2:0:3
+            A:4 = DST2:1:0
+            A:5 = DST2:1:1
+            A:6 = DST2:2:0
+            A:7 = DST2:2:1
+
+            SSRC2:0:0 '= "r0c0"
+            SSRC2:0:1 '= "r0c1"
+            SSRC2:1:0 '= "r1c0"
+            SSRC2:1:1 '= "r1c1"
+            SSRC2:2:0 '= "r2c0"
+            SSRC2:2:1 '= "r2c1"
+            SDST2:0:2 '= "KEEP"
+            SDST2:0:3 '= "KEEP2"
+            ARRAYCOPY "SSRC2", "SDST2"
+            STR:0 '= SDST2:0:0
+            STR:1 '= SDST2:0:1
+            STR:2 '= SDST2:0:2
+            STR:3 '= SDST2:1:0
+            STR:4 '= SDST2:2:1
+
+            SRC3:0:0:0 = 11
+            SRC3:1:1:1 = 88
+            ARRAYCOPY "SRC3", "DST3"
+            A:10 = DST3:0:0:0
+            A:11 = DST3:1:1:1
+            A:12 = DST3:0:0:2
+            A:13 = DST3:1:2:3
+
+            ARRAYCOPY "C_ARR", "FROM_CONST"
+            A:20 = FROM_CONST:0
+            A:21 = FROM_CONST:1
+            A:22 = FROM_CONST:2
+            RETURN 0
+            """;
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, erhSource: erh);
+        Assert.Equal(1L, run.GetInt("A", 0));
+        Assert.Equal(2L, run.GetInt("A", 1));
+        Assert.Equal(99L, run.GetInt("A", 2));
+        Assert.Equal(99L, run.GetInt("A", 3));
+        Assert.Equal(3L, run.GetInt("A", 4));
+        Assert.Equal(4L, run.GetInt("A", 5));
+        Assert.Equal(5L, run.GetInt("A", 6));
+        Assert.Equal(6L, run.GetInt("A", 7));
+
+        Assert.Equal("r0c0", run.GetStr("STR", 0));
+        Assert.Equal("r0c1", run.GetStr("STR", 1));
+        Assert.Equal("KEEP", run.GetStr("STR", 2));
+        Assert.Equal("r1c0", run.GetStr("STR", 3));
+        Assert.Equal("r2c1", run.GetStr("STR", 4));
+
+        Assert.Equal(11L, run.GetInt("A", 10));
+        Assert.Equal(88L, run.GetInt("A", 11));
+        Assert.Equal(0L, run.GetInt("A", 12));
+        Assert.Equal(0L, run.GetInt("A", 13));
+
+        Assert.Equal(1L, run.GetInt("A", 20));
+        Assert.Equal(2L, run.GetInt("A", 21));
+        Assert.Equal(3L, run.GetInt("A", 22));
+
+        // 2. Rank mismatch (1D -> 2D) throws InvalidOperationException
+        string rankMismatchErb = """
+            @MAIN
+            #DIM DYNAMIC SRC1, 4
+            #DIM DYNAMIC DST2, 2, 2
+            ARRAYCOPY "SRC1", "DST2"
+            RETURN 0
+            """;
+        Assert.Throws<InvalidOperationException>(() => CompilerTestHarness.CompileAndRun(rankMismatchErb));
+
+        // 3. 0D scalar source or destination (SAVEDATA_TEXT) throws InvalidOperationException
+        string scalarSrcErb = """
+            @MAIN
+            #DIMS DYNAMIC DST1, 4
+            ARRAYCOPY "SAVEDATA_TEXT", "DST1"
+            RETURN 0
+            """;
+        Assert.Throws<InvalidOperationException>(() => CompilerTestHarness.CompileAndRun(scalarSrcErb));
+
+        string scalarDstErb = """
+            @MAIN
+            #DIMS DYNAMIC SRC1, 4
+            ARRAYCOPY "SRC1", "SAVEDATA_TEXT"
+            RETURN 0
+            """;
+        Assert.Throws<InvalidOperationException>(() => CompilerTestHarness.CompileAndRun(scalarDstErb));
+
+        // 4. Read-only / CONST destination throws InvalidOperationException
+        string constTargetErb = """
+            @MAIN
+            #DIM DYNAMIC SRC1, 3
+            SRC1:0 = 10
+            ARRAYCOPY "SRC1", "C_ARR"
+            RETURN 0
+            """;
+        Assert.Throws<InvalidOperationException>(() => CompilerTestHarness.CompileAndRun(constTargetErb, erhSource: erh));
+    }
 }

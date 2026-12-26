@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Hypera.Compiler;
@@ -85,7 +85,7 @@ public sealed class LocalizationAndDiagnosticsTests
                 keys.Add(prop.Name);
             }
 
-            Assert.Equal(827, keys.Count);
+            Assert.Equal(829, keys.Count);
             if (referenceKeys is null)
             {
                 referenceKeys = keys;

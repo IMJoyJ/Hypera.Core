@@ -464,6 +464,8 @@
   "diag.runtime.arraycopy_source_missing": "ARRAYCOPY source variable '{0}' not found.",
   "diag.runtime.arraycopy_target_missing": "ARRAYCOPY destination variable '{0}' not found.",
   "diag.runtime.arraycopy_type_mismatch": "ARRAYCOPY type mismatch between '{0}' and '{1}'.",
+  "diag.runtime.arraycopy_not_array": "ARRAYCOPY variable '{0}' is not an array.",
+  "diag.runtime.arraycopy_rank_mismatch": "ARRAYCOPY array dimension mismatch between '{0}' ({1}D) and '{2}' ({3}D).",
   "diag.runtime.assert_failed": "Script ASSERT failed.",
   "diag.runtime.character_index_for": "{0}: character index {1} out of range [0..{2}).",
   "diag.runtime.cupcheck_character_index": "CUPCHECK: character index {0} out of range [0..{1}).",
