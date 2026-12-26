@@ -287,7 +287,7 @@ RETURN
 
         Assert.Equal(EngineStepStatus.Completed, engine.Status);
         VariableStore vars = engine.FastVariables!;
-        Assert.Equal(mouseButton, vars.GetInt("FLAG", 0));   // RESULT:1
+        Assert.Equal(InputHitTestSlots.NormalizeMouseButton(mouseButton), vars.GetInt("FLAG", 0));   // RESULT:1
         Assert.Equal(modifierBits, vars.GetInt("FLAG", 1));  // RESULT:2
         Assert.Equal(0L, vars.GetInt("FLAG", 2));            // ISTIMEOUT == 0
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 0)); // RESULTS:0 == ""
@@ -372,7 +372,7 @@ RETURN
         VariableStore vars = engine.FastVariables!;
         // Click 1
         Assert.Equal(42L, vars.GetInt("FLAG", 0));
-        Assert.Equal(1L, vars.GetInt("FLAG", 1));
+        Assert.Equal(InputHitTestSlots.MouseButtonLeft, vars.GetInt("FLAG", 1));
         Assert.Equal(InputHitTestSlots.ShiftKeyBit, vars.GetInt("FLAG", 2));
         Assert.Equal(0x112233L, vars.GetInt("FLAG", 3));
         Assert.Equal(0x445566L, vars.GetInt("FLAG", 4));
@@ -382,13 +382,13 @@ RETURN
 
         // Click 2
         Assert.Equal(77L, vars.GetInt("FLAG", 10));
-        Assert.Equal(2L, vars.GetInt("FLAG", 11));
+        Assert.Equal(InputHitTestSlots.MouseButtonRight, vars.GetInt("FLAG", 11));
         Assert.Equal(InputHitTestSlots.ControlKeyBit, vars.GetInt("FLAG", 12));
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 2));
 
         // Click 3
         Assert.Equal(88L, vars.GetInt("FLAG", 20));
-        Assert.Equal(3L, vars.GetInt("FLAG", 21));
+        Assert.Equal(InputHitTestSlots.MouseButtonMiddle, vars.GetInt("FLAG", 21));
         Assert.Equal(InputHitTestSlots.AltKeyBit, vars.GetInt("FLAG", 22));
         Assert.Equal("BTN_CANCEL", vars.GetStr("SAVESTR", 3));
     }
@@ -524,13 +524,13 @@ RETURN
             IntValue: 999,
             HitTest: new InputHitTestSlots(false, -1, -1, -1, 10, 10, MouseButton: 3, ModifierKeyBits: InputHitTestSlots.AltKeyBit)));
         Assert.Equal(EngineStepStatus.WaitingInput, engine.Status);
-        Assert.Equal(2L, engine.FastVariables!.GetInt("RESULT", 1)); // Unchanged after rejected BINPUT
+        Assert.Equal(InputHitTestSlots.MouseButtonRight, engine.FastVariables!.GetInt("RESULT", 1)); // Unchanged after rejected BINPUT
 
         // Valid click on active button [10] with Middle + Shift
         engine.SubmitInput(new InputResponse(
             binputGen,
             IntValue: 10,
-            HitTest: new InputHitTestSlots(false, -1, -1, -1, 10, 10, MouseButton: 3, ModifierKeyBits: InputHitTestSlots.ShiftKeyBit)));
+            HitTest: new InputHitTestSlots(false, -1, -1, -1, 10, 10, MouseButton: InputHitTestSlots.MouseButtonMiddle, ModifierKeyBits: InputHitTestSlots.ShiftKeyBit)));
 
         // 3. All remaining skipped inputs finish immediately with zero further WaitingInput suspensions!
         StepUntilNotRunning(engine);
@@ -540,11 +540,11 @@ RETURN
         VariableStore vars = engine.FastVariables;
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 0));
         Assert.Equal("ACT_2", vars.GetStr("SAVESTR", 1));
-        Assert.Equal(2L, vars.GetInt("FLAG", 0));
+        Assert.Equal(InputHitTestSlots.MouseButtonRight, vars.GetInt("FLAG", 0));
         Assert.Equal(InputHitTestSlots.ControlKeyBit, vars.GetInt("FLAG", 1));
 
         Assert.Equal(10L, vars.GetInt("FLAG", 2));
-        Assert.Equal(3L, vars.GetInt("FLAG", 3));
+        Assert.Equal(InputHitTestSlots.MouseButtonMiddle, vars.GetInt("FLAG", 3));
         Assert.Equal(InputHitTestSlots.ShiftKeyBit, vars.GetInt("FLAG", 4));
         Assert.Equal("10", vars.GetStr("SAVESTR", 2));
 
@@ -625,16 +625,16 @@ RETURN CNT
         Assert.Equal("TIME_OVER", vars.GetStr("SAVESTR", 10));
         Assert.Equal(0L, vars.GetInt("FLAG", 100));
 
-        // Case 2 iteration 2: Left click -> RESULT:1 == 1, RESULTS:0 == "" -> exits loop immediately with CNT == 1!
+        // Case 2 iteration 2: Left click -> RESULT:1 == MouseButtonLeft, RESULTS:0 == "" -> exits loop immediately with CNT == 1!
         InputRequest req2 = Assert.IsType<InputRequest>(engine.PendingInputRequest);
         engine.SubmitInput(new InputResponse(
             req2.GenerationId,
-            HitTest: new InputHitTestSlots(false, -1, -1, -1, 0, 0, MouseButton: 1)));
+            HitTest: new InputHitTestSlots(false, -1, -1, -1, 0, 0, MouseButton: InputHitTestSlots.MouseButtonLeft)));
         StepUntilNotRunning(engine);
 
         Assert.Equal(EngineStepStatus.Completed, engine.Status);
-        Assert.Equal(1L, vars.GetInt("FLAG", 2));             // CNT == 1
-        Assert.Equal(1L, vars.GetInt("FLAG", 3));             // RESULT:1 == 1 (Left click)
+        Assert.Equal(1L, vars.GetInt("FLAG", 2));                                // CNT == 1
+        Assert.Equal(InputHitTestSlots.MouseButtonLeft, vars.GetInt("FLAG", 3));  // RESULT:1 == 0x100000 (Left click)
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 2)); // RESULTS:0 == ""
         Assert.Equal(string.Empty, vars.GetStr("SAVESTR", 3)); // RESULTS:1 == ""
     }

@@ -251,10 +251,14 @@ public sealed partial class EmueraEngine
                 else if (response.HitTest.MouseButton != 0 || response.HitTest.HasHitColor)
                 {
                     res[0] = 1L;
-                    res[1] = response.HitTest.MouseButton != 0 ? response.HitTest.MouseButton : 1L;
-                    res[2] = response.HitTest.LogicalX;
-                    res[3] = response.HitTest.LogicalY;
-                    res[4] = response.HitTest.HasHitColor ? response.HitTest.Result3PrimaryColor : 0L;
+                    res[1] = InputHitTestSlots.NormalizeMouseButton(response.HitTest.MouseButton, defaultToLeft: true);
+                    res[2] = response.HitTest.HasHitColor && response.HitTest.Result4SecondaryColor >= 0
+                        ? response.HitTest.Result4SecondaryColor
+                        : 0L;
+                    res[3] = response.HitTest.HasHitColor && response.HitTest.Result3PrimaryColor >= 0
+                        ? response.HitTest.Result3PrimaryColor
+                        : 0L;
+                    res[4] = response.HitTest.ModifierKeyBits & InputHitTestSlots.ModifierKeyMask;
                     res[5] = response.IntValue ?? 0L;
                     res[6] = response.HitTest.Result6HoverOrAuxColor;
                     vars.Results = response.StringValue ?? string.Empty;
@@ -422,7 +426,7 @@ public sealed partial class EmueraEngine
 
     private void ApplyMouseExtendedSlots(InputHitTestSlots hitTest, string clickedButtonValue)
     {
-        long mouseBtn = hitTest.MouseButton != 0 ? hitTest.MouseButton : 1L;
+        long mouseBtn = InputHitTestSlots.NormalizeMouseButton(hitTest.MouseButton, defaultToLeft: true);
         long modifierBits = hitTest.ModifierKeyBits & InputHitTestSlots.ModifierKeyMask;
         WriteResultSlot(1, mouseBtn);
         WriteResultSlot(2, modifierBits);
